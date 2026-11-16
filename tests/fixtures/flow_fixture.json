@@ -15,9 +15,10 @@
   "side": {
     "owner": {"cards": ["t_f1x0004"]},
     "advisor": {"cards": ["t_f1x0003"]},
-    "engine": {"last_run": "2026-11-16T09:58:00-05:00", "last_events": ["cycle 41: 3 cards moved", "cycle 41: 0 errors"]},
+    "engine": {"last_run": "2026-11-16T09:58:00-05:00", "last_events": ["cycle 41: 3 cards moved", "cycle 41: 0 errors"], "last_release": "held: memory"},
     "watch": {"last_run": "2026-11-16T09:59:30-05:00", "last_events": ["watch: no alerts"]}
   },
+  "system": {"mem_free_pct": 25, "gate_threshold_pct": 30, "gate_ok": false, "mem_total_gb": 16.0, "swap_used_gb": 5.78, "llm_rss_gb": 4.6, "llm_loaded": true, "agents": 2, "agents_rss_gb": 3.1, "desktop_rss_gb": 0.5},
   "groups": {"LOOP": 2, "P2": 1, "P3": 1},
   "cards": [
     {"action": "execute", "card": "t_f1x0001", "group": "P3", "minutes_in_stage": 4.0, "profile": "worker-haiku", "reason": "invented worker card", "served_model": "claude-haiku-5-5", "stage": "worker", "status": "running", "title": "P3-F7 [dev] invented sample worker card"},

@@ -1361,6 +1361,43 @@ fn engine_spans(e: &Log, long: bool, t: &Theme) -> Vec<Span<'static>> {
     ]
 }
 
+/// The strip's MEM line (loop/flow.py read_system). Amber when the memory gate is shut. Long form from 120 columns.
+fn mem_spans(flow: &Flow, long: bool, t: &Theme) -> Vec<Span<'static>> {
+    let Some(s) = flow.system.as_ref() else {
+        return vec![Span::styled("MEM ? no system block", t.dim())];
+    };
+    let free = s.mem_free_pct.map_or("MEM ?".to_string(), |p| format!("MEM {p:.0}%"));
+    let (mark, style) = match s.gate_ok {
+        Some(false) => ("▲", paint(t, AMBER_C)),
+        Some(true) => ("✓", t.text()),
+        None => ("?", t.dim()),
+    };
+    let llm = match s.llm_rss_gb {
+        None => "LLM ?".to_string(),
+        Some(r) if r <= 0.0 => "LLM off".to_string(), // no process: ps found none, so the sum is 0.0
+        Some(r) => {
+            let state = match s.llm_loaded {
+                Some(true) if long => " loaded",
+                Some(false) if long => " idle",
+                _ => "",
+            };
+            format!("LLM {r:.1}G{state}")
+        }
+    };
+    let text = if long {
+        let gate = s.gate_threshold_pct.map_or(String::new(), |g| format!(" (gate {g:.0}%)"));
+        let agents = match (s.agents, s.agents_rss_gb) {
+            (Some(n), Some(r)) => format!("agents {n} · {r:.1}G"),
+            (Some(n), None) => format!("agents {n}"),
+            _ => "agents ?".to_string(),
+        };
+        format!("{free} free {mark}{gate} · {llm} · {agents}")
+    } else {
+        format!("{free} {mark} · {llm}")
+    };
+    vec![Span::styled(text, style)]
+}
+
 /// The strip's counts. Zero counts are dim.
 fn count_spans(cards: &[&FlowCard], sep: &'static str, t: &Theme) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
@@ -1993,14 +2030,15 @@ fn flow_page(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize, h
         top.push(join(vec![health, watch_spans(&flow.watch, t)], "  │  ", t));
         top.push(join(vec![count_spans(cards, sep, t)], "", t));
         top.push(join(vec![engine_spans(&flow.engine, long, t)], "", t));
+        top.push(join(vec![mem_spans(flow, !stacked, t)], "", t));
     } else {
-        top.push(Line::from(""));
         top.push(join(vec![health, count_spans(cards, sep, t)], "  │  ", t));
         top.push(join(
             vec![engine_spans(&flow.engine, long, t), watch_spans(&flow.watch, t)],
             "  │  ",
             t,
         ));
+        top.push(join(vec![mem_spans(flow, !stacked, t)], "", t));
         top.push(Line::from(""));
     }
     if cards.is_empty() {
@@ -2008,7 +2046,9 @@ fn flow_page(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize, h
         return finish(top, h);
     }
     top.extend(wire_lines(flow, cards, band, w, app.tick, t));
-    top.push(Line::from(""));
+    if !stacked {
+        top.push(Line::from("")); // the compact screen keeps this row for the queued line
+    }
 
     // The table, and the pane beside it when the screen is wide and tall enough.
     let pane = w >= 200 && h >= 30;

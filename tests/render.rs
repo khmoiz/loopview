@@ -12,6 +12,7 @@ use ratatui::Terminal;
 
 const GOOD: &str = include_str!("fixtures/metrics_good.json");
 const NO_AREAS: &str = include_str!("fixtures/metrics_no_areas.json");
+const FLOW_FIXTURE: &str = include_str!("fixtures/flow_fixture.json");
 const NOW: i64 = 1_794_823_200; // fixed clock for age checks
 
 fn key(c: char) -> KeyEvent {
@@ -590,13 +591,45 @@ fn a_flow_file_renders_its_states_from_today_s_fields() {
 }
 
 #[test]
+fn mem_line_shows_gate_llm_and_agents_at_130_columns() {
+    let rows = page(&flow_app(), 130, 40);
+    row_with(&rows, &["MEM 25% free ▲ (gate 30%)", "LLM 4.6G loaded", "agents 2 · 3.1G"]);
+    row_with(&rows, &["ENGINE", "last release held: memory"]);
+}
+
+#[test]
+fn mem_line_is_amber_only_when_the_gate_is_shut() {
+    let amber = Color::Rgb(0xFF, 0xC8, 0x3D); // theme FLOW_AMBER
+    let shut = flow_app();
+    let (text, fgs) = screen(&shut, &Theme::new(true, true), 130, 40);
+    let at = text.find("MEM 25% free").map(|b| text[..b].chars().count()).expect("MEM line");
+    assert_eq!(fgs[at], amber);
+    let open = app_with_flow(&FLOW_FIXTURE.replace("\"gate_ok\": false", "\"gate_ok\": true"));
+    let (text, fgs) = screen(&open, &Theme::new(true, true), 130, 40);
+    let at = text.find("MEM 25% free").map(|b| text[..b].chars().count()).expect("MEM line");
+    assert_ne!(fgs[at], amber);
+}
+
+#[test]
+fn mem_line_is_short_at_80_columns() {
+    let rows = page(&flow_app(), 80, 24);
+    row_with(&rows, &["MEM 25% ▲ · LLM 4.6G"]);
+}
+
+#[test]
+fn mem_line_says_no_data_when_the_file_has_no_system_block() {
+    let rows = page(&app_with_flow(NO_CARDS), 130, 40);
+    row_with(&rows, &["MEM ? no system block"]);
+}
+
+#[test]
 #[ignore]
 fn dump_flow_screens() {
     // Evidence: cargo test --release -- --ignored dump_flow_screens
     let sizes = [(80u16, 24u16), (100, 30), (130, 40), (160, 48), (200, 50), (240, 60)];
     let fixture = flow_1533_app();
     let mut live = flow_app();
-    live.flow_path = PathBuf::from("../runs/loop/flow/jobhunter.json");
+    live.flow_path = PathBuf::from("../runs/loop/t_xxxxxxxx/flow/jobhunter.json");
     live.reload_flow();
     for (name, app) in [("fixture", &fixture), ("live", &live)] {
         for (w, h) in sizes {

@@ -217,10 +217,13 @@ pub struct Metrics {
     pub models: Vec<ModelRow>,
 }
 
-/// One card on the Flow wire (loop/flow.py): where it waits now.
+/// One card on the Flow page (loop/flow.py). `state` and `wire_stage` are read from the file when it
+/// has them; otherwise they come from today's fields (see `flow_state` and `wire_of`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlowCard {
     pub card: String,
+    /// The card code, e.g. P3-GATE. Falls back to the card id.
+    pub code: String,
     pub title: String,
     pub group: String,
     pub status: String,
@@ -229,14 +232,38 @@ pub struct FlowCard {
     pub reason: String,
     pub profile: Option<String>,
     pub served_model: Option<String>,
+    /// `record`, `span` or `cfg`. `cfg` is the configured model, not one seen in a run.
+    pub model_source: Option<String>,
     pub minutes_in_stage: Option<f64>,
+    /// One of run, stuck, on_you, queued, done.
+    pub state: String,
+    /// The wire column: a stage name, `owner`, `advisor` or `done`.
+    pub wire_stage: String,
+    pub cause: String,
+    pub next_action: String,
+    pub next_stage: String,
+    /// Reason of the last refused release. None when the card was not refused.
+    pub refused: Option<String>,
+    pub parents: Vec<String>,
+    /// Planning round (1 to 3) of a card on the plan stage. None when the file has none.
+    pub round: Option<u64>,
 }
 
-/// The last lines of a cron box (engine, watch): when its output was last written, and its last events.
+/// The engine or the watch cron box (loop/flow.py): when it last ran, and its events and summary.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Log {
     pub last_run: Option<String>,
     pub last_events: Vec<String>,
+    /// Engine summary: the last cycle time, the error count and the status.
+    pub last_cycle: Option<String>,
+    pub errors: u64,
+    pub status: Option<String>,
+    /// Engine: releases refused in the last cycle, as (code, reason).
+    pub refused: Vec<(String, String)>,
+    /// Engine: the card the engine released last.
+    pub last_release: Option<String>,
+    /// Watch: open alerts, the first one first.
+    pub alerts: Vec<String>,
 }
 
 /// runs/loop/flow/<board>.json, read only. Stage names and side boxes follow loop/flow.py.
@@ -252,6 +279,24 @@ pub struct Flow {
     pub watch: Log,
     /// Groups named in the file's `groups` section, so a group with no cards still gets a lane.
     pub listed_groups: Vec<String>,
+    /// Lane names, e.g. P3 = apply. Empty when the file has no `group_names`.
+    pub group_names: BTreeMap<String, String>,
+    /// Health from the file: (state, cause). None when the file has no `health`.
+    pub health: Option<(String, String)>,
+    /// The system block (loop/flow.py read_system). None when the file has none.
+    pub system: Option<System>,
+}
+
+/// The memory gate, the local LLM and the Hermes agents, as loop/flow.py read them. A null field is None.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct System {
+    pub mem_free_pct: Option<f64>,
+    pub gate_threshold_pct: Option<f64>,
+    pub gate_ok: Option<bool>,
+    pub llm_rss_gb: Option<f64>,
+    pub llm_loaded: Option<bool>,
+    pub agents: Option<u64>,
+    pub agents_rss_gb: Option<f64>,
 }
 
 impl Flow {
@@ -269,6 +314,45 @@ impl Flow {
     }
 }
 
+const STATES: [&str; 5] = ["run", "stuck", "on_you", "queued", "done"];
+
+/// The state of a card: the file's `state` when it is one of the five, else worked out from
+/// today's fields (`stage`, `status`, the owner box). Queued is the fallback for the rest.
+fn flow_state(c: &Value, id: &str, owner: &[String]) -> String {
+    let raw = text(c, "state").unwrap_or_default();
+    if STATES.contains(&raw.as_str()) {
+        return raw;
+    }
+    let stage = text(c, "stage").unwrap_or_default();
+    let status = text(c, "status").unwrap_or_default();
+    let s = if stage == "done" || status == "done" {
+        "done"
+    } else if owner.iter().any(|o| o == id) {
+        "on_you"
+    } else if status == "triage" {
+        "stuck"
+    } else if status == "running" {
+        "run"
+    } else {
+        "queued"
+    };
+    s.to_string()
+}
+
+/// The wire column of a card when the file does not name one. A queued card waits in orchestrator.
+fn wire_of(state: &str, id: &str, advisor: &[String], stage: &str) -> String {
+    let s = match state {
+        "done" => "done",
+        "on_you" => "owner",
+        _ if advisor.iter().any(|a| a == id) => "advisor",
+        _ if stage.is_empty() || stage.starts_with("blocked") || stage == "running" => {
+            "orchestrator"
+        }
+        _ => stage,
+    };
+    s.to_string()
+}
+
 /// Parses a flow file. Errors are one line that names the problem.
 pub fn parse_flow(input: &str) -> Result<Flow, String> {
     let root: Value = serde_json::from_str(input).map_err(|e| format!("not valid JSON ({e})"))?;
@@ -276,44 +360,97 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
         return Err("the top level is not a JSON object".to_string());
     }
     let board = text(&root, "board").ok_or_else(|| "board is missing".to_string())?;
+    let side = root.get("side");
+    let ids = |key: &str| side.and_then(|s| s.get(key)).map_or(Vec::new(), |b| strings(b, "cards"));
+    let owner = ids("owner");
+    let advisor = ids("advisor");
     let mut cards = Vec::new();
     for c in root.get("cards").and_then(Value::as_array).into_iter().flatten() {
         let card = text(c, "card").ok_or_else(|| "a card has no id".to_string())?;
+        let state = flow_state(c, &card, &owner);
+        let stage = text(c, "stage").unwrap_or_default();
+        let wire = text(c, "wire_stage").unwrap_or_else(|| wire_of(&state, &card, &advisor, &stage));
         cards.push(FlowCard {
+            code: text(c, "code").unwrap_or_else(|| card.clone()),
             title: text(c, "title").unwrap_or_default(),
             group: text(c, "group").unwrap_or_else(|| "other".to_string()),
             status: text(c, "status").unwrap_or_default(),
-            stage: text(c, "stage").unwrap_or_default(),
+            stage,
             action: text(c, "action").unwrap_or_default(),
             reason: text(c, "reason").unwrap_or_default(),
             profile: text(c, "profile"),
             served_model: text(c, "served_model"),
-            minutes_in_stage: num(c, "minutes_in_stage"),
+            model_source: text(c, "model_source"),
+            minutes_in_stage: num(c, "in_stage_minutes").or_else(|| num(c, "minutes_in_stage")),
+            state,
+            wire_stage: wire,
+            cause: text(c, "cause").unwrap_or_default(),
+            next_action: text(c, "next_action").unwrap_or_default(),
+            next_stage: text(c, "next_stage").unwrap_or_default(),
+            refused: text(c, "refused"),
+            parents: strings(c, "parents"),
+            round: uint(c, "round"),
             card,
         });
     }
-    let side = root.get("side");
-    let ids = |key: &str| side.and_then(|s| s.get(key)).map_or(Vec::new(), |b| strings(b, "cards"));
     let log = |key: &str| {
         let b = side.and_then(|s| s.get(key));
+        let summary = b.and_then(|x| x.get("summary"));
         Log {
             last_run: b.and_then(|x| text(x, "last_run")),
             last_events: b.map_or(Vec::new(), |x| strings(x, "last_events")),
+            last_cycle: summary.and_then(|s| text(s, "last_cycle")),
+            errors: summary.and_then(|s| uint(s, "errors")).unwrap_or(0),
+            status: summary.and_then(|s| text(s, "status")),
+            refused: b
+                .and_then(|x| x.get("refused"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|r| Some((text(r, "code")?, text(r, "reason").unwrap_or_default())))
+                .collect(),
+            last_release: b.and_then(|x| text(x, "last_release")),
+            alerts: b.map_or(Vec::new(), |x| strings(x, "alerts")),
         }
     };
+    let health = side
+        .and_then(|s| s.get("health"))
+        .and_then(|h| Some((text(h, "state")?, text(h, "cause").unwrap_or_default())));
     Ok(Flow {
         board,
         generated: text(&root, "generated").unwrap_or_default(),
         cards,
-        owner: ids("owner"),
-        advisor: ids("advisor"),
+        owner,
+        advisor,
         engine: log("engine"),
         watch: log("watch"),
         listed_groups: root
             .get("groups")
             .and_then(Value::as_object)
             .map_or(Vec::new(), |g| g.keys().cloned().collect()),
+        group_names: root
+            .get("group_names")
+            .and_then(Value::as_object)
+            .map_or(BTreeMap::new(), |g| {
+                g.iter()
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                    .collect()
+            }),
+        health,
+        system: root.get("system").filter(|s| s.is_object()).map(system_of),
     })
+}
+
+fn system_of(v: &Value) -> System {
+    System {
+        mem_free_pct: num(v, "mem_free_pct"),
+        gate_threshold_pct: num(v, "gate_threshold_pct"),
+        gate_ok: v.get("gate_ok").and_then(Value::as_bool),
+        llm_rss_gb: num(v, "llm_rss_gb"),
+        llm_loaded: v.get("llm_loaded").and_then(Value::as_bool),
+        agents: uint(v, "agents"),
+        agents_rss_gb: num(v, "agents_rss_gb"),
+    }
 }
 
 /// Reads a flow file. Errors name the path and the fix.
