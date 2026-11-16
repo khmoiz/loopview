@@ -1,6 +1,7 @@
 //! Screens. Each page is one topic; widgets come from ratatui.
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Bar, BarChart, BarGroup, Block, Borders, Cell, Clear, Paragraph, Row, Table, TableState, Tabs,
@@ -10,13 +11,14 @@ use ratatui::Frame;
 use serde_json::Value;
 
 use crate::app::{App, Page};
-use crate::data::{threshold, CardState, Group, Metrics, State};
+use crate::data::{threshold, CardState, Flow, FlowCard, Group, Log, Metrics, State};
 use crate::theme::Theme;
 
 const NO_METRICS: &str = "No data. Run python3 -m loop metrics.";
 const NO_AREAS: &str = "No data. Run python3 -m loop import.";
 const KEYS: &str =
     "Tab page · Enter open · Bksp back · s sort · f filter · r reload · ? keys · q quit";
+const FLOW_KEYS: &str = "Tab page · g group · Up/Down scroll · r reload · ? keys · q quit";
 
 pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
     let [head, tabs, body, foot] = Layout::vertical([
@@ -32,9 +34,11 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         .select(app.page.index())
         .highlight_style(t.tab())
         .style(t.dim())
+        .padding("", "")
         .divider(" ");
     f.render_widget(tabs_w, tabs);
     match app.page {
+        Page::Flow => flow(f, body, app, t),
         Page::Health => health(f, body, app, t),
         Page::Cards => cards(f, body, app, t),
         Page::Roles => roles(f, body, app, t),
@@ -42,16 +46,19 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         Page::Tokens => tokens(f, body, app, t),
         Page::Resumes => resumes(f, body, app, t),
         Page::Applications => applications(f, body, app, t),
+        Page::Models => models(f, body, app, t),
     }
+    let keys = if app.page == Page::Flow { FLOW_KEYS } else { KEYS };
     let foot_text = match &app.status {
-        Some(s) => format!("{s} · {KEYS}"),
-        None => KEYS.to_string(),
+        Some(s) => format!("{s} · {keys}"),
+        None => keys.to_string(),
     };
     f.render_widget(Paragraph::new(Span::styled(foot_text, t.dim())), foot);
     if app.show_help {
         help(f, f.area(), t);
     }
 }
+
 
 fn header(app: &App, t: &Theme) -> Line<'static> {
     let g = &app.metrics.generated;
@@ -1031,6 +1038,534 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
 }
 
+// ---- Flow: the loop as one wire of boxes per group (P3-FLOW-VIEW) -------------
+
+/// The boxes on the wire, in order. The names are the stages in loop/flow.py.
+const WIRE: [&str; 9] = [
+    "orchestrator",
+    "release",
+    "worker",
+    "receipt",
+    "reviewer",
+    "verdict",
+    "refresh",
+    "ack",
+    "done",
+];
+/// Narrowest wire box in columns, border included. "orchestrator" must fit on one line.
+const WIRE_MIN_BOX: usize = 13;
+/// Narrowest side box in columns, border included.
+const SIDE_MIN_BOX: usize = 18;
+
+/// A box with its text already wrapped. Height: title, count, body lines, and the two borders.
+#[derive(Clone, Debug, PartialEq)]
+struct PlacedBox {
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+    title: Vec<String>,
+    sub: Vec<String>,
+    lines: Vec<String>,
+    lit: bool,
+}
+
+/// One wire: its boxes, the cells of the wire in order from the orchestrator (x, y, glyph), the index
+/// of the furthest lit box's junction (cells up to it are lit), and its height in rows.
+#[derive(Clone, Debug, PartialEq)]
+struct Wire {
+    boxes: Vec<PlacedBox>,
+    path: Vec<(usize, usize, char)>,
+    lit_to: Option<usize>,
+    height: usize,
+}
+
+/// Columns for `n` boxes in a row of `width`: how many per row, and the width of each column.
+/// The gap between boxes is one column.
+fn grid(width: usize, n: usize, min_box: usize, max_per_row: usize) -> (usize, Vec<usize>) {
+    let per_row = ((width + 1) / (min_box + 1)).clamp(1, max_per_row.min(n.max(1)));
+    let avail = width.max(per_row) - (per_row - 1);
+    let (base, extra) = (avail / per_row, avail % per_row);
+    (per_row, (0..per_row).map(|j| base + usize::from(j < extra)).collect())
+}
+
+/// Left edge of each column: the first at `offset`, one gap column between columns.
+fn columns(ws: &[usize], offset: usize) -> Vec<usize> {
+    let mut x = offset;
+    ws.iter()
+        .map(|w| {
+            let at = x;
+            x += w + 1;
+            at
+        })
+        .collect()
+}
+
+/// Cuts text into lines of at most `width` columns. Lines break at spaces, and a long word breaks after
+/// a hyphen or a slash. A word with none of those is cut only when it cannot fit at all.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(4);
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for word in text.split_whitespace() {
+        let sep = usize::from(!cur.is_empty());
+        if cur.chars().count() + sep + word.chars().count() <= width {
+            if sep == 1 {
+                cur.push(' ');
+            }
+            cur.push_str(word);
+            continue;
+        }
+        if !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+        let mut rest: Vec<char> = word.chars().collect();
+        while rest.len() > width {
+            let cut = (1..=width)
+                .rev()
+                .find(|&p| matches!(rest[p - 1], '-' | '/' | '_' | '.'))
+                .unwrap_or(width);
+            out.push(rest[..cut].iter().collect());
+            rest.drain(..cut);
+        }
+        cur = rest.iter().collect();
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn age_text(minutes: Option<f64>) -> String {
+    match minutes {
+        None => "no data".to_string(),
+        Some(m) if m < 1.0 => "<1m".to_string(),
+        Some(m) if m < 60.0 => format!("{}m", m.round() as u64),
+        Some(m) if m < 2880.0 => format!("{}h", (m / 60.0).round() as u64),
+        Some(m) => format!("{}d", (m / 1440.0).round() as u64),
+    }
+}
+
+fn count_text(n: usize) -> String {
+    match n {
+        0 => "no cards".to_string(),
+        1 => "1 card".to_string(),
+        n => format!("{n} cards"),
+    }
+}
+
+/// "2026-11-16T09:58:00-05:00" becomes "2026-11-16 09:58". Missing times read "no data".
+fn short_time(s: Option<&str>) -> String {
+    match s {
+        Some(s) if !s.is_empty() => s.chars().take(16).collect::<String>().replace('T', " "),
+        _ => "no data".to_string(),
+    }
+}
+
+/// One card in a box: "P3-F7 worker-haiku · claude-haiku-5-5 · 4m". The code is the first word of the title.
+fn card_line(c: &FlowCard) -> String {
+    let code = c.title.split_whitespace().next().unwrap_or(c.card.as_str());
+    let profile = c.profile.as_deref().unwrap_or("no data");
+    let model = c.served_model.as_deref().unwrap_or("no data");
+    format!("{code} {profile} · {model} · {}", age_text(c.minutes_in_stage))
+}
+
+fn or_none(lines: Vec<String>, none: &str) -> Vec<String> {
+    if lines.is_empty() {
+        vec![none.to_string()]
+    } else {
+        lines
+    }
+}
+
+/// A box with its text wrapped to the box. `x` and `y` are its top-left corner; `h` is set later.
+fn make_box(x: usize, w: usize, title: &str, sub: &str, body: &[String], lit: bool) -> PlacedBox {
+    let inner = w.saturating_sub(2).max(4);
+    PlacedBox {
+        x,
+        y: 0,
+        w,
+        h: 0,
+        title: wrap(title, inner),
+        sub: wrap(sub, inner),
+        lines: body.iter().flat_map(|l| wrap(l, inner)).collect(),
+        lit,
+    }
+}
+
+fn box_height(b: &PlacedBox) -> usize {
+    b.title.len() + b.sub.len() + b.lines.len() + 2
+}
+
+/// Lays out one wire for a width. `stages` holds the cards on each box, in WIRE order.
+///
+/// The wire runs along the top of each row of boxes, at the junction over each box. A row that does not
+/// reach the right edge turns down the right-hand column, runs back left in the gap, and drops into the
+/// next row. The cells from the orchestrator to the furthest lit box are lit.
+fn wire_layout(width: usize, stages: &[Vec<&FlowCard>]) -> Wire {
+    // Column 0 and the last column carry the wire between rows, so boxes sit in columns 1..width-1.
+    let (per_row, ws) = grid(width.saturating_sub(2), WIRE.len(), WIRE_MIN_BOX, WIRE.len());
+    let last = width - 1;
+    let rows = WIRE.len().div_ceil(per_row);
+    let furthest = (0..WIRE.len()).rev().find(|&i| !stages[i].is_empty());
+    let mut out = Wire {
+        boxes: Vec::new(),
+        path: Vec::new(),
+        lit_to: None,
+        height: 0,
+    };
+    let mut at_box = vec![0usize; WIRE.len()];
+    let mut y = 0;
+    for r in 0..rows {
+        let first = r * per_row;
+        let n = per_row.min(WIRE.len() - first);
+        let xs = columns(&ws[..n], 1);
+        let mut boxes: Vec<PlacedBox> = (0..n)
+            .map(|j| {
+                let i = first + j;
+                let mut b = make_box(
+                    xs[j],
+                    ws[j],
+                    WIRE[i],
+                    &count_text(stages[i].len()),
+                    &stages[i].iter().map(|c| card_line(c)).collect::<Vec<_>>(),
+                    !stages[i].is_empty(),
+                );
+                b.y = y + 1;
+                b
+            })
+            .collect();
+        let h = boxes.iter().map(box_height).max().unwrap_or(2);
+        for b in &mut boxes {
+            b.h = h;
+        }
+        let centres: Vec<usize> = boxes.iter().map(|b| b.x + b.w / 2).collect();
+        let start = if r == 0 { centres[0] } else { 0 };
+        for x in start..=last {
+            let mut ch = '─';
+            if let Some(j) = centres.iter().position(|&c| c == x) {
+                ch = '┯';
+                at_box[first + j] = out.path.len();
+            }
+            if x == 0 {
+                ch = '└';
+            }
+            if x == last && r + 1 < rows {
+                ch = '┐';
+            }
+            out.path.push((x, y, ch));
+        }
+        let block = 1 + h;
+        if r + 1 < rows {
+            let gap = y + block;
+            for vy in y + 1..gap {
+                out.path.push((last, vy, '│'));
+            }
+            out.path.push((last, gap, '┘'));
+            for x in (1..last).rev() {
+                out.path.push((x, gap, '─'));
+            }
+            out.path.push((0, gap, '┌'));
+        }
+        out.boxes.extend(boxes);
+        out.height = y + block;
+        y += block + 1;
+    }
+    out.lit_to = furthest.map(|f| at_box[f]);
+    out
+}
+
+/// Side boxes (engine, watch, advisor, owner). They are not on the wire and have no lit state.
+/// Returns the boxes and their total height.
+fn side_layout(width: usize, flow: &Flow, group: Option<&str>) -> (Vec<PlacedBox>, usize) {
+    let mine = |c: &FlowCard| group.map_or(true, |g| c.group == g);
+    // An id with no card in the file is still listed, so the box keeps its work.
+    let listed = |ids: &[String]| -> Vec<String> {
+        ids.iter()
+            .filter_map(|id| match flow.cards.iter().find(|c| c.card == *id) {
+                Some(c) => mine(c).then(|| card_line(c)),
+                None => Some(id.clone()),
+            })
+            .collect()
+    };
+    let log = |l: &Log| or_none(l.last_events.clone(), "no events");
+    let advisor = listed(&flow.advisor);
+    let owner = listed(&flow.owner);
+    let specs = vec![
+        (
+            "engine".to_string(),
+            format!("last cycle {}", short_time(flow.engine.last_run.as_deref())),
+            log(&flow.engine),
+        ),
+        (
+            "watch".to_string(),
+            format!("last run {}", short_time(flow.watch.last_run.as_deref())),
+            log(&flow.watch),
+        ),
+        (
+            "advisor (Fable runs)".to_string(),
+            count_text(advisor.len()),
+            or_none(advisor, "no cards"),
+        ),
+        (
+            "owner (waiting for you)".to_string(),
+            count_text(owner.len()),
+            or_none(owner, "no cards"),
+        ),
+    ];
+    let (per_row, ws) = grid(width, specs.len(), SIDE_MIN_BOX, specs.len());
+    let xs = columns(&ws, 0);
+    let mut out = Vec::new();
+    let mut y = 0;
+    for chunk in specs.chunks(per_row) {
+        let mut row: Vec<PlacedBox> = chunk
+            .iter()
+            .enumerate()
+            .map(|(j, (title, sub, body))| {
+                let mut b = make_box(xs[j], ws[j], title, sub, body, false);
+                b.y = y;
+                b
+            })
+            .collect();
+        let h = row.iter().map(box_height).max().unwrap_or(2);
+        for b in &mut row {
+            b.h = h;
+        }
+        out.extend(row);
+        y += h + 1;
+    }
+    (out, y.saturating_sub(1))
+}
+
+/// Draws into the Flow page. `top` is the first logical row shown (scrolling).
+struct Canvas<'a> {
+    buf: &'a mut Buffer,
+    area: Rect,
+    top: usize,
+}
+
+impl Canvas<'_> {
+    fn put(&mut self, x: usize, y: usize, s: &str, style: Style) {
+        if y < self.top || x >= self.area.width as usize {
+            return;
+        }
+        let row = y - self.top;
+        if row >= self.area.height as usize {
+            return;
+        }
+        let width = self.area.width as usize - x;
+        let _ = self.buf.set_stringn(
+            self.area.x + x as u16,
+            self.area.y + row as u16,
+            s,
+            width,
+            style,
+        );
+    }
+}
+
+/// The heavy form of a wire glyph, for lit cells. Under NO_COLOR the shape still says what is lit.
+fn heavy(ch: char) -> char {
+    match ch {
+        '─' => '━',
+        '│' => '┃',
+        '┯' => '┳',
+        '┐' => '┓',
+        '┘' => '┛',
+        '┌' => '┏',
+        '└' => '┗',
+        other => other,
+    }
+}
+
+fn draw_box(c: &mut Canvas, b: &PlacedBox, y0: usize, t: &Theme) {
+    let (tl, tr, bl, br, hz, vt, jn) = if b.lit {
+        ('╔', '╗', '╚', '╝', '═', '║', '╩')
+    } else {
+        ('┌', '┐', '└', '┘', '─', '│', '┴')
+    };
+    let top = y0 + b.y;
+    let bottom = top + b.h - 1;
+    let edge = if b.lit { t.tab() } else { t.line() };
+    let rule: String = std::iter::repeat(hz).take(b.w - 2).collect();
+    let fill = " ".repeat(b.w - 2);
+    c.put(b.x, top, &format!("{tl}{rule}{tr}"), edge);
+    for yy in top + 1..bottom {
+        c.put(b.x, yy, &format!("{vt}{fill}{vt}"), edge);
+    }
+    c.put(b.x, bottom, &format!("{bl}{rule}{br}"), edge);
+    c.put(b.x + b.w / 2, top, &jn.to_string(), edge);
+    let head = if b.lit {
+        t.text().add_modifier(Modifier::BOLD)
+    } else {
+        t.dim()
+    };
+    let body = if b.lit { t.text() } else { t.dim() };
+    let mut yy = top + 1;
+    for line in &b.title {
+        c.put(b.x + 1, yy, line, head);
+        yy += 1;
+    }
+    for line in &b.sub {
+        c.put(b.x + 1, yy, line, head);
+        yy += 1;
+    }
+    for line in &b.lines {
+        c.put(b.x + 1, yy, line, body);
+        yy += 1;
+    }
+}
+
+fn draw_wire(c: &mut Canvas, wire: &Wire, y0: usize, tick: u64, t: &Theme) {
+    for b in &wire.boxes {
+        draw_box(c, b, y0, t);
+    }
+    for (i, &(x, y, ch)) in wire.path.iter().enumerate() {
+        let lit = wire.lit_to.is_some_and(|e| i <= e);
+        let (ch, style) = if lit {
+            (heavy(ch), t.tab())
+        } else {
+            (ch, t.line())
+        };
+        c.put(x, y0 + y, &ch.to_string(), style);
+    }
+    // The charge: one bright cell per tick, from the orchestrator to the furthest lit box.
+    if let Some(e) = wire.lit_to {
+        let (x, y, _) = wire.path[(tick % (e as u64 + 1)) as usize];
+        c.put(x, y0 + y, "●", t.text().add_modifier(Modifier::BOLD));
+    }
+}
+
+fn note(f: &mut Frame, area: Rect, msg: &str, t: &Theme) {
+    f.render_widget(
+        Paragraph::new(Span::styled(msg.to_string(), t.dim())).wrap(Wrap { trim: true }),
+        area,
+    );
+}
+
+fn flow(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    let Some(flow) = app.flow.as_ref() else {
+        let msg = app
+            .flow_error
+            .clone()
+            .unwrap_or_else(|| format!("No data. Run python3 -m loop flow --board {}.", app.board));
+        return note(f, area, &msg, t);
+    };
+    if area.width < 20 {
+        return note(f, area, "Widen the terminal to at least 20 columns.", t);
+    }
+    let group = app.group();
+    let groups = match &group {
+        Some(g) => vec![g.clone()],
+        None => flow.groups(),
+    };
+    let w = area.width as usize;
+    // Rows: 0 summary, 1 read error (if any), then one block per group with a blank row between.
+    let mut y = 2;
+    let mut wires = Vec::new();
+    for g in &groups {
+        let stages: Vec<Vec<&FlowCard>> = WIRE
+            .iter()
+            .map(|s| {
+                flow.cards
+                    .iter()
+                    .filter(|c| c.group == *g && c.stage == *s)
+                    .collect()
+            })
+            .collect();
+        let total = flow.cards.iter().filter(|c| c.group == *g).count();
+        let label = group.is_none().then(|| (y, format!("{g} · {}", count_text(total))));
+        if label.is_some() {
+            y += 1;
+        }
+        let wire = wire_layout(w, &stages);
+        let height = wire.height;
+        wires.push((y, wire, label));
+        y += height + 1;
+    }
+    let (side, side_h) = side_layout(w, flow, group.as_deref());
+    let side_y = y;
+    let total = side_y + side_h;
+    let top = app.scroll.min(total.saturating_sub(area.height as usize));
+    let mut c = Canvas {
+        buf: f.buffer_mut(),
+        area,
+        top,
+    };
+    let head = format!(
+        "Flow of {} · {} · group {} · updated {}",
+        flow.board,
+        count_text(flow.cards.len()),
+        group.as_deref().unwrap_or("all"),
+        short_time(Some(&flow.generated)),
+    );
+    c.put(0, 0, &head, t.text());
+    if app.flow_error.is_some() {
+        c.put(0, 1, "Last reload failed. Showing the last good read.", t.state(State::Amber));
+    }
+    if wires.is_empty() {
+        c.put(0, 2, "No open cards. Nothing is on the wire.", t.dim());
+    }
+    for (wy, wire, label) in &wires {
+        if let Some((ly, text)) = label {
+            c.put(0, *ly, text, t.text());
+        }
+        draw_wire(&mut c, wire, *wy, app.tick, t);
+    }
+    for b in &side {
+        draw_box(&mut c, b, side_y, t);
+    }
+}
+
+// ---- Models: one row per served model ------------------------------------------
+
+fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    if app.metrics.models.is_empty() {
+        return note(
+            f,
+            area,
+            "No data. Run python3 -m loop metrics (it writes the models section).",
+            t,
+        );
+    }
+    let body = section(f, area, "Models served (one row per model that ran; Flags names a fallback)", t);
+    let rows = app
+        .metrics
+        .models
+        .iter()
+        .map(|m| {
+            row(vec![
+                m.name.clone(),
+                num_opt(m.runs),
+                num_opt(m.cards),
+                count(m.tokens_in),
+                count(m.tokens_out),
+                if m.flags.is_empty() {
+                    "none".to_string()
+                } else {
+                    m.flags.join(", ")
+                },
+            ])
+        })
+        .collect();
+    table(
+        f,
+        body,
+        &["Model", "Runs", "Cards", "Tokens in", "Tokens out", "Flags"],
+        rows,
+        vec![
+            Constraint::Min(18),
+            Constraint::Length(6),
+            Constraint::Length(6),
+            Constraint::Length(11),
+            Constraint::Length(11),
+            Constraint::Min(20),
+        ],
+        None,
+        t,
+    );
+}
+
 fn help(f: &mut Frame, area: Rect, t: &Theme) {
     let lines = [
         "Tab / Shift-Tab    next or previous page",
@@ -1064,3 +1599,48 @@ fn help(f: &mut Frame, area: Rect, t: &Theme) {
         .style(Style::default());
     f.render_widget(Paragraph::new(body).block(block), rect);
 }
+
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+
+    #[test]
+    fn wrap_breaks_at_spaces_and_after_hyphens_never_inside_a_word() {
+        assert_eq!(
+            wrap("P3-F7 worker-haiku", 11),
+            vec!["P3-F7", "worker-", "haiku"]
+        );
+        assert_eq!(
+            wrap("claude-haiku-5-5 · 4m", 12),
+            vec!["claude-", "haiku-5-5 ·", "4m"]
+        );
+        assert_eq!(wrap("", 8), Vec::<String>::new());
+    }
+
+    #[test]
+    fn wire_is_one_row_at_130_and_two_rows_at_80() {
+        let none: Vec<Vec<&FlowCard>> = vec![Vec::new(); WIRE.len()];
+        let wide = wire_layout(130, &none);
+        let narrow = wire_layout(80, &none);
+        let rows = |w: &Wire| {
+            let mut ys: Vec<usize> = w.boxes.iter().map(|b| b.y).collect();
+            ys.dedup();
+            ys.len()
+        };
+        assert_eq!(rows(&wide), 1);
+        assert_eq!(rows(&narrow), 2);
+        // Every box stays inside the screen width, with column 0 and the last column left for the wire.
+        for (w, width) in [(&wide, 130), (&narrow, 80)] {
+            for b in &w.boxes {
+                assert!(b.x >= 1 && b.x + b.w <= width - 1, "box {} at {}+{}", b.title[0], b.x, b.w);
+            }
+        }
+    }
+
+    #[test]
+    fn no_lit_box_means_no_pulse_and_no_lit_wire() {
+        let none: Vec<Vec<&FlowCard>> = vec![Vec::new(); WIRE.len()];
+        assert_eq!(wire_layout(130, &none).lit_to, None);
+    }
+}
+

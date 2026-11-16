@@ -40,6 +40,11 @@
     "worker-alpha": {"role": "worker", "configured": "auto", "seen": "claude-haiku-5-5"},
     "worker-beta": {"role": "worker", "configured": "claude-haiku-5-5", "seen": null}
   },
+  "models": {
+    "claude-haiku-5-5": {"runs": 3, "cards": 2, "profiles": ["worker-alpha"], "tokens_in": 1500000, "tokens_out": 20000, "last_seen": "2026-11-15T09:30:00-05:00", "flags": []},
+    "claude-sonnet-5-5": {"runs": 2, "cards": 1, "profiles": ["worker-beta"], "tokens_in": null, "tokens_out": null, "last_seen": "2026-11-15T08:10:00-05:00", "flags": ["fallback from claude-haiku-5-5"]},
+    "fable-5-5": {"runs": 1, "cards": 1, "profiles": ["reviewer-fable"], "tokens_in": 40000, "tokens_out": 900, "last_seen": "2026-11-15T07:45:00-05:00", "flags": []}
+  },
   "causes": {"executor": 2, "orchestrator": 1, "spec": null, "unknown": 0},
   "cards": [
     {"card": "t_0a1b2c01", "code": "LOOP-41", "title": "invented sample one", "done": true, "tracked": true, "acked": true, "tries": 1, "verdicts": ["pass"],

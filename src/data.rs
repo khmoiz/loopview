@@ -181,6 +181,20 @@ pub struct Group {
     pub cost_usd: Option<f64>,
 }
 
+/// One served model from the `models` section (metrics.py, P3-FLOW-DATA): one row per model that ran.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelRow {
+    pub name: String,
+    pub runs: Option<u64>,
+    pub cards: Option<u64>,
+    pub profiles: Vec<String>,
+    pub tokens_in: Option<u64>,
+    pub tokens_out: Option<u64>,
+    pub last_seen: Option<String>,
+    /// Plain text, e.g. "fallback from claude-opus-5-5". Empty when nothing is flagged.
+    pub flags: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Metrics {
     pub generated: String,
@@ -199,6 +213,124 @@ pub struct Metrics {
     pub notes: Vec<String>,
     pub areas: Option<Value>,
     pub context: Option<Value>,
+    /// Served models, sorted by name. Empty when the file has no `models` section.
+    pub models: Vec<ModelRow>,
+}
+
+/// One card on the Flow wire (loop/flow.py): where it waits now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlowCard {
+    pub card: String,
+    pub title: String,
+    pub group: String,
+    pub status: String,
+    pub stage: String,
+    pub action: String,
+    pub reason: String,
+    pub profile: Option<String>,
+    pub served_model: Option<String>,
+    pub minutes_in_stage: Option<f64>,
+}
+
+/// The last lines of a cron box (engine, watch): when its output was last written, and its last events.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Log {
+    pub last_run: Option<String>,
+    pub last_events: Vec<String>,
+}
+
+/// runs/loop/flow/<board>.json, read only. Stage names and side boxes follow loop/flow.py.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flow {
+    pub board: String,
+    pub generated: String,
+    pub cards: Vec<FlowCard>,
+    /// Card ids in the owner box (cards waiting for you) and the advisor box (Fable runs).
+    pub owner: Vec<String>,
+    pub advisor: Vec<String>,
+    pub engine: Log,
+    pub watch: Log,
+}
+
+impl Flow {
+    /// Distinct card groups (LOOP, P2, P3, other), sorted.
+    pub fn groups(&self) -> Vec<String> {
+        let mut g: Vec<String> = self.cards.iter().map(|c| c.group.clone()).collect();
+        g.sort();
+        g.dedup();
+        g
+    }
+}
+
+/// Parses a flow file. Errors are one line that names the problem.
+pub fn parse_flow(input: &str) -> Result<Flow, String> {
+    let root: Value = serde_json::from_str(input).map_err(|e| format!("not valid JSON ({e})"))?;
+    if !root.is_object() {
+        return Err("the top level is not a JSON object".to_string());
+    }
+    let board = text(&root, "board").ok_or_else(|| "board is missing".to_string())?;
+    let mut cards = Vec::new();
+    for c in root.get("cards").and_then(Value::as_array).into_iter().flatten() {
+        let card = text(c, "card").ok_or_else(|| "a card has no id".to_string())?;
+        cards.push(FlowCard {
+            title: text(c, "title").unwrap_or_default(),
+            group: text(c, "group").unwrap_or_else(|| "other".to_string()),
+            status: text(c, "status").unwrap_or_default(),
+            stage: text(c, "stage").unwrap_or_default(),
+            action: text(c, "action").unwrap_or_default(),
+            reason: text(c, "reason").unwrap_or_default(),
+            profile: text(c, "profile"),
+            served_model: text(c, "served_model"),
+            minutes_in_stage: num(c, "minutes_in_stage"),
+            card,
+        });
+    }
+    let side = root.get("side");
+    let ids = |key: &str| side.and_then(|s| s.get(key)).map_or(Vec::new(), |b| strings(b, "cards"));
+    let log = |key: &str| {
+        let b = side.and_then(|s| s.get(key));
+        Log {
+            last_run: b.and_then(|x| text(x, "last_run")),
+            last_events: b.map_or(Vec::new(), |x| strings(x, "last_events")),
+        }
+    };
+    Ok(Flow {
+        board,
+        generated: text(&root, "generated").unwrap_or_default(),
+        cards,
+        owner: ids("owner"),
+        advisor: ids("advisor"),
+        engine: log("engine"),
+        watch: log("watch"),
+    })
+}
+
+/// Reads a flow file. Errors name the path and the fix.
+pub fn load_flow(path: &Path) -> Result<Flow, String> {
+    const FIX: &str = "Fix: run python3 -m loop flow";
+    let shown = path.display();
+    let body = std::fs::read_to_string(path).map_err(|e| {
+        let reason = match e.kind() {
+            std::io::ErrorKind::NotFound => "no such file".to_string(),
+            _ => e.to_string(),
+        };
+        format!("cannot read {shown}: {reason}. {FIX}")
+    })?;
+    parse_flow(&body).map_err(|e| format!("{shown} is not a flow file: {e}. {FIX}"))
+}
+
+/// The flow file for a board (the loop instance): runs/loop/flow/<board>.json.
+pub fn flow_file(board: &str) -> PathBuf {
+    PathBuf::from("runs/loop/flow").join(format!("{board}.json"))
+}
+
+/// A board name becomes a file name, so only letters, digits, '-' and '_' are allowed.
+pub fn valid_board(board: &str) -> bool {
+    !board.is_empty()
+        && board.len() <= 64
+        && board
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// Threshold text for the Health page (loop/README.md, Health table).
@@ -375,6 +507,18 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
         notes,
         areas: root.get("areas").cloned(),
         context: root.get("context").cloned(),
+        models: object(root.get("models"))
+            .map(|(name, m)| ModelRow {
+                name: name.clone(),
+                runs: uint(m, "runs"),
+                cards: uint(m, "cards"),
+                profiles: strings(m, "profiles"),
+                tokens_in: uint(m, "tokens_in"),
+                tokens_out: uint(m, "tokens_out"),
+                last_seen: text(m, "last_seen"),
+                flags: strings(m, "flags"),
+            })
+            .collect(),
     })
 }
 

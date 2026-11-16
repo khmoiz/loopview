@@ -122,3 +122,67 @@ fn cards_and_jobs_carry_names_and_an_unknown_job_keeps_its_id() {
     );
     assert_eq!(m.name("job-demo-002"), "job-demo-002");
 }
+
+const FLOW: &str = include_str!("fixtures/flow_fixture.json");
+
+#[test]
+fn flow_file_parses_cards_side_boxes_and_groups() {
+    let f = data::parse_flow(FLOW).unwrap();
+    assert_eq!(f.board, "jobhunter");
+    assert_eq!(f.cards.len(), 4);
+    assert_eq!(f.groups(), vec!["LOOP", "P2", "P3"]);
+    assert_eq!(f.owner, vec!["t_f1x0004"]);
+    assert_eq!(f.advisor, vec!["t_f1x0003"]);
+    assert_eq!(f.engine.last_events.len(), 2);
+    let worker = f.cards.iter().find(|c| c.card == "t_f1x0001").unwrap();
+    assert_eq!(worker.stage, "worker");
+    assert_eq!(worker.served_model.as_deref(), Some("claude-haiku-5-5"));
+    assert_eq!(worker.minutes_in_stage, Some(4.0));
+    let owner = f.cards.iter().find(|c| c.card == "t_f1x0004").unwrap();
+    assert_eq!(owner.served_model, None, "a null model stays unknown");
+}
+
+#[test]
+fn flow_file_errors_name_the_problem_on_one_line() {
+    let e = data::parse_flow("{ not json").unwrap_err();
+    assert!(e.contains("not valid JSON") && !e.contains('\n'), "{e}");
+    let e = data::parse_flow(r#"{"generated": "x", "cards": []}"#).unwrap_err();
+    assert!(e.contains("board is missing"), "{e}");
+    let e = data::load_flow(Path::new("tests/fixtures/no_flow.json")).unwrap_err();
+    assert!(e.contains("no_flow.json") && e.contains("python3 -m loop flow"), "{e}");
+}
+
+#[test]
+fn flow_file_is_per_board_and_the_board_name_is_checked() {
+    assert_eq!(
+        data::flow_file("jobhunter"),
+        Path::new("runs/loop/flow/jobhunter.json")
+    );
+    assert!(data::valid_board("jobhunter-loop_2"));
+    assert!(!data::valid_board("../etc"));
+    assert!(!data::valid_board("a/b"));
+    assert!(!data::valid_board(""));
+}
+
+#[test]
+fn models_block_gives_one_row_per_served_model_with_its_flags() {
+    let m = data::parse(GOOD).unwrap();
+    assert_eq!(m.models.len(), 3);
+    let fallback = m
+        .models
+        .iter()
+        .find(|r| r.name == "claude-sonnet-5-5")
+        .unwrap();
+    assert_eq!(fallback.flags, vec!["fallback from claude-haiku-5-5"]);
+    assert_eq!(fallback.tokens_in, None, "null tokens stay unknown");
+    let fable = m.models.iter().find(|r| r.name == "fable-5-5").unwrap();
+    assert_eq!(fable.runs, Some(1));
+    assert!(fable.flags.is_empty());
+}
+
+#[test]
+fn a_metrics_file_without_models_has_no_rows() {
+    let m = data::parse(NO_AREAS).unwrap();
+    assert!(m.models.is_empty());
+}
+

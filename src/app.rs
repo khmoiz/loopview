@@ -3,10 +3,14 @@ use std::path::PathBuf;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
-use crate::data::{self, Card, CardState, Metrics};
+use crate::data::{self, Card, CardState, Flow, Metrics};
+
+/// Number of tabs. Keys 1 to 9 jump to them.
+pub const PAGES: usize = 9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Flow,
     Health,
     Cards,
     Roles,
@@ -14,10 +18,12 @@ pub enum Page {
     Tokens,
     Resumes,
     Applications,
+    Models,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [
+    pub const ALL: [Page; PAGES] = [
+        Page::Flow,
         Page::Health,
         Page::Cards,
         Page::Roles,
@@ -25,6 +31,7 @@ impl Page {
         Page::Tokens,
         Page::Resumes,
         Page::Applications,
+        Page::Models,
     ];
 
     pub fn index(self) -> usize {
@@ -33,13 +40,15 @@ impl Page {
 
     pub fn title(self) -> &'static str {
         match self {
-            Page::Health => "1 Health",
-            Page::Cards => "2 Cards",
-            Page::Roles => "3 Roles",
-            Page::Failures => "4 Failures",
-            Page::Tokens => "5 Tokens",
-            Page::Resumes => "6 Resumes",
-            Page::Applications => "7 Apps",
+            Page::Flow => "1 Flow",
+            Page::Health => "2 Health",
+            Page::Cards => "3 Cards",
+            Page::Roles => "4 Roles",
+            Page::Failures => "5 Failures",
+            Page::Tokens => "6 Tokens",
+            Page::Resumes => "7 Resumes",
+            Page::Applications => "8 Apps",
+            Page::Models => "9 Models",
         }
     }
 }
@@ -94,7 +103,17 @@ pub struct App {
     pub sort: Sort,
     pub filter_idx: usize,
     pub status: Option<String>,
-    sel: [usize; 7],
+    /// The loop flow file (runs/loop/flow/<board>.json), its last good read, and the last read error.
+    pub flow_path: PathBuf,
+    pub flow: Option<Flow>,
+    pub flow_error: Option<String>,
+    /// Index into `group_options()`. 0 shows every group.
+    pub group_idx: usize,
+    /// Rows scrolled down on the Flow page.
+    pub scroll: usize,
+    /// Counts idle ticks. The pulse on the Flow wire moves one cell per tick.
+    pub tick: u64,
+    sel: [usize; PAGES],
     history: Vec<(Page, usize)>,
 }
 
@@ -103,17 +122,53 @@ impl App {
         App {
             metrics,
             path,
+            flow_path: data::flow_file(&board),
             board,
-            page: Page::Health,
+            page: Page::Flow,
             now,
             show_help: false,
             quit: false,
             sort: Sort::Worst,
             filter_idx: 0,
             status: None,
-            sel: [0; 7],
+            flow: None,
+            flow_error: None,
+            group_idx: 0,
+            scroll: 0,
+            tick: 0,
+            sel: [0; PAGES],
             history: Vec::new(),
         }
+    }
+
+    /// All groups on the Flow page: None is every group, then one entry per group.
+    pub fn group_options(&self) -> Vec<Option<String>> {
+        let mut out = vec![None];
+        if let Some(f) = &self.flow {
+            out.extend(f.groups().into_iter().map(Some));
+        }
+        out
+    }
+
+    /// The group the Flow page shows. None is every group.
+    pub fn group(&self) -> Option<String> {
+        let opts = self.group_options();
+        opts[self.group_idx % opts.len()].clone()
+    }
+
+    /// Reads the flow file. A failed read keeps the last good flow and records the error.
+    pub fn reload_flow(&mut self) {
+        match data::load_flow(&self.flow_path) {
+            Ok(f) => {
+                self.flow = Some(f);
+                self.flow_error = None;
+            }
+            Err(e) => self.flow_error = Some(e),
+        }
+    }
+
+    pub fn tick(&mut self) {
+        self.tick = self.tick.wrapping_add(1);
     }
 
     /// All filters in the order `f` cycles through them.
@@ -206,12 +261,14 @@ impl App {
             }
             Err(e) => self.status = Some(e),
         }
+        self.reload_flow();
     }
 
     fn go(&mut self, page: Page) {
         self.history.push((self.page, self.selected()));
         self.page = page;
         self.sel[page.index()] = 0;
+        self.scroll = 0;
     }
 
     fn open_card(&mut self, id: &str) {
@@ -250,13 +307,20 @@ impl App {
             KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = !self.show_help,
             _ if self.show_help => {}
-            KeyCode::Tab => self.set_page(Page::ALL[(self.page.index() + 1) % 7]),
-            KeyCode::BackTab => self.set_page(Page::ALL[(self.page.index() + 6) % 7]),
-            KeyCode::Char(c @ '1'..='7') => {
+            KeyCode::Tab => self.set_page(Page::ALL[(self.page.index() + 1) % PAGES]),
+            KeyCode::BackTab => self.set_page(Page::ALL[(self.page.index() + PAGES - 1) % PAGES]),
+            KeyCode::Char(c @ '1'..='9') => {
                 let i = c as usize - '1' as usize;
                 self.set_page(Page::ALL[i]);
             }
             KeyCode::Char('r') => self.reload(),
+            KeyCode::Char('g') if self.page == Page::Flow => {
+                self.group_idx = (self.group_idx + 1) % self.group_options().len();
+            }
+            KeyCode::Up | KeyCode::Char('k') if self.page == Page::Flow => {
+                self.scroll = self.scroll.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') if self.page == Page::Flow => self.scroll += 1,
             KeyCode::Char('s') if self.page == Page::Cards => {
                 self.sort = if self.sort == Sort::Worst {
                     Sort::Id
@@ -297,5 +361,6 @@ impl App {
 
     fn set_page(&mut self, page: Page) {
         self.page = page;
+        self.scroll = 0;
     }
 }

@@ -2,15 +2,16 @@
 
 Read-only terminal viewer for the loop health metrics. It shows whether the build loop is effective, where it fails, and whether it is green.
 
-loopview reads one JSON file that `python3 -m loop metrics` writes. It never runs Python. It never reads the board, the traces or `career/`. It never writes a file. It makes no network calls.
+loopview reads two JSON files: the one that `python3 -m loop metrics` writes, and the one that `python3 -m loop flow --board <name>` writes (`runs/loop/flow/<board>.json`, for the Flow tab). It never runs Python, never reads the board database, the traces or `career/`, and never writes a file. It makes no network calls.
 
 ## Owner quick start
 
-Run these four commands from the repository root. Each one exits 0 when its data is complete.
+Run these commands from the repository root. Each one exits 0 when its data is complete.
 
 ```sh
 .venv-career/bin/python -m loop usage --card t_xxxxxxxx   # token spans for one card; repeat per card. Exit 1 lists runs with no session data.
 python3 -m loop metrics                                    # writes runs/loop/metrics/latest.json and a .md report
+python3 -m loop flow --board jobhunter                     # writes runs/loop/flow/jobhunter.json (the Flow tab)
 loopview/target/release/loopview                           # terminal viewer: ? shows the keys, q quits
 loopview/target/release/loopview --plain                   # plain summary, then exit
 ```
@@ -60,14 +61,15 @@ Toolchain: Rust 1.100. Crates (exact pins in `Cargo.toml`): ratatui 0.30.2 (cros
 
 | Key | Action |
 |---|---|
-| `1` to `7` | Jump to a page |
+| `1` to `9` | Jump to a page |
 | `Tab` / `Shift-Tab` | Next or previous page |
-| `Up` / `Down`, `j` / `k` | Move the selection |
+| `Up` / `Down`, `j` / `k` | Move the selection (on Flow: scroll the page) |
+| `g` (Flow) | Cycle the group: all groups, then each group (LOOP, P2, P3...) |
 | `Enter` | Open the selected row (see below) |
 | `Backspace` | Back to the previous page |
 | `s` (Cards) | Sort: worst state or card id |
 | `f` (Cards) | Cycle the filter: all, red, amber, green, open, then each role |
-| `r` | Reload the file |
+| `r` | Reload both files |
 | `?` | Show the keys (`?` or `Esc` closes it) |
 | `q` or `Esc` | Quit |
 
@@ -75,15 +77,31 @@ Enter rules: a card row opens Cards on that card. A role row opens Cards filtere
 
 ## Pages
 
-1. **Health**: overall state, then each metric ranked worst first, with value, threshold and state. Data age turns amber after 24 h.
-2. **Cards**: card list, and the selected card's trail (oldest first), tokens and cost. Cost shows `unknown` when the file has no actual cost.
-3. **Roles**: executors and reviewers, and tokens per model.
-4. **Failures**: rejection causes (bar chart), faults and audit counts, and the findings list.
-5. **Tokens**: top 10 cards and jobs, tokens per role, model and job step, and tokens per try (sparkline).
-6. **Resumes**: pass rate and review rounds per writer model, and tokens per job.
-7. **Apps**: fill errors, application status per platform, accounts, mail and captcha solve rates.
+1. **Flow**: the loop as a wire of boxes (see below).
+2. **Health**: overall state, then each metric ranked worst first, with value, threshold and state. Data age turns amber after 24 h.
+3. **Cards**: card list, and the selected card's trail (oldest first), tokens and cost. Cost shows `unknown` when the file has no actual cost.
+4. **Roles**: executors and reviewers, and tokens per model.
+5. **Failures**: rejection causes (bar chart), faults and audit counts, and the findings list.
+6. **Tokens**: top 10 cards and jobs, tokens per role, model and job step, and tokens per try (sparkline).
+7. **Resumes**: pass rate and review rounds per writer model, and tokens per job.
+8. **Apps**: fill errors, application status per platform, accounts, mail and captcha solve rates.
+9. **Models**: one row per served model from the metrics `models` section, with runs, cards, tokens and a Flags column. A flag such as `fallback from <model>` means the profile was configured for another model.
 
 A section with no data shows one line that names the fix.
+
+## Flow
+
+The Flow tab reads `runs/loop/flow/<board>.json` (`--board`, default `jobhunter`; `--flow <path>` reads another file). It reloads the file every 5 seconds and never writes it. The header shows the board.
+
+- **The wire**: nine boxes in order: orchestrator, release, worker, receipt, reviewer, verdict, refresh, ack, done. Each box shows its count and its cards, one line per card: `P3-F7 worker-haiku · claude-haiku-5-5 · 4m` (code, profile, served model, time in the stage). Long words break at hyphens and slashes, never inside a word.
+- **Lit**: a box with work has double borders and bold text. The wire is lit up to the furthest lit box.
+- **Pulse**: one bright `●` runs along the lit wire from the orchestrator to the furthest lit box, one cell per 250 ms tick.
+- **Narrow terminals**: at 80 columns the boxes wrap to two rows, joined by a wire down the right side and back along the gap.
+- **Side boxes**, not on the wire: engine (last cycle and last events), watch, advisor (Fable runs) and owner (cards waiting for you). Each lists its cards, or says `no cards`.
+- **Groups**: one wire per group when the file has several. The default shows every group stacked. `g` then shows one group at a time, and a further `g` after the last group returns to all.
+- **Scrolling**: when the page is taller than the screen, `Up`/`Down` scroll it.
+- **Missing file**: one line that names the path and `python3 -m loop flow`. A failed reload keeps the last good read and says so.
+
 
 ## Colour
 
@@ -114,8 +132,9 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-- `tests/data.rs`: parsing (good file, missing section, truncated JSON), ranking, card states, trail, time parsing.
-- `tests/render.rs`: ratatui `TestBackend` renders. Health finds the overall state. Cards sort and filter keys. `NO_COLOR` leaves no colour. Every page renders at 80 columns. Enter and Backspace.
+- `tests/data.rs`: parsing (good file, missing section, truncated JSON), ranking, card states, trail, time parsing, the models block, the flow file, and the board name check.
+- `tests/render.rs`: ratatui `TestBackend` renders. Health finds the overall state. Cards sort and filter keys. `NO_COLOR` leaves no colour. Every page renders at 80 columns. Enter and Backspace. Flow: the wire and its boxes, lit boxes, the pulse moving one cell per tick, side boxes, group keys, the 80-column two-row wire, scrolling, the missing-file and failed-reload lines. Models: the fallback row.
+- `src/ui.rs` unit tests: word wrap, the column grid, and the wire at 130 and 80 columns.
 - `tests/cli.rs`: `--plain`, piped output, `--help`, `--version`, and the one-line errors with exit 1.
 
 Fixtures in `tests/fixtures/` use invented numbers and ids only.

@@ -1,0 +1,28 @@
+{
+  "board": "jobhunter",
+  "generated": "2026-11-16T10:00:00-05:00",
+  "stages": [
+    {"name": "orchestrator", "cards": []},
+    {"name": "release", "cards": []},
+    {"name": "worker", "cards": ["t_f1x0001"]},
+    {"name": "receipt", "cards": []},
+    {"name": "reviewer", "cards": ["t_f1x0002"]},
+    {"name": "verdict", "cards": []},
+    {"name": "refresh", "cards": []},
+    {"name": "ack", "cards": []},
+    {"name": "done", "cards": []}
+  ],
+  "side": {
+    "owner": {"cards": ["t_f1x0004"]},
+    "advisor": {"cards": ["t_f1x0003"]},
+    "engine": {"last_run": "2026-11-16T09:58:00-05:00", "last_events": ["cycle 41: 3 cards moved", "cycle 41: 0 errors"]},
+    "watch": {"last_run": "2026-11-16T09:59:30-05:00", "last_events": ["watch: no alerts"]}
+  },
+  "groups": {"LOOP": 2, "P2": 1, "P3": 1},
+  "cards": [
+    {"action": "execute", "card": "t_f1x0001", "group": "P3", "minutes_in_stage": 4.0, "profile": "worker-haiku", "reason": "invented worker card", "served_model": "claude-haiku-5-5", "stage": "worker", "status": "running", "title": "P3-F7 [dev] invented sample worker card"},
+    {"action": "qa", "card": "t_f1x0002", "group": "LOOP", "minutes_in_stage": 12.0, "profile": "reviewer-sonnet", "reason": "invented review card", "served_model": "claude-sonnet-5-5", "stage": "reviewer", "status": "review", "title": "LOOP-9 [review] invented sample review card"},
+    {"action": "escalate", "card": "t_f1x0003", "group": "LOOP", "minutes_in_stage": 30.0, "profile": "reviewer-fable", "reason": "invented advisor run", "served_model": "fable-5-5", "stage": "advisor", "status": "running", "title": "LOOP-12 [review] invented advisor run"},
+    {"action": "held", "card": "t_f1x0004", "group": "P2", "minutes_in_stage": 95.0, "profile": "default", "reason": "invented owner card", "served_model": null, "stage": "owner", "status": "blocked", "title": "P2-F4 [dev] invented owner card"}
+  ]
+}
