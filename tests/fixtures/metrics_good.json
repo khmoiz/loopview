@@ -36,19 +36,19 @@
   },
   "causes": {"executor": 2, "orchestrator": 1, "spec": null, "unknown": 0},
   "cards": [
-    {"card": "t_0a1b2c01", "done": true, "tracked": true, "acked": true, "tries": 1, "verdicts": ["pass"],
+    {"card": "t_0a1b2c01", "code": "LOOP-41", "title": "invented sample one", "done": true, "tracked": true, "acked": true, "tries": 1, "verdicts": ["pass"],
      "reviewers": ["reviewer-one"], "first_pass": "yes", "executor": "worker-alpha", "escalations": 0,
      "wall_minutes": 12.5, "usage_runs": 1, "tokens_in": 812345, "tokens_out": 9012, "cost_usd": null,
      "prompt_growth_per_try": null},
-    {"card": "t_0a1b2c02", "done": true, "tracked": true, "acked": false, "tries": 2, "verdicts": ["fail", "pass"],
+    {"card": "t_0a1b2c02", "code": "LOOP-42", "title": "invented sample two", "done": true, "tracked": true, "acked": false, "tries": 2, "verdicts": ["fail", "pass"],
      "reviewers": ["reviewer-one", "reviewer-one"], "first_pass": "no", "executor": "worker-beta", "escalations": 0,
      "wall_minutes": 40.0, "usage_runs": 2, "tokens_in": 1200000, "tokens_out": 15000, "cost_usd": null,
      "prompt_growth_per_try": 1500.0},
-    {"card": "t_0a1b2c03", "done": false, "tracked": true, "acked": false, "tries": 3, "verdicts": ["fail"],
+    {"card": "t_0a1b2c03", "code": "LOOP-43", "title": "invented sample three", "done": false, "tracked": true, "acked": false, "tries": 3, "verdicts": ["fail"],
      "reviewers": ["reviewer-one"], "first_pass": "no", "executor": "worker-beta", "escalations": 1,
      "wall_minutes": 106.0, "usage_runs": 0, "tokens_in": null, "tokens_out": null, "cost_usd": null,
      "prompt_growth_per_try": null},
-    {"card": "t_0a1b2c04", "done": false, "tracked": false, "acked": false, "tries": 0, "verdicts": [],
+    {"card": "t_0a1b2c04", "code": "t_0a1b2c04", "title": "", "done": false, "tracked": false, "acked": false, "tries": 0, "verdicts": [],
      "reviewers": [], "first_pass": null, "executor": null, "escalations": 0,
      "wall_minutes": 0.0, "usage_runs": 0, "tokens_in": null, "tokens_out": null, "cost_usd": null,
      "prompt_growth_per_try": null}
@@ -90,12 +90,12 @@
       "2": {"cost_usd": null, "count": 1, "tokens_in": {"max": 1200000, "mean": 1200000.0}, "tokens_out": {"max": 15000, "mean": 15000.0}}
     },
     "top_cards": [
-      {"id": "t_0a1b2c02", "tokens_in": 1200000, "tokens_out": 15000},
-      {"id": "t_0a1b2c01", "tokens_in": 812345, "tokens_out": 9012}
+      {"id": "t_0a1b2c02", "tokens_in": 1200000, "tokens_out": 15000, "code": "LOOP-42", "title": "invented sample two"},
+      {"id": "t_0a1b2c01", "tokens_in": 812345, "tokens_out": 9012, "code": "LOOP-41", "title": "invented sample one"}
     ],
     "top_jobs": [
-      {"id": "job-demo-001", "tokens_in": 900000, "tokens_out": 9000},
-      {"id": "job-demo-002", "tokens_in": 300000, "tokens_out": 3000}
+      {"id": "job-demo-001", "tokens_in": 900000, "tokens_out": 9000, "company": "Example Labs", "role": "ML Platform Engineer"},
+      {"id": "job-demo-002", "tokens_in": 300000, "tokens_out": 3000, "company": null, "role": null}
     ]
   },
   "notes": ["Schema faults are null: LOOP comments are not in the traces."]

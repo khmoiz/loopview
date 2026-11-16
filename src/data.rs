@@ -87,6 +87,8 @@ impl CardState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Card {
     pub id: String,
+    pub code: Option<String>,
+    pub title: Option<String>,
     pub done: bool,
     pub acked: bool,
     pub tracked: bool,
@@ -312,6 +314,8 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
         let id = text(c, "card").ok_or_else(|| "a card has no id".to_string())?;
         cards.push(Card {
             id,
+            code: text(c, "code"),
+            title: text(c, "title"),
             done: c.get("done").and_then(Value::as_bool).unwrap_or(false),
             acked: c.get("acked").and_then(Value::as_bool).unwrap_or(false),
             tracked: c.get("tracked").and_then(Value::as_bool).unwrap_or(false),
@@ -433,6 +437,33 @@ impl Metrics {
 
     pub fn card(&self, id: &str) -> Option<&Card> {
         self.cards.iter().find(|c| c.id == id)
+    }
+
+    /// The name for a card or job id: "LOOP-28 loop guard: ..." or "Company · Role". Unknown ids stay as they are.
+    pub fn name(&self, id: &str) -> String {
+        if let Some(c) = self.card(id) {
+            return match (c.code.as_deref(), c.title.as_deref()) {
+                (Some(code), Some(title)) if !title.is_empty() => format!("{code} {title}"),
+                (Some(code), _) => code.to_string(),
+                _ => id.to_string(),
+            };
+        }
+        let job = self
+            .context
+            .as_ref()
+            .and_then(|c| c.get("top_jobs"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|r| r.get("id").and_then(Value::as_str) == Some(id));
+        match (
+            job.and_then(|r| text(r, "company")),
+            job.and_then(|r| text(r, "role")),
+        ) {
+            (Some(company), Some(role)) => format!("{company} · {role}"),
+            (Some(one), None) | (None, Some(one)) => one,
+            (None, None) => id.to_string(),
+        }
     }
 }
 

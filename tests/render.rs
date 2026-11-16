@@ -148,3 +148,71 @@ fn no_span_usage_is_named_on_tokens_and_absent_from_roles() {
     let roles = rows(&app, &Theme::new(true, false), 120, 40);
     assert!(!roles.contains("not_in_span"), "{roles}");
 }
+
+fn screen_text(app: &App, w: u16, h: u16) -> String {
+    screen(app, &Theme::new(true, false), w, h).0
+}
+
+#[test]
+fn cards_show_code_and_title_and_the_detail_pane_shows_all_three() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('2'));
+    for (w, h) in [(130, 40), (80, 24)] {
+        let text = screen_text(&app, w, h);
+        assert!(
+            text.contains("LOOP-41") && text.contains("LOOP-43"),
+            "{w}: {text}"
+        );
+    }
+    let wide = screen_text(&app, 130, 40);
+    assert!(wide.contains("invented sample three"), "{wide}");
+    assert!(wide.contains("t_0a1b2c03"), "{wide}");
+}
+
+#[test]
+fn tokens_show_card_codes_and_company_names_at_130_and_80_columns() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('5'));
+    for (w, h) in [(130, 40), (80, 24)] {
+        let text = screen_text(&app, w, h);
+        assert!(text.contains("LOOP-42"), "{w}: {text}");
+        assert!(text.contains("Example Labs"), "{w}: {text}");
+    }
+}
+
+#[test]
+fn selected_job_shows_its_id_in_the_detail_line() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('5'));
+    app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)); // past the two cards, onto the first job
+    let text = screen_text(&app, 130, 40);
+    assert!(text.contains("Job job-demo-001"), "{text}");
+}
+
+#[test]
+fn per_try_chart_fills_more_than_half_the_width() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('5'));
+    let text = rows(&app, &Theme::new(true, false), 120, 40);
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| l.contains("Mean tokens in per try"))
+        .expect("chart title");
+    let cols: Vec<usize> = lines[start + 1..]
+        .iter()
+        .flat_map(|l| {
+            l.chars()
+                .enumerate()
+                .filter(|(_, c)| "▁▂▃▄▅▆▇█".contains(*c))
+                .map(|(x, _)| x)
+        })
+        .collect();
+    let (lo, hi) = (cols.iter().min(), cols.iter().max());
+    let span = match (lo, hi) {
+        (Some(lo), Some(hi)) => hi - lo + 1,
+        _ => 0,
+    };
+    assert!(span > 60, "chart spans {span} of 120 columns\n{text}");
+}

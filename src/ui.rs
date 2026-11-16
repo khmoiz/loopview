@@ -3,8 +3,8 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Bar, BarChart, BarGroup, Block, Borders, Cell, Clear, Paragraph, Row, Sparkline, Table,
-    TableState, Tabs, Wrap,
+    Bar, BarChart, BarGroup, Block, Borders, Cell, Clear, Paragraph, Row, Table, TableState, Tabs,
+    Wrap,
 };
 use ratatui::Frame;
 use serde_json::Value;
@@ -154,6 +154,17 @@ fn value_text(v: Option<f64>) -> String {
     v.map_or("no data".to_string(), |x| format!("{x}"))
 }
 
+/// Cuts text to `max` columns. A cut text ends with an ellipsis.
+fn clip(s: &str, max: usize) -> String {
+    if max == 0 {
+        String::new()
+    } else if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(max - 1).collect::<String>())
+    }
+}
+
 fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let [head, body, age] = Layout::vertical([
         Constraint::Length(2),
@@ -218,7 +229,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             .areas(area);
         (l, d)
     } else {
-        let [l, d] = Layout::vertical([Constraint::Min(4), Constraint::Length(9)]).areas(area);
+        let [l, d] = Layout::vertical([Constraint::Min(4), Constraint::Length(11)]).areas(area);
         (l, d)
     };
     let sort = match app.sort {
@@ -231,6 +242,8 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         &format!("Cards · sort {sort} · filter {}", app.filter().label()),
         t,
     );
+    // The name gets what the other four columns (47 columns with gaps) leave.
+    let name_w = (list_body.width as usize).saturating_sub(47).max(12);
     let rows = visible
         .iter()
         .map(|c| {
@@ -240,7 +253,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                     card_state_text(s),
                     t.card_state(s),
                 ))),
-                Cell::from(c.id.clone()),
+                Cell::from(clip(&app.metrics.name(&c.id), name_w)),
                 Cell::from(c.tries.to_string()),
                 Cell::from(
                     c.first_pass
@@ -263,7 +276,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         rows,
         vec![
             Constraint::Length(10),
-            Constraint::Length(12),
+            Constraint::Length(name_w as u16),
             Constraint::Length(6),
             Constraint::Length(11),
             Constraint::Min(16),
@@ -282,6 +295,8 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Some(c) => {
             let trail = c.trail().join(" → ");
             let lines = vec![
+                Line::from(vec![Span::styled("Code    ", t.dim()), Span::styled(c.code.clone().unwrap_or_else(|| "no data".into()), t.text())]),
+                Line::from(vec![Span::styled("Title   ", t.dim()), Span::styled(c.title.clone().unwrap_or_else(|| "no data".into()), t.text())]),
                 Line::from(vec![Span::styled("Card    ", t.dim()), Span::styled(c.id.clone(), t.text())]),
                 Line::from(vec![
                     Span::styled("State   ", t.dim()),
@@ -578,9 +593,17 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let top_jobs = app.metrics.top_rows("top_jobs");
     let sel = app.selected();
     let n = top_cards.len();
-    let to_rows = |rows: &[(String, Option<u64>, Option<u64>)]| -> Vec<Row<'static>> {
+    // Two 10-column numbers and two gaps leave the rest of the row for the name.
+    let to_rows = |rows: &[(String, Option<u64>, Option<u64>)], area: Rect| -> Vec<Row<'static>> {
+        let name_w = (area.width as usize).saturating_sub(22);
         rows.iter()
-            .map(|(id, i, o)| row(vec![id.clone(), count(*i), count(*o)]))
+            .map(|(id, i, o)| {
+                row(vec![
+                    clip(&app.metrics.name(id), name_w),
+                    count(*i),
+                    count(*o),
+                ])
+            })
             .collect()
     };
     let widths = || {
@@ -595,21 +618,36 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         f,
         cards_body,
         &["Card", "In", "Out"],
-        to_rows(&top_cards),
+        to_rows(&top_cards, cards_body),
         widths(),
         (sel < n).then_some(sel),
         t,
     );
     let jobs_body = section(f, jobs_a, "Top 10 jobs by tokens (Enter opens Resumes)", t);
+    let [jobs_table, jobs_detail] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(jobs_body);
     table(
         f,
-        jobs_body,
+        jobs_table,
         &["Job", "In", "Out"],
-        to_rows(&top_jobs),
+        to_rows(&top_jobs, jobs_table),
         widths(),
         (sel >= n).then(|| sel - n),
         t,
     );
+    let detail = match sel.checked_sub(n).and_then(|i| top_jobs.get(i)) {
+        Some((id, _, _)) => {
+            let name = app.metrics.name(id);
+            let line = if name == *id {
+                format!("Job {id}")
+            } else {
+                format!("Job {id} · {name}")
+            };
+            Line::styled(clip(&line, jobs_body.width as usize), t.text())
+        }
+        None => Line::default(),
+    };
+    f.render_widget(Paragraph::new(detail), jobs_detail);
     let mut groups = Vec::new();
     for (kind, key) in [
         ("role", "per_role"),
@@ -648,16 +686,29 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         t,
     );
     let spark_body = section(f, bottom, "Mean tokens in per try", t);
-    let values: Vec<u64> = app
-        .metrics
-        .per_try()
-        .iter()
-        .map(|(_, v)| v.round() as u64)
-        .collect();
-    if values.is_empty() {
+    let tries = app.metrics.per_try();
+    if tries.is_empty() {
         no_data(f, spark_body, "No data.", t);
     } else {
-        f.render_widget(Sparkline::default().data(values).style(t.dim()), spark_body);
+        // One bar per try, spread over the whole pane (a sparkline would keep one column per try).
+        let bar_w = (spark_body.width / tries.len() as u16)
+            .saturating_sub(1)
+            .max(1);
+        let bars: Vec<Bar> = tries
+            .iter()
+            .map(|(k, v)| {
+                Bar::default()
+                    .value(v.round() as u64)
+                    .label(Line::from(format!("try {k}")))
+            })
+            .collect();
+        let chart = BarChart::default()
+            .data(BarGroup::default().bars(&bars))
+            .bar_width(bar_w)
+            .bar_gap(1)
+            .bar_style(t.dim())
+            .value_style(t.text());
+        f.render_widget(chart, spark_body);
     }
 }
 
@@ -717,7 +768,14 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .metrics
                 .top_rows("top_jobs")
                 .iter()
-                .map(|(id, i, o)| row(vec![id.clone(), count(*i), count(*o)]))
+                .map(|(id, i, o)| {
+                    let name_w = (table_a.width as usize).saturating_sub(22);
+                    row(vec![
+                        clip(&app.metrics.name(id), name_w),
+                        count(*i),
+                        count(*o),
+                    ])
+                })
                 .collect();
             table(
                 f,

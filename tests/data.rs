@@ -107,3 +107,18 @@ fn threshold_text_names_the_limit() {
     assert!(data::threshold("pass_at_1").contains("0.6"));
     assert_eq!(data::threshold("unknown_metric"), "");
 }
+
+#[test]
+fn cards_and_jobs_carry_names_and_an_unknown_job_keeps_its_id() {
+    let m = data::parse(GOOD).unwrap();
+    let c = m.cards.iter().find(|c| c.id == "t_0a1b2c01").unwrap();
+    assert_eq!(c.code.as_deref(), Some("LOOP-41"));
+    assert_eq!(c.title.as_deref(), Some("invented sample one"));
+    assert_eq!(m.name("t_0a1b2c01"), "LOOP-41 invented sample one");
+    assert_eq!(m.name("t_0a1b2c04"), "t_0a1b2c04");
+    assert_eq!(
+        m.name("job-demo-001"),
+        "Example Labs · ML Platform Engineer"
+    );
+    assert_eq!(m.name("job-demo-002"), "job-demo-002");
+}
