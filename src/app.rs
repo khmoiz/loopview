@@ -1,5 +1,7 @@
 //! Screen state and key handling. Pure: no terminal and no file access except `reload`.
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
@@ -109,8 +111,11 @@ pub struct App {
     pub flow_error: Option<String>,
     /// Index into `group_options()`. 0 shows every group.
     pub group_idx: usize,
-    /// Rows scrolled down on the Flow page.
-    pub scroll: usize,
+    /// Flow page: the selected card (index in the table order), whether the done list is shown, and
+    /// the first table line on screen. The top is set by the renderer, which only reads the app.
+    pub flow_sel: usize,
+    pub flow_done: bool,
+    pub flow_top: Cell<usize>,
     /// Counts idle ticks. The pulse on the Flow wire moves one cell per tick.
     pub tick: u64,
     sel: [usize; PAGES],
@@ -134,7 +139,9 @@ impl App {
             flow: None,
             flow_error: None,
             group_idx: 0,
-            scroll: 0,
+            flow_sel: 0,
+            flow_done: false,
+            flow_top: Cell::new(0),
             tick: 0,
             sel: [0; PAGES],
             history: Vec::new(),
@@ -158,6 +165,10 @@ impl App {
 
     /// Reads the flow file. A failed read keeps the last good flow and records the error.
     pub fn reload_flow(&mut self) {
+        // The clock of the screen: the flow age (stale marker) is measured against it.
+        if let Ok(d) = SystemTime::now().duration_since(UNIX_EPOCH) {
+            self.now = i64::try_from(d.as_secs()).unwrap_or(self.now);
+        }
         match data::load_flow(&self.flow_path) {
             Ok(f) => {
                 self.flow = Some(f);
@@ -264,11 +275,24 @@ impl App {
         self.reload_flow();
     }
 
+    /// Flow rows the selection can reach: the open cards of the lane, plus the done cards when the
+    /// done list is shown. Same rows and order as the Flow page draws.
+    pub fn flow_rows(&self) -> usize {
+        let Some(f) = &self.flow else {
+            return 0;
+        };
+        let lane = self.group();
+        f.cards
+            .iter()
+            .filter(|c| lane.as_deref().map_or(true, |g| c.group == g))
+            .filter(|c| self.flow_done || c.state != "done")
+            .count()
+    }
+
     fn go(&mut self, page: Page) {
         self.history.push((self.page, self.selected()));
         self.page = page;
         self.sel[page.index()] = 0;
-        self.scroll = 0;
     }
 
     fn open_card(&mut self, id: &str) {
@@ -318,9 +342,12 @@ impl App {
                 self.group_idx = (self.group_idx + 1) % self.group_options().len();
             }
             KeyCode::Up | KeyCode::Char('k') if self.page == Page::Flow => {
-                self.scroll = self.scroll.saturating_sub(1);
+                self.flow_sel = self.flow_sel.saturating_sub(1);
             }
-            KeyCode::Down | KeyCode::Char('j') if self.page == Page::Flow => self.scroll += 1,
+            KeyCode::Down | KeyCode::Char('j') if self.page == Page::Flow => {
+                self.flow_sel = (self.flow_sel + 1).min(self.flow_rows().saturating_sub(1));
+            }
+            KeyCode::Char('d') if self.page == Page::Flow => self.flow_done = !self.flow_done,
             KeyCode::Char('s') if self.page == Page::Cards => {
                 self.sort = if self.sort == Sort::Worst {
                     Sort::Id
@@ -361,6 +388,5 @@ impl App {
 
     fn set_page(&mut self, page: Page) {
         self.page = page;
-        self.scroll = 0;
     }
 }

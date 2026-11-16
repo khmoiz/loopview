@@ -7,7 +7,7 @@ use loopview::theme::Theme;
 use loopview::ui;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 use ratatui::Terminal;
 
 const GOOD: &str = include_str!("fixtures/metrics_good.json");
@@ -316,16 +316,16 @@ fn a_file_without_profiles_shows_no_data_not_a_crash() {
     assert_eq!(ui::profile_label(&metrics, "worker-alpha", 80), "worker-alpha · no data · no data");
 }
 
-// ---- Flow tab (P3-FLOW-VIEW, P3-FLOW-FIX) -----------------------------------------
+// ---- Flow tab: strip, wire and table (docs/design/loopview-flow.md) ---------------------
 
-/// A flow file with one card on the `done` box, in its own group, so the wire ends there.
-const P9_DONE: &str = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","cards":[{"card":"t_p9d","title":"P9-D1 [dev] invented done card","group":"P9","stage":"done","status":"done","action":"done","profile":"worker-haiku","served_model":"claude-haiku-5-5","minutes_in_stage":3.0}],"side":{}}"#;
+/// The 15:33 state of the spec (section 2): 39 cards, invented titles. Fixture only.
+const FLOW_1533: &str = include_str!("../../runs/loop/t_xxxxxxxx/flow_state_1533.json");
 
-/// Two cards in one group, on the worker and the reviewer boxes: two lit junctions for the pulse.
-const P9_TWO: &str = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","cards":[{"card":"t_p9a","title":"P9-A1 [dev] invented worker card","group":"P9","stage":"worker","status":"running","action":"execute","profile":"worker-haiku","served_model":"claude-haiku-5-5","minutes_in_stage":4.0},{"card":"t_p9b","title":"P9-B2 [review] invented review card","group":"P9","stage":"reviewer","status":"review","action":"qa","profile":"reviewer-sonnet","served_model":"claude-sonnet-5-5","minutes_in_stage":12.0}],"side":{}}"#;
+/// One done card and nothing open.
+const DONE_ONLY: &str = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","cards":[{"card":"t_dn1","code":"P9-D1","title":"[dev] invented done card","group":"P9","state":"done","wire_stage":"done","stage":"done","status":"done","in_stage_minutes":3.0,"served_model":"claude-haiku-5-5"}],"side":{}}"#;
 
-/// One card in LOOP, and a group named in the file with no cards: P4 must get a one-line lane.
-const ZERO_LANE: &str = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","groups":{"LOOP":1,"P4":0},"cards":[{"card":"t_f1x0002","title":"LOOP-9 [review] invented review card","group":"LOOP","stage":"reviewer","status":"review","action":"qa","profile":"reviewer-sonnet","served_model":"claude-sonnet-5-5","minutes_in_stage":12.0}],"side":{}}"#;
+/// No card at all.
+const NO_CARDS: &str = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","cards":[],"side":{}}"#;
 
 /// The good metrics plus a flow file given inline.
 fn app_with_flow(json: &str) -> App {
@@ -339,197 +339,308 @@ fn app_with_flow(json: &str) -> App {
     app
 }
 
-/// Every screen of the Flow page as it scrolls down, joined. A row that is off the screen at one
-/// scroll position shows at another.
-fn scrolled_text(app: &mut App, w: u16, h: u16, steps: usize) -> String {
-    let mut all = String::new();
-    for s in 0..steps {
-        app.scroll = s;
-        all.push_str(&screen_text(app, w, h));
-    }
-    all
+fn flow_1533_app() -> App {
+    app_with_flow(FLOW_1533)
 }
 
-#[test]
-fn flow_is_the_first_tab_and_the_wire_names_every_box() {
-    let app = flow_app();
-    assert_eq!(app.page, Page::Flow);
-    let text = screen_text(&app, 130, 40);
-    assert!(text.contains("1 Flow") && text.contains("2 Health"), "{text}");
-    assert!(text.contains("Flow of jobhunter"), "{text}");
-    for name in ["orchestrator", "release", "worker", "receipt", "reviewer", "verdict", "refresh", "ack", "done"] {
-        assert!(text.contains(name), "missing box {name}: {text}");
-    }
-}
-
-#[test]
-fn a_card_in_a_box_shows_code_profile_model_and_age() {
-    let mut app = flow_app();
-    app.handle_key(key('g')); // LOOP
-    app.handle_key(key('g')); // P2
-    app.handle_key(key('g')); // P3: the worker card
-    let text = screen_text(&app, 130, 40);
-    // At 130 columns a box is 24 wide; the model is cut with an ellipsis, the age is kept.
-    for part in ["P3-F7", "worker-haiku", "claude-haiku-5…", "· 4m"] {
-        assert!(text.contains(part), "{part}: {text}");
-    }
-}
-
-#[test]
-fn lit_boxes_have_double_borders_and_empty_boxes_do_not() {
-    let mut app = flow_app();
-    app.handle_key(key('g')); // LOOP: the reviewer card is the only lit box
-    let text = screen_text(&app, 130, 40);
-    assert_eq!(text.matches('╔').count(), 1, "{text}");
-    assert!(text.matches('┌').count() >= 8, "{text}");
-    app.handle_key(key('g')); // P2
-    app.handle_key(key('g')); // P3: the worker box
-    let text = screen_text(&app, 130, 40);
-    assert_eq!(text.matches('╔').count(), 1, "{text}");
-}
-
-#[test]
-fn the_lit_wire_ends_at_the_furthest_lit_box() {
-    // LOOP: the reviewer is the furthest lit box. The heavy wire must stop at its junction.
-    let mut app = flow_app();
-    app.handle_key(key('g'));
-    let lines: Vec<Vec<char>> = rows(&app, &Theme::new(true, false), 130, 40)
+/// The page's own text: the screen rows, one per line.
+fn page(app: &App, w: u16, h: u16) -> Vec<String> {
+    rows(app, &Theme::new(true, false), w, h)
         .lines()
-        .map(|l| l.chars().collect())
-        .collect();
-    let wire = lines.iter().position(|l| l.contains(&'━')).expect("lit wire");
-    let lit_last = lines[wire]
-        .iter()
-        .rposition(|c| matches!(c, '━' | '┳' | '●'))
-        .unwrap();
-    let junction = lines[wire + 1].iter().position(|&c| c == '╩').expect("lit box stem");
-    assert_eq!(lit_last, junction, "the wire must end at the reviewer junction");
+        .map(str::to_string)
+        .collect()
+}
+
+/// The first row that holds every part.
+fn row_with(rows: &[String], parts: &[&str]) -> usize {
+    rows.iter()
+        .position(|r| parts.iter().all(|p| r.contains(p)))
+        .unwrap_or_else(|| panic!("no row with {parts:?} in:\n{}", rows.join("\n")))
 }
 
 #[test]
-fn the_wire_of_the_last_row_ends_at_done_and_runs_no_further() {
-    let mut app = app_with_flow(P9_DONE);
-    app.handle_key(key('g')); // P9: the done card is the only lit box
-    let lines: Vec<Vec<char>> = rows(&app, &Theme::new(true, false), 130, 40)
-        .lines()
-        .map(|l| l.chars().collect())
-        .collect();
-    // The lowest row of heavy wire is the last wire row. Its last lit cell is the done junction.
-    let wire = lines.iter().rposition(|l| l.contains(&'━')).expect("lit wire");
-    let end = lines[wire].iter().rposition(|c| matches!(c, '━' | '┳' | '●')).unwrap();
-    let junction = lines[wire + 1].iter().position(|&c| c == '╩').expect("done stem");
-    assert_eq!(end, junction, "the wire must end at done");
-    assert!(lines[wire][end + 1..].iter().all(|c| *c == ' '), "wire past done");
+fn strip_counts_each_state_and_the_total_at_130x40() {
+    let rows = page(&flow_1533_app(), 130, 40);
+    let strip = rows.iter().find(|r| r.contains("= 39 cards")).expect("strip");
+    for part in ["▶ run 3", "! stuck 2", "■ on you 3", "· queued 9", "✓ done 22"] {
+        assert!(strip.contains(part), "{strip}");
+    }
+    assert!(rows.iter().any(|r| r.contains("ENGINE ▲ 15:32 · no errors")), "{rows:?}");
+    assert!(rows.iter().any(|r| r.contains("WATCH ✓ 15:23 · no open alerts")), "{rows:?}");
 }
 
 #[test]
-fn the_pulse_rests_on_a_lit_box_and_moves_to_the_next_one_per_tick() {
-    let mut app = app_with_flow(P9_TWO);
-    app.handle_key(key('g')); // P9: worker and reviewer are lit
-    let theme = Theme::new(true, false);
-    let pulse = |app: &App| -> (usize, usize, char) {
-        let lines: Vec<Vec<char>> = rows(app, &theme, 130, 40).lines().map(|l| l.chars().collect()).collect();
-        let row = lines.iter().position(|l| l.contains(&'●')).expect("pulse");
-        let col = lines[row].iter().position(|&c| c == '●').unwrap();
-        (row, col, lines[row + 1][col])
-    };
-    let (r0, c0, stem0) = pulse(&app);
-    app.tick = 1;
-    let (r1, c1, stem1) = pulse(&app);
-    assert_eq!(r0, r1, "the pulse stays on the wire row");
-    assert_eq!(stem0, '╩', "the pulse rests on a lit box");
-    assert_eq!(stem1, '╩', "the pulse rests on a lit box");
-    assert_ne!(c0, c1, "the pulse moves to the next lit box");
+fn wire_chips_name_their_cards_and_counts_at_130x40() {
+    let rows = page(&flow_1533_app(), 130, 40);
+    row_with(&rows, &["P3 ", "[· 7 queued]", "[▶ P3-GATE +1]", "[■ P3-2.9 +1]"]);
+    row_with(&rows, &["P2 ", "[! P2-RENDER +1]", "[■ P2-F3]", "[✓ 3 done]"]);
+    row_with(&rows, &["LOOP", "[· 1 queued]", "[✓ 2 done]"]);
+    // Each chip is one column of its lane; the pulse is one dot on a lit lane.
+    assert!(rows.iter().any(|r| r.contains('●')), "{rows:?}");
 }
 
 #[test]
-fn side_boxes_are_always_in_view_at_80_and_130_columns() {
-    for (w, h) in [(130, 40), (80, 24)] {
-        let app = flow_app();
-        let text = rows(&app, &Theme::new(true, false), w, h);
-        for part in ["engine", "watch", "advisor (Fable", "owner (waiting", "P2-F4"] {
-            assert!(text.contains(part), "{part} at {w}x{h}: {text}");
+fn table_puts_run_then_stuck_then_on_you_then_queued_at_130x40() {
+    let rows = page(&flow_1533_app(), 130, 40);
+    let run = row_with(&rows, &["▶ run", "P3-GATE"]);
+    let stuck = row_with(&rows, &["! stuck", "P2-RENDER"]);
+    let owner = row_with(&rows, &["■ on you", "P2-F3"]);
+    let queued = row_with(&rows, &["· queued  P3-STATUS"]);
+    assert!(run < stuck && stuck < owner && owner < queued, "{rows:?}");
+    assert!(rows[stuck + 1].contains("└ one_page") || rows[stuck + 1].contains("└ sample"), "{rows:?}");
+}
+
+#[test]
+fn queued_chips_sit_in_the_orchestrator_column_at_80x24() {
+    let rows = page(&flow_1533_app(), 80, 24);
+    let names = rows.iter().find(|r| r.contains("orchestrator")).expect("names row");
+    let col = names.find("orchestrator").map(|b| names[..b].chars().count()).unwrap();
+    let queued: Vec<&String> = rows.iter().filter(|r| r.contains("queued]")).collect();
+    assert!(!queued.is_empty(), "{rows:?}");
+    for r in queued {
+        let at = r.find("[·").map(|b| r[..b].chars().count()).unwrap();
+        assert_eq!(at, col, "{r}");
+    }
+}
+
+#[test]
+fn table_rows_stop_at_the_pane_divider_at_200x50() {
+    let rows = page(&flow_1533_app(), 200, 50);
+    let head = row_with(&rows, &["STATE", "CARD"]);
+    // The pane is 56 columns and its divider one more: the divider sits at column 143 of 200.
+    let divider = 143;
+    let last = head + rows[head..].iter().rposition(|r| r.chars().nth(divider) == Some('│')).expect("divider");
+    assert!(last > head, "{rows:?}");
+    for r in &rows[head..=last] {
+        assert_eq!(r.chars().nth(divider), Some('│'), "{r}");
+    }
+}
+
+#[test]
+fn stuck_and_on_you_rows_show_their_cause_and_action() {
+    let rows = page(&flow_1533_app(), 130, 40);
+    row_with(&rows, &["! stuck", "needs orchestrator: triage"]);
+    row_with(&rows, &["! stuck", "P2-B5", "needs orchestrator: commit the reviewed patch"]);
+    row_with(&rows, &["■ on you", "P2-F3", "paused: resume or archive?"]);
+    let refused = row_with(&rows, &["· queued  P3-B6", "▲ refused: unacked work in ui.rs"]);
+    assert!(rows[refused].contains("after P3-FLOW-BUILD"), "{rows:?}");
+}
+
+#[test]
+fn compact_band_at_80x24_fits_the_page_with_the_queued_line() {
+    let rows = page(&flow_1533_app(), 80, 24);
+    assert_eq!(rows.len(), 24, "{rows:?}");
+    row_with(&rows, &["▲ HEALTH amber: schema faults 8%", "WATCH ✓ 15:23 · no open alerts"]);
+    row_with(&rows, &["▶ run 3", "! stuck 2", "= 39 cards"]);
+    row_with(&rows, &["ENGINE ▲ 15:32 · no errors · P3-B6 release refused · last release P2-B5"]);
+    row_with(&rows, &["orchestrator", "worker", "reviewer", "owner", "advisor", "done"]);
+    row_with(&rows, &["P3 ", "[▶ P3-GATE +1]", "[■ 2]", "[▶ 1]", "[✓ 17]"]);
+    row_with(&rows, &["STATE", "WHY → NEXT"]);
+    row_with(&rows, &["haiku-5-5"]);
+    row_with(&rows, &["└ commit the reviewed patch"]);
+    assert!(!rows.iter().any(|r| r.contains("claude-")), "{rows:?}");
+    row_with(&rows, &["· queued 9 · ▲ P3-B6 release refused · P3-STATUS after P3-GATE · +7 ↓"]);
+    row_with(&rows, &["✓ 22 done · last"]);
+    assert!(rows[23].contains("Tab page"), "{rows:?}");
+}
+
+#[test]
+fn every_size_keeps_the_rows_inside_the_screen_and_the_keys_last() {
+    for (w, h) in [(80u16, 24u16), (100, 30), (130, 40), (160, 48), (200, 50), (240, 60)] {
+        let rows = page(&flow_1533_app(), w, h);
+        assert_eq!(rows.len(), h as usize, "{w}x{h}");
+        assert!(rows[h as usize - 1].contains("Tab page"), "{w}x{h}: {rows:?}");
+        for r in &rows {
+            assert!(r.chars().count() <= w as usize, "{w}x{h}: {r:?}");
+            assert!(!r.contains('—') && !r.contains('–'), "{w}x{h}: {r:?}");
         }
-        // The side boxes close above the key line, below their text.
-        let lines: Vec<&str> = text.lines().collect();
-        let i = lines.iter().position(|l| l.contains("P2-F4")).unwrap();
-        assert!(lines[i + 1..lines.len() - 1].iter().any(|l| l.contains('└')), "box cut at {w}x{h}:\n{text}");
+        assert!(rows.iter().any(|r| r.contains("= 39 cards")), "{w}x{h}");
     }
 }
 
 #[test]
-fn every_card_and_every_count_is_shown_somewhere_as_the_lanes_scroll() {
-    let mut app = flow_app();
-    let all = scrolled_text(&mut app, 130, 40, 60);
-    for part in ["LOOP · 2 cards", "P2 · 1 card", "P3 · 1 card", "LOOP-9", "LOOP-12", "P2-F4", "P3-F7"] {
-        assert!(all.contains(part), "{part} never shown: {all}");
-    }
-    let mut app = flow_app();
-    let narrow = scrolled_text(&mut app, 80, 24, 60);
-    for part in ["LOOP-9", "LOOP-12", "P2-F4", "P3-F7", "claude-sonnet-…"] {
-        assert!(narrow.contains(part), "{part} never shown at 80: {narrow}");
-    }
+fn wide_band_adds_the_next_column_and_fills_the_wire() {
+    let rows = page(&flow_1533_app(), 200, 50);
+    row_with(&rows, &["STATE", "CARD", "NEXT", "STAGE", "MODEL", "IN STATE"]);
+    row_with(&rows, &["orchestrator", "release", "worker", "receipt", "reviewer", "verdict", "refresh", "ack", "owner", "advisor", "done"]);
 }
 
 #[test]
-fn a_lane_with_no_cards_is_one_line() {
-    let app = app_with_flow(ZERO_LANE);
-    let text = rows(&app, &Theme::new(true, false), 130, 40);
-    assert!(text.contains("P4 · no open cards"), "{text}");
-    assert!(!text.contains("P4 · no cards"), "{text}");
-    let lines: Vec<&str> = text.lines().collect();
-    let i = lines.iter().position(|l| l.contains("P4 · no open cards")).unwrap();
-    assert!(lines[i + 1].trim().is_empty(), "the lane takes one line and a gap: {text}");
-    assert!(!lines[i + 1..].iter().take(3).any(|l| l.contains('┌')), "no wire under an empty lane");
+fn queued_cards_keep_the_fixed_text_when_there_is_room() {
+    let rows = page(&flow_1533_app(), 130, 40);
+    row_with(&rows, &["· queued  P3-B1", "after P3-GATE, P3-STATUS"]);
 }
 
 #[test]
-fn groups_cycle_with_g_and_each_group_gets_its_own_wire_in_all_view() {
-    let mut app = flow_app();
-    assert_eq!(app.group(), None, "the default view is every group");
-    let all = scrolled_text(&mut app, 130, 40, 60);
-    for label in ["LOOP · 2 cards", "P2 · 1 card", "P3 · 1 card"] {
-        assert!(all.contains(label), "{label}: {all}");
-    }
-    app.handle_key(key('g'));
-    assert_eq!(app.group(), Some("LOOP".to_string()));
-    app.handle_key(key('g'));
-    app.handle_key(key('g'));
-    assert_eq!(app.group(), Some("P3".to_string()));
-    app.handle_key(key('g'));
-    assert_eq!(app.group(), None, "g wraps back to every group");
-    let one = {
-        app.handle_key(key('g'));
-        screen_text(&app, 130, 40)
+fn a_pulse_moves_one_step_per_tick_on_a_lane_with_a_run_card() {
+    let mut app = flow_1533_app();
+    let at = |app: &App| {
+        let rows = page(app, 130, 40);
+        let r = row_with(&rows, &["P3 ", "[▶ P3-GATE"]);
+        rows[r].chars().position(|c| c == '●').expect("dot")
     };
-    assert!(one.contains("group LOOP"), "{one}");
-    assert!(!one.contains("P3 · 1 card"), "a single group shows one wire: {one}");
+    app.tick = 0;
+    let first = at(&app);
+    app.tick = 1;
+    let second = at(&app);
+    assert_ne!(first, second);
 }
 
 #[test]
-fn at_80_columns_the_wire_wraps_to_three_rows_and_no_box_text_is_cut() {
-    let mut app = flow_app();
-    app.handle_key(key('g')); // LOOP only
-    let text = screen_text(&app, 80, 24);
-    assert!(text.contains("orchestrator"), "{text}");
-    // The lanes scroll: the last row of boxes shows at the bottom.
-    for _ in 0..40 {
-        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    }
-    let bottom = screen_text(&app, 80, 24);
-    assert!(bottom.contains("ack") && bottom.contains("done"), "{bottom}");
+fn a_flow_with_only_done_cards_says_so_and_draws_done_chips() {
+    let rows = page(&app_with_flow(DONE_ONLY), 130, 40);
+    row_with(&rows, &["no open cards · 1 done"]);
+    row_with(&rows, &["P9 ", "[✓ 1 done]"]);
 }
 
 #[test]
-fn the_flow_page_scrolls_down_when_the_screen_is_too_short() {
-    let mut app = flow_app();
-    let top = screen_text(&app, 80, 24);
-    for _ in 0..40 {
-        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+fn a_flow_with_no_card_says_no_cards_on_this_board() {
+    let rows = page(&app_with_flow(NO_CARDS), 130, 40);
+    row_with(&rows, &["no cards on this board"]);
+}
+
+#[test]
+fn a_terminal_below_80_columns_says_its_minimum_size() {
+    let rows = page(&flow_1533_app(), 60, 24);
+    row_with(&rows, &["terminal too small: 80x24 at least"]);
+}
+
+#[test]
+fn the_plan_column_comes_first_and_its_chip_shows_the_round() {
+    let json = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","cards":[{"card":"t_pl1","code":"P3-PEERS","group":"P3","state":"run","wire_stage":"plan","stage":"plan","status":"running","in_stage_minutes":4.0,"round":2,"profile":"worker-haiku","served_model":"claude-haiku-5-5"}],"side":{}}"#;
+    let app = app_with_flow(json);
+    row_with(&page(&app, 130, 40), &["plan", "owner", "done"]);
+    row_with(&page(&app, 130, 40), &["P3 ", "[▶ plan 2/3]"]);
+    let narrow = page(&app, 80, 24);
+    row_with(&narrow, &["pl", "owner"]);
+    row_with(&narrow, &["P3 ", "[▶ plan 2/3]"]);
+}
+
+#[test]
+fn a_table_taller_than_the_screen_scrolls_and_the_strip_stays() {
+    let cards: Vec<serde_json::Value> = (1..=14)
+        .map(|i| {
+            serde_json::json!({
+                "card": format!("t_r{i:02}"), "code": format!("R{i:02}"), "group": "P3",
+                "state": "run", "wire_stage": "worker", "stage": "worker", "status": "running",
+                "in_stage_minutes": 5.0 + i as f64, "served_model": "claude-haiku-5-5"
+            })
+        })
+        .collect();
+    let json = serde_json::json!({"board": "jobhunter", "generated": "2026-11-16T10:00:00-05:00", "cards": cards, "side": {}}).to_string();
+    let mut app = app_with_flow(&json);
+    // A table row, not the wire chip that names the same card.
+    let row_of = |rows: &[String], code: &str| rows.iter().any(|r| r.contains(" run") && r.contains(code));
+    let top = page(&app, 80, 24);
+    assert!(row_of(&top, "R14"), "{top:?}");
+    assert!(!row_of(&top, "R01"), "{top:?}");
+    assert!(top.iter().any(|r| r.contains("= 14 cards")), "{top:?}");
+    // The selection moves with the keys; the table follows it. Down to the last row shows the tail.
+    for _ in 0..13 {
+        app.handle_key(key('j'));
     }
-    let bottom = screen_text(&app, 80, 24);
-    assert_ne!(top, bottom, "the lanes scroll");
-    assert!(top.contains("engine") && bottom.contains("engine"), "the side boxes stay in view");
+    let bottom = page(&app, 80, 24);
+    assert!(row_of(&bottom, "R01"), "{bottom:?}");
+    assert!(!row_of(&bottom, "R14"), "{bottom:?}");
+    assert!(bottom.iter().any(|r| r.contains("= 14 cards")), "{bottom:?}");
+    assert!(bottom[23].contains("Tab page"), "{bottom:?}");
+}
+
+#[test]
+fn wide_band_shows_next_and_after_columns() {
+    let rows = page(&flow_1533_app(), 160, 48);
+    row_with(&rows, &["STATE", "CARD", "NEXT", "STAGE", "MODEL", "IN STATE", "AFTER"]);
+    // P3-GATE runs in the worker stage: its next stage is the receipt.
+    row_with(&rows, &["▶ run", "P3-GATE", "receipt"]);
+}
+
+#[test]
+fn selected_card_pane_shows_at_200_columns() {
+    let rows = page(&flow_1533_app(), 200, 50);
+    // The first row is selected when the page opens: P3-GATE, with its pane on the same line.
+    row_with(&rows, &["▌▶ run", "P3-GATE"]);
+    // The pane starts at the table header row.
+    row_with(&rows, &["STATE", "CARD", "│P3-GATE  ▶ run"]);
+    row_with(&rows, &["│stage    worker"]);
+    row_with(&rows, &["│lane     P3 apply"]);
+}
+
+#[test]
+fn done_list_key_shows_done_rows_and_the_done_line_says_so() {
+    let mut app = app_with_flow(DONE_ONLY);
+    assert!(!page(&app, 130, 40).iter().any(|r| r.contains("P9-D1")));
+    app.handle_key(key('d'));
+    row_with(&page(&app, 130, 40), &["P9-D1", "invented done card"]);
+}
+
+#[test]
+fn flow_header_marks_a_file_older_than_ten_minutes_as_stale() {
+    let mut app = flow_1533_app();
+    // The fixture's clock is 15:33 on 2026-11-16 (EST); 14 minutes later the file is stale.
+    app.now = data::parse_iso("2026-11-16T15:33:42-05:00").unwrap() + 14 * 60;
+    let rows = page(&app, 130, 40);
+    row_with(&rows, &["loopview · jobhunter · ▲ stale 14m · flow 15:33:42"]);
+}
+
+#[test]
+fn a_flow_file_renders_its_states_from_today_s_fields() {
+    // flow_fixture.json predates the state and wire fields: running, owner box and the rest map to states.
+    let rows = page(&flow_app(), 130, 40);
+    row_with(&rows, &["▶ run 2", "■ on you 1", "· queued 1", "= 4 cards"]);
+}
+
+#[test]
+#[ignore]
+fn dump_flow_screens() {
+    // Evidence: cargo test --release -- --ignored dump_flow_screens
+    let sizes = [(80u16, 24u16), (100, 30), (130, 40), (160, 48), (200, 50), (240, 60)];
+    let fixture = flow_1533_app();
+    let mut live = flow_app();
+    live.flow_path = PathBuf::from("../runs/loop/flow/jobhunter.json");
+    live.reload_flow();
+    for (name, app) in [("fixture", &fixture), ("live", &live)] {
+        for (w, h) in sizes {
+            let text = rows(app, &Theme::new(true, false), w, h);
+            let path = format!("../runs/loop/t_xxxxxxxx/shots/{name}-{w}x{h}.txt");
+            std::fs::write(&path, text).unwrap();
+            // Per cell: symbol, foreground, background (hex or null), bold, reversed. For the PNG.
+            let cells = cells_json(app, w, h);
+            let path = format!("../runs/loop/t_xxxxxxxx/shots/{name}-{w}x{h}.cells.json");
+            std::fs::write(&path, cells.to_string()).unwrap();
+        }
+    }
+}
+
+/// Every cell of the screen with its colours, as JSON rows. Evidence only (the PNG renderer reads it).
+fn cells_json(app: &App, w: u16, h: u16) -> serde_json::Value {
+    let theme = Theme::new(true, true);
+    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+    term.draw(|f| ui::draw(f, app, &theme)).unwrap();
+    let buf = term.backend().buffer().clone();
+    let hex = |c: Color| match c {
+        Color::Rgb(r, g, b) => serde_json::Value::String(format!("#{r:02x}{g:02x}{b:02x}")),
+        _ => serde_json::Value::Null,
+    };
+    serde_json::Value::Array(
+        buf.content()
+            .chunks(w as usize)
+            .map(|row| {
+                serde_json::Value::Array(
+                    row.iter()
+                        .map(|c| {
+                            serde_json::json!([
+                                c.symbol(),
+                                hex(c.fg),
+                                hex(c.bg),
+                                c.modifier.contains(Modifier::BOLD),
+                                c.modifier.contains(Modifier::REVERSED)
+                            ])
+                        })
+                        .collect(),
+                )
+            })
+            .collect(),
+    )
 }
 
 #[test]
@@ -556,7 +667,7 @@ fn a_failed_reload_keeps_the_last_good_flow_on_screen() {
     assert!(app.flow_error.is_some());
     let text = screen_text(&app, 130, 40);
     assert!(text.contains("Last reload failed"), "{text}");
-    assert!(text.contains("Flow of jobhunter"), "{text}");
+    assert!(text.contains("HEALTH"), "{text}");
 }
 
 // ---- Models tab ---------------------------------------------------------------
