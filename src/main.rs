@@ -15,12 +15,9 @@ use ratatui::DefaultTerminal;
 #[command(name = "loopview", version, about, long_about = None)]
 struct Cli {
     /// Metrics JSON to read.
-    #[arg(
-        long,
-        default_value = "runs/loop/metrics/latest.json",
-        value_name = "PATH"
-    )]
-    file: PathBuf,
+    /// Metrics JSON to read (default: latest-live.json when it exists, else latest.json).
+    #[arg(long, value_name = "PATH")]
+    file: Option<PathBuf>,
     /// Board name shown in the header (label only; the viewer never reads the board).
     #[arg(long, default_value = "jobhunter", value_name = "NAME")]
     board: String,
@@ -49,7 +46,8 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, theme: &Theme) -> std::io:
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let metrics = match data::load(&cli.file) {
+    let file = cli.file.clone().unwrap_or_else(data::default_file);
+    let metrics = match data::load(&file) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("loopview: {e}");
@@ -62,7 +60,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let theme = Theme::from_env();
-    let mut app = App::new(metrics, cli.file, cli.board, now);
+    let mut app = App::new(metrics, file, cli.board, now);
     let mut terminal = ratatui::init();
     let result = run(&mut terminal, &mut app, &theme);
     ratatui::restore();

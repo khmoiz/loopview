@@ -1,5 +1,5 @@
 //! Reads the metrics file that `python3 -m loop metrics` writes. Read only; never writes.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -176,6 +176,8 @@ pub struct Group {
 pub struct Metrics {
     pub generated: String,
     pub generated_epoch: Option<i64>,
+    /// "live" or "all" (metrics.py); None for files written before the scope existed.
+    pub scope: Option<String>,
     pub overall: State,
     pub metrics: Vec<Metric>,
     pub system: Value,
@@ -341,6 +343,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
             .or_else(|| text(health, "generated"))
             .unwrap_or_default(),
         generated_epoch: text(&root, "generated").and_then(|g| parse_iso(&g)),
+        scope: text(&root, "scope"),
         overall: State::parse(&overall),
         metrics,
         system: root.get("system").cloned().unwrap_or(Value::Null),
@@ -352,6 +355,16 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
         areas: root.get("areas").cloned(),
         context: root.get("context").cloned(),
     })
+}
+
+/// The file the viewer reads when --file is not given: the live metrics when they exist, else all-time.
+pub fn default_file() -> PathBuf {
+    let live = PathBuf::from("runs/loop/metrics/latest-live.json");
+    if live.is_file() {
+        live
+    } else {
+        PathBuf::from("runs/loop/metrics/latest.json")
+    }
 }
 
 /// Reads and parses a metrics file. Errors are one line that names the path and the fix.

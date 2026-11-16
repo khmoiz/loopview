@@ -64,11 +64,21 @@ fn header(app: &App, t: &Theme) -> Line<'static> {
         Span::styled("loopview", t.text()),
         Span::styled(" · ", t.dim()),
         Span::styled(app.board.clone(), t.text()),
+        Span::styled(" · ", t.dim()),
+        Span::styled(scope_label(app.metrics.scope.as_deref()), t.text()),
         Span::styled(" · metrics ", t.dim()),
         Span::styled(date, t.text()),
         Span::styled(" · ", t.dim()),
         state_span(app.metrics.overall, t),
     ])
+}
+
+fn scope_label(scope: Option<&str>) -> &'static str {
+    match scope {
+        Some("live") => "live",
+        Some("all") => "all time",
+        _ => "no data",
+    }
 }
 
 fn state_span(s: State, t: &Theme) -> Span<'static> {
@@ -449,6 +459,19 @@ fn group_widths() -> Vec<Constraint> {
     ]
 }
 
+/// "invalid of entries (rate)" from system.schema_faults, an object: {entries, invalid, rate} (metrics.py).
+fn schema_faults(s: &Value) -> String {
+    match s.get("schema_faults").filter(|v| v.is_object()) {
+        Some(o) => format!(
+            "{} of {} ({})",
+            num(o, "invalid"),
+            num(o, "entries"),
+            value_text(o.get("rate").and_then(Value::as_f64))
+        ),
+        None => "no data".to_string(),
+    }
+}
+
 fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.cards.is_empty() && app.metrics.system.is_null() {
         return no_data(f, area, NO_METRICS, t);
@@ -501,10 +524,7 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .find(|(n, _)| *n == "spec")
         .and_then(|(_, v)| *v);
     let mut lines = vec![
-        Line::from(format!(
-            "Schema faults   {}",
-            value_text(s.get("schema_faults").and_then(Value::as_f64))
-        )),
+        Line::from(format!("Schema faults   {}", schema_faults(s))),
         Line::from(format!(
             "Runtime faults  {}",
             value_text(s.get("runtime_faults").and_then(Value::as_f64))

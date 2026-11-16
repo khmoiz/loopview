@@ -96,6 +96,33 @@ fn every_page_renders_at_80_columns() {
     }
 }
 
+fn with(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(GOOD).unwrap();
+    edit(&mut v);
+    v.to_string()
+}
+
+#[test]
+fn failures_page_shows_schema_faults_as_invalid_of_entries_with_rate() {
+    let text = with(|v| {
+        v["system"]["schema_faults"] = serde_json::json!({"entries": 10, "invalid": 3, "rate": 0.3})
+    });
+    let mut app = app_from(&text);
+    app.handle_key(key('4'));
+    let (screen_text, _) = screen(&app, &Theme::new(false, false), 120, 40);
+    assert!(screen_text.contains("3 of 10 (0.3)"), "{screen_text}");
+}
+
+#[test]
+fn header_shows_the_scope_live_or_all_time() {
+    let live = app_from(&with(|v| v["scope"] = serde_json::json!("live")));
+    let (text, _) = screen(&live, &Theme::new(false, false), 120, 10);
+    assert!(text.contains("jobhunter-loop · live · metrics"), "{text}");
+    let all = app_from(&with(|v| v["scope"] = serde_json::json!("all")));
+    let (text, _) = screen(&all, &Theme::new(false, false), 120, 10);
+    assert!(text.contains("jobhunter-loop · all time · metrics"), "{text}");
+}
+
 #[test]
 fn enter_on_a_card_row_opens_cards_and_back_returns() {
     let mut app = app_from(GOOD);
