@@ -250,12 +250,19 @@ pub struct Flow {
     pub advisor: Vec<String>,
     pub engine: Log,
     pub watch: Log,
+    /// Groups named in the file's `groups` section, so a group with no cards still gets a lane.
+    pub listed_groups: Vec<String>,
 }
 
 impl Flow {
-    /// Distinct card groups (LOOP, P2, P3, other), sorted.
+    /// Distinct groups (LOOP, P2, P3, other) of the cards and of the `groups` section, sorted.
     pub fn groups(&self) -> Vec<String> {
-        let mut g: Vec<String> = self.cards.iter().map(|c| c.group.clone()).collect();
+        let mut g: Vec<String> = self
+            .cards
+            .iter()
+            .map(|c| c.group.clone())
+            .chain(self.listed_groups.iter().cloned())
+            .collect();
         g.sort();
         g.dedup();
         g
@@ -302,6 +309,10 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
         advisor: ids("advisor"),
         engine: log("engine"),
         watch: log("watch"),
+        listed_groups: root
+            .get("groups")
+            .and_then(Value::as_object)
+            .map_or(Vec::new(), |g| g.keys().cloned().collect()),
     })
 }
 

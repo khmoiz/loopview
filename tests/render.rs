@@ -316,7 +316,39 @@ fn a_file_without_profiles_shows_no_data_not_a_crash() {
     assert_eq!(ui::profile_label(&metrics, "worker-alpha", 80), "worker-alpha · no data · no data");
 }
 
-// ---- Flow tab (P3-FLOW-VIEW) ------------------------------------------------
+// ---- Flow tab (P3-FLOW-VIEW, P3-FLOW-FIX) -----------------------------------------
+
+/// A flow file with one card on the `done` box, in its own group, so the wire ends there.
+const P9_DONE: &str = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","cards":[{"card":"t_p9d","title":"P9-D1 [dev] invented done card","group":"P9","stage":"done","status":"done","action":"done","profile":"worker-haiku","served_model":"claude-haiku-5-5","minutes_in_stage":3.0}],"side":{}}"#;
+
+/// Two cards in one group, on the worker and the reviewer boxes: two lit junctions for the pulse.
+const P9_TWO: &str = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","cards":[{"card":"t_p9a","title":"P9-A1 [dev] invented worker card","group":"P9","stage":"worker","status":"running","action":"execute","profile":"worker-haiku","served_model":"claude-haiku-5-5","minutes_in_stage":4.0},{"card":"t_p9b","title":"P9-B2 [review] invented review card","group":"P9","stage":"reviewer","status":"review","action":"qa","profile":"reviewer-sonnet","served_model":"claude-sonnet-5-5","minutes_in_stage":12.0}],"side":{}}"#;
+
+/// One card in LOOP, and a group named in the file with no cards: P4 must get a one-line lane.
+const ZERO_LANE: &str = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","groups":{"LOOP":1,"P4":0},"cards":[{"card":"t_f1x0002","title":"LOOP-9 [review] invented review card","group":"LOOP","stage":"reviewer","status":"review","action":"qa","profile":"reviewer-sonnet","served_model":"claude-sonnet-5-5","minutes_in_stage":12.0}],"side":{}}"#;
+
+/// The good metrics plus a flow file given inline.
+fn app_with_flow(json: &str) -> App {
+    let mut app = App::new(
+        data::parse(GOOD).unwrap(),
+        PathBuf::from("tests/fixtures/metrics_good.json"),
+        "jobhunter".into(),
+        NOW,
+    );
+    app.flow = Some(data::parse_flow(json).unwrap());
+    app
+}
+
+/// Every screen of the Flow page as it scrolls down, joined. A row that is off the screen at one
+/// scroll position shows at another.
+fn scrolled_text(app: &mut App, w: u16, h: u16, steps: usize) -> String {
+    let mut all = String::new();
+    for s in 0..steps {
+        app.scroll = s;
+        all.push_str(&screen_text(app, w, h));
+    }
+    all
+}
 
 #[test]
 fn flow_is_the_first_tab_and_the_wire_names_every_box() {
@@ -337,7 +369,8 @@ fn a_card_in_a_box_shows_code_profile_model_and_age() {
     app.handle_key(key('g')); // P2
     app.handle_key(key('g')); // P3: the worker card
     let text = screen_text(&app, 130, 40);
-    for part in ["P3-F7", "worker-haiku", "claude-", "haiku-5-5", "4m"] {
+    // At 130 columns a box is 24 wide; the model is cut with an ellipsis, the age is kept.
+    for part in ["P3-F7", "worker-haiku", "claude-haiku-5…", "· 4m"] {
         assert!(text.contains(part), "{part}: {text}");
     }
 }
@@ -356,44 +389,105 @@ fn lit_boxes_have_double_borders_and_empty_boxes_do_not() {
 }
 
 #[test]
-fn the_wire_is_lit_up_to_the_furthest_box_and_the_pulse_moves_one_cell_per_tick() {
+fn the_lit_wire_ends_at_the_furthest_lit_box() {
+    // LOOP: the reviewer is the furthest lit box. The heavy wire must stop at its junction.
     let mut app = flow_app();
-    app.handle_key(key('g')); // LOOP: furthest lit box is the reviewer (5th)
-    let shot = |app: &App| rows(app, &Theme::new(true, false), 130, 40);
-    let text0 = shot(&app);
-    assert!(text0.contains('━'), "lit wire missing: {text0}");
-    let at = |text: &str| -> (usize, usize) {
-        let row = text.lines().position(|l| l.contains('●')).expect("pulse");
-        let col = text.lines().nth(row).unwrap().chars().position(|c| c == '●').unwrap();
-        (row, col)
-    };
-    let (r0, c0) = at(&text0);
-    app.tick = 1;
-    let (r1, c1) = at(&shot(&app));
-    assert_eq!(r0, r1, "the pulse stays on the wire row at 130 columns");
-    assert_eq!(c1, c0 + 1, "one cell per tick");
+    app.handle_key(key('g'));
+    let lines: Vec<Vec<char>> = rows(&app, &Theme::new(true, false), 130, 40)
+        .lines()
+        .map(|l| l.chars().collect())
+        .collect();
+    let wire = lines.iter().position(|l| l.contains(&'━')).expect("lit wire");
+    let lit_last = lines[wire]
+        .iter()
+        .rposition(|c| matches!(c, '━' | '┳' | '●'))
+        .unwrap();
+    let junction = lines[wire + 1].iter().position(|&c| c == '╩').expect("lit box stem");
+    assert_eq!(lit_last, junction, "the wire must end at the reviewer junction");
 }
 
 #[test]
-fn side_boxes_list_their_work_even_when_not_on_the_wire() {
-    let mut app = flow_app();
-    app.handle_key(key('g')); // LOOP: the advisor run of this group
-    let text = screen_text(&app, 130, 40);
-    assert!(text.contains("advisor") && text.contains("LOOP-12"), "{text}");
-    assert!(text.contains("engine") && text.contains("watch"), "{text}");
-    let mut app = flow_app();
-    app.handle_key(key('g')); // LOOP
-    app.handle_key(key('g')); // P2: the owner box lists the card waiting for you
-    let text = screen_text(&app, 130, 40);
-    assert!(text.contains("owner") && text.contains("P2-F4"), "{text}");
+fn the_wire_of_the_last_row_ends_at_done_and_runs_no_further() {
+    let mut app = app_with_flow(P9_DONE);
+    app.handle_key(key('g')); // P9: the done card is the only lit box
+    let lines: Vec<Vec<char>> = rows(&app, &Theme::new(true, false), 130, 40)
+        .lines()
+        .map(|l| l.chars().collect())
+        .collect();
+    // The lowest row of heavy wire is the last wire row. Its last lit cell is the done junction.
+    let wire = lines.iter().rposition(|l| l.contains(&'━')).expect("lit wire");
+    let end = lines[wire].iter().rposition(|c| matches!(c, '━' | '┳' | '●')).unwrap();
+    let junction = lines[wire + 1].iter().position(|&c| c == '╩').expect("done stem");
+    assert_eq!(end, junction, "the wire must end at done");
+    assert!(lines[wire][end + 1..].iter().all(|c| *c == ' '), "wire past done");
 }
 
+#[test]
+fn the_pulse_rests_on_a_lit_box_and_moves_to_the_next_one_per_tick() {
+    let mut app = app_with_flow(P9_TWO);
+    app.handle_key(key('g')); // P9: worker and reviewer are lit
+    let theme = Theme::new(true, false);
+    let pulse = |app: &App| -> (usize, usize, char) {
+        let lines: Vec<Vec<char>> = rows(app, &theme, 130, 40).lines().map(|l| l.chars().collect()).collect();
+        let row = lines.iter().position(|l| l.contains(&'●')).expect("pulse");
+        let col = lines[row].iter().position(|&c| c == '●').unwrap();
+        (row, col, lines[row + 1][col])
+    };
+    let (r0, c0, stem0) = pulse(&app);
+    app.tick = 1;
+    let (r1, c1, stem1) = pulse(&app);
+    assert_eq!(r0, r1, "the pulse stays on the wire row");
+    assert_eq!(stem0, '╩', "the pulse rests on a lit box");
+    assert_eq!(stem1, '╩', "the pulse rests on a lit box");
+    assert_ne!(c0, c1, "the pulse moves to the next lit box");
+}
+
+#[test]
+fn side_boxes_are_always_in_view_at_80_and_130_columns() {
+    for (w, h) in [(130, 40), (80, 24)] {
+        let app = flow_app();
+        let text = rows(&app, &Theme::new(true, false), w, h);
+        for part in ["engine", "watch", "advisor (Fable", "owner (waiting", "P2-F4"] {
+            assert!(text.contains(part), "{part} at {w}x{h}: {text}");
+        }
+        // The side boxes close above the key line, below their text.
+        let lines: Vec<&str> = text.lines().collect();
+        let i = lines.iter().position(|l| l.contains("P2-F4")).unwrap();
+        assert!(lines[i + 1..lines.len() - 1].iter().any(|l| l.contains('└')), "box cut at {w}x{h}:\n{text}");
+    }
+}
+
+#[test]
+fn every_card_and_every_count_is_shown_somewhere_as_the_lanes_scroll() {
+    let mut app = flow_app();
+    let all = scrolled_text(&mut app, 130, 40, 60);
+    for part in ["LOOP · 2 cards", "P2 · 1 card", "P3 · 1 card", "LOOP-9", "LOOP-12", "P2-F4", "P3-F7"] {
+        assert!(all.contains(part), "{part} never shown: {all}");
+    }
+    let mut app = flow_app();
+    let narrow = scrolled_text(&mut app, 80, 24, 60);
+    for part in ["LOOP-9", "LOOP-12", "P2-F4", "P3-F7", "claude-sonnet-…"] {
+        assert!(narrow.contains(part), "{part} never shown at 80: {narrow}");
+    }
+}
+
+#[test]
+fn a_lane_with_no_cards_is_one_line() {
+    let app = app_with_flow(ZERO_LANE);
+    let text = rows(&app, &Theme::new(true, false), 130, 40);
+    assert!(text.contains("P4 · no open cards"), "{text}");
+    assert!(!text.contains("P4 · no cards"), "{text}");
+    let lines: Vec<&str> = text.lines().collect();
+    let i = lines.iter().position(|l| l.contains("P4 · no open cards")).unwrap();
+    assert!(lines[i + 1].trim().is_empty(), "the lane takes one line and a gap: {text}");
+    assert!(!lines[i + 1..].iter().take(3).any(|l| l.contains('┌')), "no wire under an empty lane");
+}
 
 #[test]
 fn groups_cycle_with_g_and_each_group_gets_its_own_wire_in_all_view() {
     let mut app = flow_app();
     assert_eq!(app.group(), None, "the default view is every group");
-    let all = screen_text(&app, 130, 40);
+    let all = scrolled_text(&mut app, 130, 40, 60);
     for label in ["LOOP · 2 cards", "P2 · 1 card", "P3 · 1 card"] {
         assert!(all.contains(label), "{label}: {all}");
     }
@@ -413,16 +507,17 @@ fn groups_cycle_with_g_and_each_group_gets_its_own_wire_in_all_view() {
 }
 
 #[test]
-fn at_80_columns_the_boxes_wrap_to_two_rows_and_no_box_text_is_cut() {
+fn at_80_columns_the_wire_wraps_to_three_rows_and_no_box_text_is_cut() {
     let mut app = flow_app();
-    app.handle_key(key('g')); // LOOP only, so the wire fits the 24-row screen
+    app.handle_key(key('g')); // LOOP only
     let text = screen_text(&app, 80, 24);
-    // Row two of the wire holds verdict, refresh, ack and done.
-    assert!(text.contains("verdict") && text.contains("done"), "{text}");
     assert!(text.contains("orchestrator"), "{text}");
-    // Lines break at hyphens and spaces: the whole model name is still there, split across lines.
-    assert!(text.contains("claude-"), "{text}");
-    assert!(text.contains("sonnet-5-5"), "{text}");
+    // The lanes scroll: the last row of boxes shows at the bottom.
+    for _ in 0..40 {
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    }
+    let bottom = screen_text(&app, 80, 24);
+    assert!(bottom.contains("ack") && bottom.contains("done"), "{bottom}");
 }
 
 #[test]
@@ -433,8 +528,8 @@ fn the_flow_page_scrolls_down_when_the_screen_is_too_short() {
         app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     }
     let bottom = screen_text(&app, 80, 24);
-    assert_ne!(top, bottom);
-    assert!(bottom.contains("engine") || bottom.contains("owner"), "{bottom}");
+    assert_ne!(top, bottom, "the lanes scroll");
+    assert!(top.contains("engine") && bottom.contains("engine"), "the side boxes stay in view");
 }
 
 #[test]
