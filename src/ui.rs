@@ -10,7 +10,7 @@ use ratatui::Frame;
 use serde_json::Value;
 
 use crate::app::{App, Page};
-use crate::data::{threshold, CardState, Group, State};
+use crate::data::{threshold, CardState, Group, Metrics, State};
 use crate::theme::Theme;
 
 const NO_METRICS: &str = "No data. Run python3 -m loop metrics.";
@@ -175,6 +175,45 @@ fn clip(s: &str, max: usize) -> String {
     }
 }
 
+/// The model shown for a profile: the newest seen, else the configured one. A seen model that differs keeps both.
+fn model_shown(seen: Option<&str>, configured: Option<&str>) -> String {
+    match (seen, configured) {
+        (Some(s), Some(c)) if s != c => format!("{} (cfg: {})", auto_text(s), auto_text(c)),
+        (Some(s), _) => auto_text(s),
+        (None, Some(c)) => auto_text(c),
+        (None, None) => "no data".to_string(),
+    }
+}
+
+fn auto_text(model: &str) -> String {
+    if model == "auto" {
+        "auto (set per chat)".to_string()
+    } else {
+        model.to_string()
+    }
+}
+
+/// "name · role · model" in at most `max` columns. The model is cut first; the name stays whole unless it alone does not fit.
+pub fn profile_label(metrics: &Metrics, name: &str, max: usize) -> String {
+    let (role, model) = match metrics.profiles.get(name) {
+        Some(p) => (
+            p.role.clone().unwrap_or_else(|| "no data".to_string()),
+            model_shown(p.seen.as_deref(), p.configured.as_deref()),
+        ),
+        None => ("no data".to_string(), "no data".to_string()),
+    };
+    let full = format!("{name} · {role} · {model}");
+    if full.chars().count() <= max {
+        return full;
+    }
+    let fixed = name.chars().count() + role.chars().count() + 6; // two " · " separators
+    if max > fixed {
+        format!("{name} · {role} · {}", clip(&model, max - fixed))
+    } else {
+        clip(&format!("{name} · {role}"), max)
+    }
+}
+
 fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let [head, body, age] = Layout::vertical([
         Constraint::Length(2),
@@ -239,7 +278,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             .areas(area);
         (l, d)
     } else {
-        let [l, d] = Layout::vertical([Constraint::Min(4), Constraint::Length(11)]).areas(area);
+        let [l, d] = Layout::vertical([Constraint::Min(4), Constraint::Length(13)]).areas(area);
         (l, d)
     };
     let sort = match app.sort {
@@ -303,6 +342,23 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             t,
         ),
         Some(c) => {
+            let label_w = (detail_body.width as usize).saturating_sub(8).max(12);
+            let worker = c
+                .executor
+                .as_deref()
+                .map_or("no data".to_string(), |n| profile_label(&app.metrics, n, label_w));
+            let mut names = c.reviewers.clone();
+            names.sort();
+            names.dedup();
+            let review = if names.is_empty() {
+                "no data".to_string()
+            } else {
+                names
+                    .iter()
+                    .map(|n| profile_label(&app.metrics, n, label_w))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
             let trail = c.trail().join(" → ");
             let lines = vec![
                 Line::from(vec![Span::styled("Code    ", t.dim()), Span::styled(c.code.clone().unwrap_or_else(|| "no data".into()), t.text())]),
@@ -312,6 +368,8 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                     Span::styled("State   ", t.dim()),
                     Span::styled(card_state_text(c.state()), t.card_state(c.state())),
                 ]),
+                Line::from(vec![Span::styled("Worker  ", t.dim()), Span::styled(worker, t.text())]),
+                Line::from(vec![Span::styled("Review  ", t.dim()), Span::styled(review, t.text())]),
                 Line::from(vec![Span::styled("Trail   ", t.dim()), Span::styled(trail, t.text())]),
                 Line::from(vec![
                     Span::styled("Tokens  ", t.dim()),
@@ -351,20 +409,26 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.executors.is_empty() && app.metrics.reviewers.is_empty() {
         return no_data(f, area, NO_METRICS, t);
     }
-    let [top, bottom] =
-        Layout::vertical([Constraint::Percentage(55), Constraint::Min(0)]).areas(area);
-    let [ex, rv] =
-        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
+    // Stacked, not side by side: a profile label needs the full width at 80 columns.
+    let [ex, rv, orch, bottom] = Layout::vertical([
+        Constraint::Length(app.metrics.executors.len().max(1) as u16 + 2),
+        Constraint::Length(app.metrics.reviewers.len().max(1) as u16 + 2),
+        Constraint::Length(2),
+        Constraint::Min(0),
+    ])
+    .areas(area);
     let n_ex = app.metrics.executors.len();
     let sel = app.selected();
     let ex_body = section(f, ex, "Executors (Enter opens their cards)", t);
+    // The name gets what the three numeric columns and their gaps (30 + 3) leave.
+    let ex_name_w = (ex_body.width as usize).saturating_sub(33).max(12);
     let ex_rows = app
         .metrics
         .executors
         .iter()
         .map(|a| {
             row(vec![
-                a.name.clone(),
+                profile_label(&app.metrics, &a.name, ex_name_w),
                 num_opt(a.cards),
                 pct(a.first_pass),
                 mean(a.mean_tries),
@@ -374,10 +438,10 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     table(
         f,
         ex_body,
-        &["Role", "Cards", "First pass", "Mean tries"],
+        &["Profile", "Cards", "First pass", "Mean tries"],
         ex_rows,
         vec![
-            Constraint::Min(14),
+            Constraint::Min(12),
             Constraint::Length(7),
             Constraint::Length(12),
             Constraint::Length(11),
@@ -386,13 +450,15 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         t,
     );
     let rv_body = section(f, rv, "Reviewers", t);
+    // The name gets what the three numeric columns and their gaps (28 + 3) leave.
+    let rv_name_w = (rv_body.width as usize).saturating_sub(31).max(12);
     let rv_rows = app
         .metrics
         .reviewers
         .iter()
         .map(|a| {
             row(vec![
-                a.name.clone(),
+                profile_label(&app.metrics, &a.name, rv_name_w),
                 num_opt(a.verdicts),
                 pct(a.reject_rate),
                 num_opt(a.cards_reviewed),
@@ -402,10 +468,10 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     table(
         f,
         rv_body,
-        &["Reviewer", "Verdicts", "Reject rate", "Cards"],
+        &["Profile", "Verdicts", "Reject rate", "Cards"],
         rv_rows,
         vec![
-            Constraint::Min(14),
+            Constraint::Min(12),
             Constraint::Length(9),
             Constraint::Length(12),
             Constraint::Length(7),
@@ -413,6 +479,9 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         (sel >= n_ex).then(|| sel - n_ex),
         t,
     );
+    let orch_body = section(f, orch, "Orchestrator (the chat model)", t);
+    let orch_text = profile_label(&app.metrics, "default", orch_body.width as usize);
+    f.render_widget(Paragraph::new(Line::styled(orch_text, t.text())), orch_body);
     let model_body = section(f, bottom, "Models (tokens per run)", t);
     let models = app.metrics.context_groups("per_model");
     if models.is_empty() {
@@ -550,6 +619,8 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     );
     f.render_widget(Paragraph::new(lines).style(t.text()), audit_body);
     let find_body = section(f, bottom, "Findings (Enter opens the card)", t);
+    // The worker gets what the State, Card and Finding columns and their gaps (42 + 3) leave.
+    let worker_w = (find_body.width as usize).saturating_sub(45).max(12);
     let findings: Vec<&crate::data::Card> = app
         .metrics
         .cards
@@ -575,18 +646,24 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 ))),
                 Cell::from(c.id.clone()),
                 Cell::from(finding),
+                Cell::from(
+                    c.executor
+                        .as_deref()
+                        .map_or("no data".to_string(), |n| profile_label(&app.metrics, n, worker_w)),
+                ),
             ])
         })
         .collect();
     table(
         f,
         find_body,
-        &["State", "Card", "Finding"],
+        &["State", "Card", "Finding", "Worker"],
         rows,
         vec![
             Constraint::Length(10),
             Constraint::Length(12),
-            Constraint::Min(20),
+            Constraint::Length(20),
+            Constraint::Min(12),
         ],
         Some(app.selected()),
         t,

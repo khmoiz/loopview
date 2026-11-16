@@ -1,4 +1,5 @@
 //! Reads the metrics file that `python3 -m loop metrics` writes. Read only; never writes.
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -162,6 +163,14 @@ pub struct Actor {
     pub cards_reviewed: Option<u64>,
 }
 
+/// A profile from the `profiles` section (metrics.py): its role, the model in its config, and the newest model seen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile {
+    pub role: Option<String>,
+    pub configured: Option<String>,
+    pub seen: Option<String>,
+}
+
 /// One group of the `context` section (per role, model, step, try or card).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
@@ -184,6 +193,8 @@ pub struct Metrics {
     pub cards: Vec<Card>,
     pub executors: Vec<Actor>,
     pub reviewers: Vec<Actor>,
+    /// Keyed by profile name. Files written before the section existed have none (show "no data").
+    pub profiles: BTreeMap<String, Profile>,
     pub causes: Vec<(&'static str, Option<u64>)>,
     pub notes: Vec<String>,
     pub areas: Option<Value>,
@@ -350,6 +361,16 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
         cards,
         executors: actors(root.get("executors")),
         reviewers: actors(root.get("reviewers")),
+        profiles: object(root.get("profiles"))
+            .map(|(name, p)| {
+                let profile = Profile {
+                    role: text(p, "role"),
+                    configured: text(p, "configured"),
+                    seen: text(p, "seen"),
+                };
+                (name.clone(), profile)
+            })
+            .collect(),
         causes,
         notes,
         areas: root.get("areas").cloned(),

@@ -34,6 +34,12 @@
   "reviewers": {
     "reviewer-one": {"verdicts": 4, "reject_rate": 0.25, "cards_reviewed": 3}
   },
+  "profiles": {
+    "default": {"role": "orchestrator", "configured": "claude-opus-5-5", "seen": "claude-opus-5-5"},
+    "reviewer-one": {"role": "reviewer", "configured": "claude-sonnet-5-5", "seen": null},
+    "worker-alpha": {"role": "worker", "configured": "auto", "seen": "claude-haiku-5-5"},
+    "worker-beta": {"role": "worker", "configured": "claude-haiku-5-5", "seen": null}
+  },
   "causes": {"executor": 2, "orchestrator": 1, "spec": null, "unknown": 0},
   "cards": [
     {"card": "t_0a1b2c01", "code": "LOOP-41", "title": "invented sample one", "done": true, "tracked": true, "acked": true, "tries": 1, "verdicts": ["pass"],

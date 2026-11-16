@@ -243,3 +243,59 @@ fn per_try_chart_fills_more_than_half_the_width() {
     };
     assert!(span > 60, "chart spans {span} of 120 columns\n{text}");
 }
+
+#[test]
+fn roles_page_names_the_orchestrator_with_role_and_model_at_80_columns() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('3'));
+    let text = screen_text(&app, 80, 30);
+    assert!(text.contains("default · orchestrator · claude-opus-5-5"), "{text}");
+    assert!(text.contains("worker-beta · worker · claude-haiku-5-5"), "{text}");
+}
+
+#[test]
+fn seen_model_that_differs_from_the_config_shows_both_and_auto_is_explained() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('3'));
+    let text = screen_text(&app, 120, 30);
+    assert!(
+        text.contains("worker-alpha · worker · claude-haiku-5-5 (cfg: auto (set per chat))"),
+        "{text}"
+    );
+}
+
+#[test]
+fn cards_detail_names_the_worker_and_the_reviewers() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('2'));
+    let text = screen_text(&app, 120, 40);
+    assert!(text.contains("Worker  worker-beta · worker · claude-haiku-5-5"), "{text}");
+    assert!(text.contains("Review  reviewer-one · reviewer · claude-sonnet-5-5"), "{text}");
+}
+
+#[test]
+fn findings_name_the_worker_of_each_card() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('4'));
+    let text = screen_text(&app, 120, 40);
+    assert!(text.contains("escalated 1 time(s)"), "{text}");
+    assert!(text.contains("worker-beta · worker · claude-haiku-5-5"), "{text}");
+}
+
+#[test]
+fn a_long_model_is_cut_and_the_profile_name_is_kept() {
+    let metrics = data::parse(GOOD).unwrap();
+    assert_eq!(
+        ui::profile_label(&metrics, "worker-alpha", 30),
+        "worker-alpha · worker · claud…"
+    );
+}
+
+#[test]
+fn a_file_without_profiles_shows_no_data_not_a_crash() {
+    let metrics = data::parse(&with(|v| {
+        v.as_object_mut().unwrap().remove("profiles");
+    }))
+    .unwrap();
+    assert_eq!(ui::profile_label(&metrics, "worker-alpha", 80), "worker-alpha · no data · no data");
+}
