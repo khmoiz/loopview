@@ -96,6 +96,8 @@ pub struct Card {
     pub tries: u64,
     pub verdicts: Vec<String>,
     pub first_pass: Option<String>,
+    /// From the gate (audit.gate) when the metrics file lists it per card; None when absent.
+    pub done_without_ack: Option<bool>,
     pub escalations: u64,
     pub executor: Option<String>,
     pub reviewers: Vec<String>,
@@ -129,6 +131,18 @@ impl Card {
             _ if last == Some("pass") => "passed review",
             _ if self.tries > 0 => "in progress",
             _ => "open",
+        }
+    }
+
+    /// "yes (N receipt rework)" when the first verdict passed after more than one receipt.
+    pub fn first_pass_text(&self) -> String {
+        match self.first_pass.as_deref() {
+            Some("yes") if self.tries > 1 => {
+                let n = self.tries - 1;
+                format!("yes ({n} receipt rework{})", if n == 1 { "" } else { "s" })
+            }
+            Some(v) => v.to_string(),
+            None => "no data".to_string(),
         }
     }
 
@@ -615,6 +629,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
             tries: uint(c, "tries").unwrap_or(0),
             verdicts: strings(c, "verdicts"),
             first_pass: text(c, "first_pass"),
+            done_without_ack: c.get("done_without_ack").and_then(Value::as_bool),
             escalations: uint(c, "escalations").unwrap_or(0),
             executor: text(c, "executor"),
             reviewers: strings(c, "reviewers"),
@@ -695,6 +710,11 @@ pub fn load(path: &Path) -> Result<Metrics, String> {
 }
 
 impl Metrics {
+    /// The one count of done cards with no ack. Health and Failures both read it, so they agree.
+    pub fn done_without_ack(&self) -> Option<f64> {
+        self.metrics.iter().find(|m| m.name == "done_without_ack").and_then(|m| m.value)
+    }
+
     pub fn ranked_metrics(&self) -> Vec<&Metric> {
         let mut v: Vec<&Metric> = self.metrics.iter().collect();
         v.sort_by(|a, b| (a.state.rank(), &a.name).cmp(&(b.state.rank(), &b.name)));

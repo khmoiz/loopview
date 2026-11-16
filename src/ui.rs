@@ -323,8 +323,8 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         &format!("Cards · sort {sort} · filter {}", app.filter().label()),
         t,
     );
-    // The name gets what the other four columns (47 columns with gaps) leave.
-    let name_w = (list_body.width as usize).saturating_sub(47).max(12);
+    // The name gets what the other four columns (59 columns with gaps) leave.
+    let name_w = (list_body.width as usize).saturating_sub(59).max(12);
     let rows = visible
         .iter()
         .map(|c| {
@@ -336,11 +336,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 ))),
                 Cell::from(clip(&app.metrics.name(&c.id), name_w)),
                 Cell::from(c.tries.to_string()),
-                Cell::from(
-                    c.first_pass
-                        .clone()
-                        .unwrap_or_else(|| "no data".to_string()),
-                ),
+                Cell::from(c.first_pass_text()),
                 Cell::from(c.final_action()),
             ])
         })
@@ -350,20 +346,29 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     } else {
         Some(app.selected())
     };
+    let [table_area, legend_area] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(list_body);
     table(
         f,
-        list_body,
+        table_area,
         &["State", "Card", "Tries", "First pass", "Final action"],
         rows,
         vec![
             Constraint::Length(10),
             Constraint::Length(name_w as u16),
             Constraint::Length(6),
-            Constraint::Length(11),
+            Constraint::Length(23),
             Constraint::Min(16),
         ],
         sel,
         t,
+    );
+    f.render_widget(
+        Paragraph::new(Line::styled(
+            "First pass counts verdicts. Tries count receipts.",
+            t.dim(),
+        )),
+        legend_area,
     );
     let detail_body = section(f, detail, "Selected card", t);
     match visible.get(app.selected()) {
@@ -612,12 +617,6 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .iter()
         .filter(|c| c.escalations > 0)
         .count();
-    let no_ack = app
-        .metrics
-        .cards
-        .iter()
-        .filter(|c| c.done && !c.acked)
-        .count();
     let spec = app
         .metrics
         .causes
@@ -640,7 +639,10 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .sys_u64("unhooked_actions")
                 .map_or("no data".to_string(), |v| v.to_string())
         )),
-        Line::from(format!("Done without ack {no_ack}")),
+        Line::from(format!(
+            "Done without ack {}",
+            value_text(app.metrics.done_without_ack())
+        )),
         Line::from(format!("Escalated cards  {escalated}")),
     ];
     lines.extend(
@@ -657,10 +659,16 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .metrics
         .cards
         .iter()
-        .filter(|c| c.escalations > 0 || (c.done && !c.acked))
+        .filter(|c| c.escalations > 0 || c.done_without_ack == Some(true))
         .collect();
     if findings.is_empty() {
-        return no_data(f, find_body, "No findings.", t);
+        let msg = match app.metrics.done_without_ack() {
+            Some(n) if n > 0.0 => {
+                format!("Done without ack {n}: the metrics file lists no card ids for it.")
+            }
+            _ => "No findings.".to_string(),
+        };
+        return no_data(f, find_body, &msg, t);
     }
     let rows = findings
         .iter()

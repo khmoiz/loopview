@@ -727,3 +727,40 @@ fn models_tab_without_a_models_section_says_how_to_get_it() {
     let shown = screen_text(&app, 100, 20);
     assert!(shown.contains("python3 -m loop metrics"), "{shown}");
 }
+
+#[test]
+fn health_and_failures_show_the_same_done_without_ack_count() {
+    let mut app = app_from(&with(|v| {
+        v["health"]["metrics"]["done_without_ack"]["value"] = serde_json::json!(4);
+    }));
+    app.handle_key(key('2'));
+    let rows = page(&app, 130, 40);
+    row_with(&rows, &["done_without_ack", "4"]);
+    app.handle_key(key('5'));
+    let (failures, _) = screen(&app, &Theme::new(false, false), 130, 40);
+    assert!(failures.contains("Done without ack 4"), "{failures}");
+}
+
+#[test]
+fn failures_list_only_the_cards_the_gate_flags_for_no_ack() {
+    let mut app = app_from(&with(|v| v["cards"][1]["done_without_ack"] = serde_json::json!(true)));
+    app.handle_key(key('5'));
+    let (flagged, _) = screen(&app, &Theme::new(false, false), 130, 40);
+    assert!(flagged.contains("t_0a1b2c02"), "{flagged}");
+    let mut plain = app_from(GOOD);
+    plain.handle_key(key('5'));
+    let (unflagged, _) = screen(&plain, &Theme::new(false, false), 130, 40);
+    assert!(!unflagged.contains("done without ack"), "{unflagged}");
+}
+
+#[test]
+fn first_pass_after_a_receipt_rework_names_it_and_the_legend_explains_the_counts() {
+    let mut app = app_from(&with(|v| v["cards"][1]["first_pass"] = serde_json::json!("yes")));
+    app.handle_key(key('3'));
+    let (shown, _) = screen(&app, &Theme::new(false, false), 130, 40);
+    assert!(shown.contains("yes (1 receipt rework)"), "{shown}");
+    assert!(
+        shown.contains("First pass counts verdicts. Tries count receipts."),
+        "{shown}"
+    );
+}
