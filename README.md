@@ -61,7 +61,7 @@ The viewer shows what the file gives. These are not in the file yet:
 - **Newest-activity sort.** The file has no time per card. `s` sorts by worst state or by card id.
 - **Card titles.** The file has card ids only. The Cards list has no title column.
 - **Rejection cause per card.** The file gives causes in total. The trail footer says `no data`.
-- **Board name.** The file does not carry it. The header uses `--board` (default `jobhunter-loop`) as a label.
+- **Board name.** The file does not carry it. The header uses `--board` (default `jobhunter`) as a label.
 - **Trail order.** Receipts and refreshes are rebuilt from counts. Verdict order is exact.
 
 Adding a `last_activity` time and a card `title` to `loop/metrics.py` closes the first two gaps. That is a change outside this crate.

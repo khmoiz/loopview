@@ -22,7 +22,7 @@ struct Cli {
     )]
     file: PathBuf,
     /// Board name shown in the header (label only; the viewer never reads the board).
-    #[arg(long, default_value = "jobhunter-loop", value_name = "NAME")]
+    #[arg(long, default_value = "jobhunter", value_name = "NAME")]
     board: String,
     /// Print the plain summary and exit. Also used when stdout is not a terminal.
     #[arg(long)]

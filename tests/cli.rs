@@ -65,6 +65,15 @@ fn missing_file_is_one_stderr_line_with_the_fix() {
 }
 
 #[test]
+fn board_label_defaults_to_jobhunter_not_the_read_only_history_name() {
+    // The header draws only on a terminal, so check the parsed default shown by --help.
+    let out = Command::new(BIN).arg("--help").output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("[default: jobhunter]"), "{text}");
+    assert!(!text.contains("jobhunter-loop"), "{text}");
+}
+
+#[test]
 fn truncated_file_exits_one_and_names_the_path() {
     let out = Command::new(BIN)
         .args(["--plain", "--file", "tests/fixtures/truncated_metrics.txt"])
