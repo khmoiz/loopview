@@ -1,0 +1,19 @@
+{
+  "generated": "2026-11-14T08:00:00-05:00",
+  "spans": 3,
+  "health": {
+    "overall": "green",
+    "metrics": {
+      "pass_at_1": {"value": 0.75, "state": "green"},
+      "done_without_ack": {"value": 0, "state": "green"}
+    }
+  },
+  "system": {"cards": 1, "done": 1, "pass_at_1": 0.75, "unhooked_actions": 0, "done_without_ack": 0},
+  "cards": [
+    {"card": "t_0f0e0d01", "done": true, "tracked": false, "acked": false, "tries": 1, "verdicts": ["pass"],
+     "reviewers": ["reviewer-one"], "first_pass": "yes", "executor": "worker-alpha", "escalations": 0,
+     "wall_minutes": 4.0, "usage_runs": 0, "tokens_in": null, "tokens_out": null, "cost_usd": null,
+     "prompt_growth_per_try": null}
+  ],
+  "notes": []
+}

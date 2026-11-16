@@ -1,0 +1,911 @@
+//! Screens. Each page is one topic; widgets come from ratatui.
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{
+    Bar, BarChart, BarGroup, Block, Borders, Cell, Clear, Paragraph, Row, Sparkline, Table,
+    TableState, Tabs, Wrap,
+};
+use ratatui::Frame;
+use serde_json::Value;
+
+use crate::app::{App, Page};
+use crate::data::{threshold, CardState, Group, State};
+use crate::theme::Theme;
+
+const NO_METRICS: &str = "No data. Run python3 -m loop metrics.";
+const NO_AREAS: &str = "No data. Run python3 -m loop import.";
+const KEYS: &str =
+    "Tab page · Enter open · Bksp back · s sort · f filter · r reload · ? keys · q quit";
+
+pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
+    let [head, tabs, body, foot] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(f.area());
+    f.render_widget(Paragraph::new(header(app, t)), head);
+    let titles: Vec<&str> = Page::ALL.iter().map(|p| p.title()).collect();
+    let tabs_w = Tabs::new(titles)
+        .select(app.page.index())
+        .highlight_style(t.tab())
+        .style(t.dim())
+        .divider(" ");
+    f.render_widget(tabs_w, tabs);
+    match app.page {
+        Page::Health => health(f, body, app, t),
+        Page::Cards => cards(f, body, app, t),
+        Page::Roles => roles(f, body, app, t),
+        Page::Failures => failures(f, body, app, t),
+        Page::Tokens => tokens(f, body, app, t),
+        Page::Resumes => resumes(f, body, app, t),
+        Page::Applications => applications(f, body, app, t),
+    }
+    let foot_text = match &app.status {
+        Some(s) => format!("{s} · {KEYS}"),
+        None => KEYS.to_string(),
+    };
+    f.render_widget(Paragraph::new(Span::styled(foot_text, t.dim())), foot);
+    if app.show_help {
+        help(f, f.area(), t);
+    }
+}
+
+fn header(app: &App, t: &Theme) -> Line<'static> {
+    let g = &app.metrics.generated;
+    let date = if g.len() >= 16 {
+        g[..16].replace('T', " ")
+    } else {
+        "no data".to_string()
+    };
+    Line::from(vec![
+        Span::styled("loopview", t.text()),
+        Span::styled(" · ", t.dim()),
+        Span::styled(app.board.clone(), t.text()),
+        Span::styled(" · metrics ", t.dim()),
+        Span::styled(date, t.text()),
+        Span::styled(" · ", t.dim()),
+        state_span(app.metrics.overall, t),
+    ])
+}
+
+fn state_span(s: State, t: &Theme) -> Span<'static> {
+    Span::styled(format!("{} {}", s.symbol(), s.word()), t.state(s))
+}
+
+fn no_data(f: &mut Frame, area: Rect, msg: &str, t: &Theme) {
+    f.render_widget(Paragraph::new(Span::styled(msg.to_string(), t.dim())), area);
+}
+
+/// A section: a rule with a title, then the body. Returns the body area.
+fn section(f: &mut Frame, area: Rect, title: &str, t: &Theme) -> Rect {
+    let block = Block::default()
+        .borders(Borders::TOP)
+        .border_style(t.line())
+        .title(Line::styled(format!(" {title} "), t.dim()));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    inner
+}
+
+fn table(
+    f: &mut Frame,
+    area: Rect,
+    header: &[&str],
+    rows: Vec<Row<'static>>,
+    widths: Vec<Constraint>,
+    selected: Option<usize>,
+    t: &Theme,
+) {
+    let head = Row::new(
+        header
+            .iter()
+            .map(|h| Cell::from(h.to_string()))
+            .collect::<Vec<_>>(),
+    )
+    .style(t.dim());
+    let tbl = Table::new(rows, widths)
+        .header(head)
+        .style(t.text())
+        .row_highlight_style(t.selected());
+    let mut state = TableState::default().with_selected(selected);
+    f.render_stateful_widget(tbl, area, &mut state);
+}
+
+fn row(cells: Vec<String>) -> Row<'static> {
+    Row::new(cells.into_iter().map(Cell::from).collect::<Vec<_>>())
+}
+
+fn pct(v: Option<f64>) -> String {
+    v.map_or("no data".to_string(), |x| format!("{:.1}%", x * 100.0))
+}
+
+fn mean(v: Option<f64>) -> String {
+    v.map_or("no data".to_string(), |x| format!("{x:.1}"))
+}
+
+fn count(n: Option<u64>) -> String {
+    match n {
+        None => "unknown".to_string(),
+        Some(n) if n >= 1_000_000 => format!("{:.2} M", n as f64 / 1e6),
+        Some(n) if n >= 1_000 => format!("{:.1} k", n as f64 / 1e3),
+        Some(n) => n.to_string(),
+    }
+}
+
+fn tokens_mean(v: Option<f64>) -> String {
+    v.map_or("no data".to_string(), |x| count(Some(x.round() as u64)))
+}
+
+/// Cost is unknown unless the file holds an actual cost. Unknown is never shown as 0.
+fn cost(v: Option<f64>) -> String {
+    v.map_or("unknown".to_string(), |x| format!("$ {x:.2}"))
+}
+
+fn num(v: &Value, key: &str) -> String {
+    v.get(key)
+        .and_then(Value::as_u64)
+        .map_or("no data".to_string(), |n| n.to_string())
+}
+
+fn value_text(v: Option<f64>) -> String {
+    v.map_or("no data".to_string(), |x| format!("{x}"))
+}
+
+fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    let [head, body, age] = Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    let overall = Line::from(vec![
+        Span::styled("Overall  ", t.dim()),
+        state_span(app.metrics.overall, t),
+    ]);
+    f.render_widget(Paragraph::new(vec![overall, Line::default()]), head);
+    if app.metrics.metrics.is_empty() {
+        no_data(f, body, NO_METRICS, t);
+    } else {
+        let rows = app
+            .metrics
+            .ranked_metrics()
+            .into_iter()
+            .map(|m| {
+                Row::new(vec![
+                    Cell::from(m.name.clone()),
+                    Cell::from(value_text(m.value)),
+                    Cell::from(threshold(&m.name)),
+                    Cell::from(Line::from(state_span(m.state, t))),
+                ])
+            })
+            .collect();
+        table(
+            f,
+            body,
+            &["Metric", "Value", "Threshold", "State"],
+            rows,
+            vec![
+                Constraint::Length(20),
+                Constraint::Length(9),
+                Constraint::Min(30),
+                Constraint::Length(12),
+            ],
+            None,
+            t,
+        );
+    }
+    let line = match app.metrics.age_hours(app.now) {
+        Some(h) if h > 24 => Line::styled(
+            format!("Data age: {h} h, older than 24 h. Fix: run python3 -m loop metrics"),
+            t.state(State::Amber),
+        ),
+        Some(h) => Line::styled(format!("Data age: {h} h"), t.dim()),
+        None => Line::styled("Data age: no data".to_string(), t.dim()),
+    };
+    f.render_widget(Paragraph::new(line), age);
+}
+
+fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    if app.metrics.cards.is_empty() {
+        return no_data(f, area, NO_METRICS, t);
+    }
+    let visible = app.visible_cards();
+    let (list, detail) = if area.width >= 120 {
+        let [l, d] = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .areas(area);
+        (l, d)
+    } else {
+        let [l, d] = Layout::vertical([Constraint::Min(4), Constraint::Length(9)]).areas(area);
+        (l, d)
+    };
+    let sort = match app.sort {
+        crate::app::Sort::Worst => "worst state",
+        crate::app::Sort::Id => "card id",
+    };
+    let list_body = section(
+        f,
+        list,
+        &format!("Cards · sort {sort} · filter {}", app.filter().label()),
+        t,
+    );
+    let rows = visible
+        .iter()
+        .map(|c| {
+            let s = c.state();
+            Row::new(vec![
+                Cell::from(Line::from(Span::styled(
+                    card_state_text(s),
+                    t.card_state(s),
+                ))),
+                Cell::from(c.id.clone()),
+                Cell::from(c.tries.to_string()),
+                Cell::from(
+                    c.first_pass
+                        .clone()
+                        .unwrap_or_else(|| "no data".to_string()),
+                ),
+                Cell::from(c.final_action()),
+            ])
+        })
+        .collect();
+    let sel = if visible.is_empty() {
+        None
+    } else {
+        Some(app.selected())
+    };
+    table(
+        f,
+        list_body,
+        &["State", "Card", "Tries", "First pass", "Final action"],
+        rows,
+        vec![
+            Constraint::Length(10),
+            Constraint::Length(12),
+            Constraint::Length(6),
+            Constraint::Length(11),
+            Constraint::Min(16),
+        ],
+        sel,
+        t,
+    );
+    let detail_body = section(f, detail, "Selected card", t);
+    match visible.get(app.selected()) {
+        None => no_data(
+            f,
+            detail_body,
+            "No card matches the filter. Press f to change it.",
+            t,
+        ),
+        Some(c) => {
+            let trail = c.trail().join(" → ");
+            let lines = vec![
+                Line::from(vec![Span::styled("Card    ", t.dim()), Span::styled(c.id.clone(), t.text())]),
+                Line::from(vec![
+                    Span::styled("State   ", t.dim()),
+                    Span::styled(card_state_text(c.state()), t.card_state(c.state())),
+                ]),
+                Line::from(vec![Span::styled("Trail   ", t.dim()), Span::styled(trail, t.text())]),
+                Line::from(vec![
+                    Span::styled("Tokens  ", t.dim()),
+                    Span::styled(
+                        format!("in {}, out {}", count(c.tokens_in), count(c.tokens_out)),
+                        t.text(),
+                    ),
+                ]),
+                Line::from(vec![
+                    Span::styled("Cost    ", t.dim()),
+                    Span::styled(cost(c.cost_usd), t.text()),
+                ]),
+                Line::from(Span::styled(
+                    "Rejection cause: no data (the metrics file does not carry it yet)",
+                    t.dim(),
+                )),
+                Line::from(Span::styled(
+                    "Trail is rebuilt from counts and verdict order. Receipts and refreshes are not dated.",
+                    t.dim(),
+                )),
+            ];
+            f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), detail_body);
+        }
+    }
+}
+
+fn card_state_text(s: CardState) -> String {
+    match s {
+        CardState::Green => "● green".to_string(),
+        CardState::Amber => "▲ amber".to_string(),
+        CardState::Red => "✕ red".to_string(),
+        CardState::Open => "· open".to_string(),
+    }
+}
+
+fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    if app.metrics.executors.is_empty() && app.metrics.reviewers.is_empty() {
+        return no_data(f, area, NO_METRICS, t);
+    }
+    let [top, bottom] =
+        Layout::vertical([Constraint::Percentage(55), Constraint::Min(0)]).areas(area);
+    let [ex, rv] =
+        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
+    let n_ex = app.metrics.executors.len();
+    let sel = app.selected();
+    let ex_body = section(f, ex, "Executors (Enter opens their cards)", t);
+    let ex_rows = app
+        .metrics
+        .executors
+        .iter()
+        .map(|a| {
+            row(vec![
+                a.name.clone(),
+                num_opt(a.cards),
+                pct(a.first_pass),
+                mean(a.mean_tries),
+            ])
+        })
+        .collect();
+    table(
+        f,
+        ex_body,
+        &["Role", "Cards", "First pass", "Mean tries"],
+        ex_rows,
+        vec![
+            Constraint::Min(14),
+            Constraint::Length(7),
+            Constraint::Length(12),
+            Constraint::Length(11),
+        ],
+        (sel < n_ex).then_some(sel),
+        t,
+    );
+    let rv_body = section(f, rv, "Reviewers", t);
+    let rv_rows = app
+        .metrics
+        .reviewers
+        .iter()
+        .map(|a| {
+            row(vec![
+                a.name.clone(),
+                num_opt(a.verdicts),
+                pct(a.reject_rate),
+                num_opt(a.cards_reviewed),
+            ])
+        })
+        .collect();
+    table(
+        f,
+        rv_body,
+        &["Reviewer", "Verdicts", "Reject rate", "Cards"],
+        rv_rows,
+        vec![
+            Constraint::Min(14),
+            Constraint::Length(9),
+            Constraint::Length(12),
+            Constraint::Length(7),
+        ],
+        (sel >= n_ex).then(|| sel - n_ex),
+        t,
+    );
+    let model_body = section(f, bottom, "Models (tokens per run)", t);
+    let models = app.metrics.context_groups("per_model");
+    if models.is_empty() {
+        no_data(f, model_body, NO_METRICS, t);
+    } else {
+        table(
+            f,
+            model_body,
+            &["Model", "Runs", "Tokens in", "Tokens out", "Cost"],
+            group_rows(&models),
+            group_widths(),
+            None,
+            t,
+        );
+    }
+}
+
+fn num_opt(v: Option<u64>) -> String {
+    v.map_or("no data".to_string(), |n| n.to_string())
+}
+
+fn group_rows(groups: &[Group]) -> Vec<Row<'static>> {
+    groups
+        .iter()
+        .map(|g| {
+            row(vec![
+                g.name.clone(),
+                g.count.to_string(),
+                tokens_mean(g.tokens_in_mean),
+                tokens_mean(g.tokens_out_mean),
+                cost(g.cost_usd),
+            ])
+        })
+        .collect()
+}
+
+fn group_widths() -> Vec<Constraint> {
+    vec![
+        Constraint::Min(18),
+        Constraint::Length(7),
+        Constraint::Length(12),
+        Constraint::Length(12),
+        Constraint::Length(10),
+    ]
+}
+
+fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    if app.metrics.cards.is_empty() && app.metrics.system.is_null() {
+        return no_data(f, area, NO_METRICS, t);
+    }
+    let [top, bottom] =
+        Layout::vertical([Constraint::Percentage(45), Constraint::Min(0)]).areas(area);
+    let [left, right] =
+        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
+    let causes_body = section(f, left, "Rejection causes", t);
+    let bars: Vec<Bar> = app
+        .metrics
+        .causes
+        .iter()
+        .filter_map(|(name, v)| v.map(|n| Bar::default().value(n).label(Line::from(*name))))
+        .collect();
+    if bars.is_empty() {
+        no_data(
+            f,
+            causes_body,
+            "No data. Causes are not in the metrics file.",
+            t,
+        );
+    } else {
+        let chart = BarChart::default()
+            .data(BarGroup::default().bars(&bars))
+            .bar_width(10)
+            .bar_gap(3)
+            .bar_style(t.dim())
+            .value_style(t.text());
+        f.render_widget(chart, causes_body);
+    }
+    let audit_body = section(f, right, "Faults and audit", t);
+    let s = &app.metrics.system;
+    let escalated = app
+        .metrics
+        .cards
+        .iter()
+        .filter(|c| c.escalations > 0)
+        .count();
+    let no_ack = app
+        .metrics
+        .cards
+        .iter()
+        .filter(|c| c.done && !c.acked)
+        .count();
+    let spec = app
+        .metrics
+        .causes
+        .iter()
+        .find(|(n, _)| *n == "spec")
+        .and_then(|(_, v)| *v);
+    let mut lines = vec![
+        Line::from(format!(
+            "Schema faults   {}",
+            value_text(s.get("schema_faults").and_then(Value::as_f64))
+        )),
+        Line::from(format!(
+            "Runtime faults  {}",
+            value_text(s.get("runtime_faults").and_then(Value::as_f64))
+        )),
+        Line::from(format!(
+            "Spec causes     {}",
+            spec.map_or("no data".to_string(), |v| v.to_string())
+        )),
+        Line::from(format!(
+            "Unhooked actions {}",
+            app.metrics
+                .sys_u64("unhooked_actions")
+                .map_or("no data".to_string(), |v| v.to_string())
+        )),
+        Line::from(format!("Done without ack {no_ack}")),
+        Line::from(format!("Escalated cards  {escalated}")),
+    ];
+    lines.extend(
+        app.metrics
+            .notes
+            .iter()
+            .map(|n| Line::styled(format!("Note: {n}"), t.dim())),
+    );
+    f.render_widget(Paragraph::new(lines).style(t.text()), audit_body);
+    let find_body = section(f, bottom, "Findings (Enter opens the card)", t);
+    let findings: Vec<&crate::data::Card> = app
+        .metrics
+        .cards
+        .iter()
+        .filter(|c| c.escalations > 0 || (c.done && !c.acked))
+        .collect();
+    if findings.is_empty() {
+        return no_data(f, find_body, "No findings.", t);
+    }
+    let rows = findings
+        .iter()
+        .map(|c| {
+            let finding = if c.escalations > 0 {
+                format!("escalated {} time(s)", c.escalations)
+            } else {
+                "done without ack".to_string()
+            };
+            let s = c.state();
+            Row::new(vec![
+                Cell::from(Line::from(Span::styled(
+                    card_state_text(s),
+                    t.card_state(s),
+                ))),
+                Cell::from(c.id.clone()),
+                Cell::from(finding),
+            ])
+        })
+        .collect();
+    table(
+        f,
+        find_body,
+        &["State", "Card", "Finding"],
+        rows,
+        vec![
+            Constraint::Length(10),
+            Constraint::Length(12),
+            Constraint::Min(20),
+        ],
+        Some(app.selected()),
+        t,
+    );
+}
+
+fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    if app.metrics.context.is_none() {
+        return no_data(f, area, NO_METRICS, t);
+    }
+    let [top, mid, bottom] = Layout::vertical([
+        Constraint::Percentage(40),
+        Constraint::Min(0),
+        Constraint::Length(6),
+    ])
+    .areas(area);
+    let [cards_a, _gap, jobs_a] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(top);
+    let top_cards = app.metrics.top_rows("top_cards");
+    let top_jobs = app.metrics.top_rows("top_jobs");
+    let sel = app.selected();
+    let n = top_cards.len();
+    let to_rows = |rows: &[(String, Option<u64>, Option<u64>)]| -> Vec<Row<'static>> {
+        rows.iter()
+            .map(|(id, i, o)| row(vec![id.clone(), count(*i), count(*o)]))
+            .collect()
+    };
+    let widths = || {
+        vec![
+            Constraint::Min(14),
+            Constraint::Length(10),
+            Constraint::Length(10),
+        ]
+    };
+    let cards_body = section(f, cards_a, "Top 10 cards by tokens (Enter opens Cards)", t);
+    table(
+        f,
+        cards_body,
+        &["Card", "In", "Out"],
+        to_rows(&top_cards),
+        widths(),
+        (sel < n).then_some(sel),
+        t,
+    );
+    let jobs_body = section(f, jobs_a, "Top 10 jobs by tokens (Enter opens Resumes)", t);
+    table(
+        f,
+        jobs_body,
+        &["Job", "In", "Out"],
+        to_rows(&top_jobs),
+        widths(),
+        (sel >= n).then(|| sel - n),
+        t,
+    );
+    let mut groups = Vec::new();
+    for (kind, key) in [
+        ("role", "per_role"),
+        ("model", "per_model"),
+        ("step", "per_step"),
+    ] {
+        for g in app.metrics.context_groups(key) {
+            // The usage items with no span carry role "not_in_span"; name them plainly.
+            let label = match (kind, g.name.as_str()) {
+                ("role", "not_in_span") => "other (no span)".to_string(),
+                _ => format!("{kind}: {}", g.name),
+            };
+            groups.push(row(vec![
+                label,
+                g.count.to_string(),
+                tokens_mean(g.tokens_in_mean),
+                tokens_mean(g.tokens_out_mean),
+                cost(g.cost_usd),
+            ]));
+        }
+    }
+    let mid_body = section(f, mid, "Mean tokens per run: role, model, job step", t);
+    table(
+        f,
+        mid_body,
+        &["Group", "Runs", "Tokens in", "Tokens out", "Cost"],
+        groups,
+        vec![
+            Constraint::Min(18),
+            Constraint::Length(7),
+            Constraint::Length(12),
+            Constraint::Length(12),
+            Constraint::Length(10),
+        ],
+        None,
+        t,
+    );
+    let spark_body = section(f, bottom, "Mean tokens in per try", t);
+    let values: Vec<u64> = app
+        .metrics
+        .per_try()
+        .iter()
+        .map(|(_, v)| v.round() as u64)
+        .collect();
+    if values.is_empty() {
+        no_data(f, spark_body, "No data.", t);
+    } else {
+        f.render_widget(Sparkline::default().data(values).style(t.dim()), spark_body);
+    }
+}
+
+fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    let [top, bottom] =
+        Layout::vertical([Constraint::Percentage(45), Constraint::Min(0)]).areas(area);
+    let body = section(f, top, "Pass rate and review rounds per writer model", t);
+    match app.metrics.area("resume").and_then(Value::as_object) {
+        None => no_data(f, body, NO_AREAS, t),
+        Some(models) => {
+            let rows = models
+                .iter()
+                .map(|(m, v)| {
+                    row(vec![
+                        m.clone(),
+                        pct(v.get("pass_rate").and_then(Value::as_f64)),
+                        num(v, "records"),
+                        mean(v.get("review_rounds_mean").and_then(Value::as_f64)),
+                    ])
+                })
+                .collect();
+            table(
+                f,
+                body,
+                &["Writer model", "Pass rate", "Records", "Review rounds"],
+                rows,
+                vec![
+                    Constraint::Min(18),
+                    Constraint::Length(11),
+                    Constraint::Length(9),
+                    Constraint::Length(14),
+                ],
+                None,
+                t,
+            );
+        }
+    }
+    let job_body = section(f, bottom, "Tokens per job", t);
+    match app.metrics.context_total("per_job") {
+        None => no_data(f, job_body, NO_METRICS, t),
+        Some(g) => {
+            let [sum, table_a] =
+                Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(job_body);
+            f.render_widget(
+                Paragraph::new(Line::styled(
+                    format!(
+                        "Jobs {}. Mean tokens in {}, out {}.",
+                        g.count,
+                        tokens_mean(g.tokens_in_mean),
+                        tokens_mean(g.tokens_out_mean)
+                    ),
+                    t.text(),
+                )),
+                sum,
+            );
+            let rows = app
+                .metrics
+                .top_rows("top_jobs")
+                .iter()
+                .map(|(id, i, o)| row(vec![id.clone(), count(*i), count(*o)]))
+                .collect();
+            table(
+                f,
+                table_a,
+                &["Job", "In", "Out"],
+                rows,
+                vec![
+                    Constraint::Min(24),
+                    Constraint::Length(10),
+                    Constraint::Length(10),
+                ],
+                None,
+                t,
+            );
+        }
+    }
+}
+
+fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    let [top, mid, bottom] = Layout::vertical([
+        Constraint::Percentage(40),
+        Constraint::Length(5),
+        Constraint::Min(0),
+    ])
+    .areas(area);
+    let [fill_a, apply_a] =
+        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
+    let fill_body = section(f, fill_a, "Fill errors per platform", t);
+    match app.metrics.area("fill").and_then(Value::as_object) {
+        None => no_data(f, fill_body, NO_AREAS, t),
+        Some(m) => {
+            let rows = m
+                .iter()
+                .map(|(p, v)| {
+                    row(vec![
+                        p.clone(),
+                        num(v, "records"),
+                        num(v, "errors"),
+                        pct(v.get("error_rate").and_then(Value::as_f64)),
+                    ])
+                })
+                .collect();
+            table(
+                f,
+                fill_body,
+                &["Platform", "Records", "Errors", "Error rate"],
+                rows,
+                vec![
+                    Constraint::Min(14),
+                    Constraint::Length(9),
+                    Constraint::Length(8),
+                    Constraint::Length(11),
+                ],
+                None,
+                t,
+            );
+        }
+    }
+    let apply_body = section(f, apply_a, "Application status per platform", t);
+    match app.metrics.area("apply").and_then(Value::as_object) {
+        None => no_data(f, apply_body, NO_AREAS, t),
+        Some(m) => {
+            let rows = m
+                .iter()
+                .map(|(p, v)| {
+                    row(vec![
+                        p.clone(),
+                        num(v, "applied"),
+                        num(v, "blocked"),
+                        num(v, "pending"),
+                        num(v, "step"),
+                    ])
+                })
+                .collect();
+            table(
+                f,
+                apply_body,
+                &["Platform", "Applied", "Blocked", "Pending", "Steps"],
+                rows,
+                vec![
+                    Constraint::Min(14),
+                    Constraint::Length(9),
+                    Constraint::Length(9),
+                    Constraint::Length(9),
+                    Constraint::Length(7),
+                ],
+                None,
+                t,
+            );
+        }
+    }
+    let mid_body = section(f, mid, "Accounts and mail", t);
+    let account = app.metrics.area("account");
+    let mail = app.metrics.area("mail");
+    let line = |label: &str, v: Option<&Value>, key: &str| -> Line<'static> {
+        match v {
+            None => Line::styled(format!("{label}: {NO_AREAS}"), t.dim()),
+            Some(v) => {
+                let parts: Vec<String> = v
+                    .get(key)
+                    .and_then(Value::as_object)
+                    .map(|m| {
+                        m.iter()
+                            .map(|(k, n)| format!("{k} {}", n.as_u64().unwrap_or(0)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Line::styled(
+                    format!(
+                        "{label}: {} (records {})",
+                        parts.join(", "),
+                        num(v, "records")
+                    ),
+                    t.text(),
+                )
+            }
+        }
+    };
+    f.render_widget(
+        Paragraph::new(vec![
+            line("Accounts", account, "by_status"),
+            line("Mail", mail, "by_class"),
+        ]),
+        mid_body,
+    );
+    let cap_body = section(f, bottom, "Captcha solve rate per widget", t);
+    match app.metrics.area("captcha").and_then(Value::as_object) {
+        None => no_data(f, cap_body, NO_AREAS, t),
+        Some(m) => {
+            let rows = m
+                .iter()
+                .map(|(w, v)| {
+                    row(vec![
+                        w.clone(),
+                        num(v, "outcomes"),
+                        num(v, "solved"),
+                        pct(v.get("solve_rate").and_then(Value::as_f64)),
+                    ])
+                })
+                .collect();
+            table(
+                f,
+                cap_body,
+                &["Widget", "Outcomes", "Solved", "Solve rate"],
+                rows,
+                vec![
+                    Constraint::Min(24),
+                    Constraint::Length(10),
+                    Constraint::Length(9),
+                    Constraint::Length(11),
+                ],
+                None,
+                t,
+            );
+        }
+    }
+}
+
+fn help(f: &mut Frame, area: Rect, t: &Theme) {
+    let lines = [
+        "Tab / Shift-Tab    next or previous page",
+        "1 to 7             jump to a page",
+        "Up / Down, j / k   move the selection",
+        "Enter              open the selected row",
+        "Backspace          back to the previous page",
+        "s (Cards)          sort: worst state or card id",
+        "f (Cards)          cycle the filter",
+        "r                  reload the metrics file",
+        "? or Esc           close this help",
+        "q or Esc           quit",
+    ];
+    let w = 56.min(area.width);
+    let h = (lines.len() as u16 + 2).min(area.height);
+    let rect = Rect::new(
+        area.x + (area.width.saturating_sub(w)) / 2,
+        area.y + (area.height.saturating_sub(h)) / 2,
+        w,
+        h,
+    );
+    f.render_widget(Clear, rect);
+    let body: Vec<Line> = lines
+        .iter()
+        .map(|l| Line::styled(l.to_string(), t.text()))
+        .collect();
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(t.line())
+        .title(Line::styled(" Keys ", t.dim()))
+        .style(Style::default());
+    f.render_widget(Paragraph::new(body).block(block), rect);
+}

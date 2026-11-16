@@ -1,0 +1,102 @@
+{
+  "generated": "2026-11-15T10:00:00-05:00",
+  "spans": 42,
+  "health": {
+    "overall": "red",
+    "metrics": {
+      "pass_at_1": {"value": 0.5, "state": "amber"},
+      "escalation_rate": {"value": 0.25, "state": "amber"},
+      "schema_fault_rate": {"value": null, "state": "unknown"},
+      "unhooked_actions": {"value": 0, "state": "green"},
+      "done_without_ack": {"value": 1, "state": "red"}
+    }
+  },
+  "system": {
+    "cards": 4,
+    "done": 2,
+    "pass_at_1": 0.5,
+    "escalation_rate": 0.25,
+    "mean_tries_done": 1.5,
+    "unhooked_actions": 0,
+    "done_without_ack": 1,
+    "done_untracked": 0,
+    "runtime_faults": null,
+    "schema_faults": null,
+    "cost_per_done_card": null,
+    "cost_per_successful_card": null,
+    "tokens_per_done_card": 1006172.5,
+    "prompt_growth_per_try": null
+  },
+  "executors": {
+    "worker-alpha": {"cards": 2, "cards_first_verdict": 1, "first_pass_acceptance": 0.5, "mean_tries_done": 1.5},
+    "worker-beta": {"cards": 2, "cards_first_verdict": 0, "first_pass_acceptance": 0.0, "mean_tries_done": 1.5}
+  },
+  "reviewers": {
+    "reviewer-one": {"verdicts": 4, "reject_rate": 0.25, "cards_reviewed": 3}
+  },
+  "causes": {"executor": 2, "orchestrator": 1, "spec": null, "unknown": 0},
+  "cards": [
+    {"card": "t_0a1b2c01", "done": true, "tracked": true, "acked": true, "tries": 1, "verdicts": ["pass"],
+     "reviewers": ["reviewer-one"], "first_pass": "yes", "executor": "worker-alpha", "escalations": 0,
+     "wall_minutes": 12.5, "usage_runs": 1, "tokens_in": 812345, "tokens_out": 9012, "cost_usd": null,
+     "prompt_growth_per_try": null},
+    {"card": "t_0a1b2c02", "done": true, "tracked": true, "acked": false, "tries": 2, "verdicts": ["fail", "pass"],
+     "reviewers": ["reviewer-one", "reviewer-one"], "first_pass": "no", "executor": "worker-beta", "escalations": 0,
+     "wall_minutes": 40.0, "usage_runs": 2, "tokens_in": 1200000, "tokens_out": 15000, "cost_usd": null,
+     "prompt_growth_per_try": 1500.0},
+    {"card": "t_0a1b2c03", "done": false, "tracked": true, "acked": false, "tries": 3, "verdicts": ["fail"],
+     "reviewers": ["reviewer-one"], "first_pass": "no", "executor": "worker-beta", "escalations": 1,
+     "wall_minutes": 106.0, "usage_runs": 0, "tokens_in": null, "tokens_out": null, "cost_usd": null,
+     "prompt_growth_per_try": null},
+    {"card": "t_0a1b2c04", "done": false, "tracked": false, "acked": false, "tries": 0, "verdicts": [],
+     "reviewers": [], "first_pass": null, "executor": null, "escalations": 0,
+     "wall_minutes": 0.0, "usage_runs": 0, "tokens_in": null, "tokens_out": null, "cost_usd": null,
+     "prompt_growth_per_try": null}
+  ],
+  "areas": {
+    "resume": {
+      "model-a": {"pass_rate": 0.857, "records": 14, "review_rounds_mean": null},
+      "model-b": {"pass_rate": 0.5, "records": 4, "review_rounds_mean": 1.5}
+    },
+    "fill": {
+      "platform-x": {"error_rate": 0.5, "errors": 2, "records": 4},
+      "platform-y": {"error_rate": 0.0, "errors": 0, "records": 1}
+    },
+    "apply": {
+      "platform-x": {"applied": 1, "blocked": 3, "pending": 1, "step": 5}
+    },
+    "account": {"by_status": {"created": 1}, "records": 1},
+    "mail": {"by_class": {"account": 3, "other": 2, "receipt": 2, "verification_code": 8}, "records": 15},
+    "captcha": {
+      "widget-a": {"outcomes": 2, "solve_rate": 0.5, "solved": 1},
+      "widget-b": {"outcomes": 1, "solve_rate": 1.0, "solved": 1}
+    }
+  },
+  "context": {
+    "per_card": {"cost_usd": null, "count": 2, "tokens_in": {"max": 1200000, "mean": 1006172.5}, "tokens_out": {"max": 15000, "mean": 12006.0}},
+    "per_job": {"cost_usd": null, "count": 2, "tokens_in": {"max": 900000, "mean": 600000.0}, "tokens_out": {"max": 9000, "mean": 6000.0}},
+    "per_model": {
+      "model-a": {"cost_usd": null, "count": 3, "tokens_in": {"max": 1200000, "mean": 900000.0}, "tokens_out": {"max": 15000, "mean": 10000.0}}
+    },
+    "per_role": {
+      "importer": {"cost_usd": null, "count": 5, "tokens_in": {"max": 300000, "mean": 80000.0}, "tokens_out": {"max": 2000, "mean": 900.0}},
+      "not_in_span": {"cost_usd": null, "count": 2, "tokens_in": {"max": 4000, "mean": 3000.0}, "tokens_out": {"max": 500, "mean": 400.0}}
+    },
+    "per_step": {
+      "answer": {"cost_usd": null, "count": 2, "tokens_in": {"max": 700000, "mean": 500000.0}, "tokens_out": {"max": 9000, "mean": 5000.0}}
+    },
+    "per_try": {
+      "1": {"cost_usd": null, "count": 2, "tokens_in": {"max": 1000000, "mean": 900000.0}, "tokens_out": {"max": 9000, "mean": 7000.0}},
+      "2": {"cost_usd": null, "count": 1, "tokens_in": {"max": 1200000, "mean": 1200000.0}, "tokens_out": {"max": 15000, "mean": 15000.0}}
+    },
+    "top_cards": [
+      {"id": "t_0a1b2c02", "tokens_in": 1200000, "tokens_out": 15000},
+      {"id": "t_0a1b2c01", "tokens_in": 812345, "tokens_out": 9012}
+    ],
+    "top_jobs": [
+      {"id": "job-demo-001", "tokens_in": 900000, "tokens_out": 9000},
+      {"id": "job-demo-002", "tokens_in": 300000, "tokens_out": 3000}
+    ]
+  },
+  "notes": ["Schema faults are null: LOOP comments are not in the traces."]
+}

@@ -1,0 +1,13 @@
+[package]
+name = "loopview"
+version = "0.1.0"
+edition = "2021"
+description = "Read-only terminal viewer for the loop health metrics (python3 -m loop metrics)."
+license = "UNLICENSED"
+publish = false
+
+[dependencies]
+ratatui = "=0.30.2"
+crossterm = "=0.29.0"
+clap = { version = "=4.6.7", features = ["derive"] }
+serde_json = "=1.0.154"
