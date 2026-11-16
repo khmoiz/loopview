@@ -31,6 +31,9 @@ struct Cli {
     /// Print the plain summary and exit. Also used when stdout is not a terminal.
     #[arg(long)]
     plain: bool,
+    /// Start with the rows narrowed to these terms (any term matches; Backspace or Esc clears).
+    #[arg(long, value_name = "TEXT")]
+    filter: Option<String>,
 }
 
 fn now_epoch() -> i64 {
@@ -81,6 +84,7 @@ fn main() -> ExitCode {
     }
     let theme = Theme::from_env();
     let mut app = App::new(metrics, file, cli.board.clone(), now);
+    app.text = cli.filter.clone().unwrap_or_default();
     if let Some(flow) = cli.flow.clone() {
         app.flow_path = flow;
     }

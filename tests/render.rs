@@ -764,3 +764,30 @@ fn first_pass_after_a_receipt_rework_names_it_and_the_legend_explains_the_counts
         "{shown}"
     );
 }
+
+#[test]
+fn filter_from_the_start_narrows_the_flow_and_backspace_clears_it() {
+    let json = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","cards":[{"card":"t_fa1","code":"P3-VIEWX","title":"[dev] invented filter card","group":"P3","state":"run","wire_stage":"plan","stage":"plan","status":"running","in_stage_minutes":4.0,"profile":"worker-haiku","served_model":"claude-haiku-5-5"},{"card":"t_fb2","code":"P2-OTHER","title":"[dev] invented other card","group":"P2","state":"run","wire_stage":"plan","stage":"plan","status":"running","in_stage_minutes":4.0,"profile":"worker-haiku","served_model":"claude-haiku-5-5"}],"side":{}}"#;
+    let mut app = app_with_flow(json);
+    app.text = "P3-VIEWX".into();
+    let rows = page(&app, 130, 40);
+    row_with(&rows, &["filter: P3-VIEWX (Backspace clears)"]);
+    row_with(&rows, &["P3-VIEWX"]);
+    assert!(!rows.iter().any(|r| r.contains("P2-OTHER")), "{}", rows.join("\n"));
+    app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+    assert!(app.text.is_empty() && !app.quit);
+    let rows = page(&app, 130, 40);
+    assert!(!rows.iter().any(|r| r.contains("filter:")), "{}", rows.join("\n"));
+    row_with(&rows, &["P2-OTHER"]);
+}
+
+#[test]
+fn esc_clears_a_text_filter_before_it_quits() {
+    let mut app = app_from(GOOD);
+    app.text = "nothing-matches-this".into();
+    app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(app.text.is_empty() && !app.quit);
+    app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(app.quit);
+}
+

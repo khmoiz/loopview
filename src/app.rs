@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
-use crate::data::{self, Card, CardState, Flow, Metrics};
+use crate::data::{self, Card, CardState, Flow, FlowCard, Metrics};
 
 /// Number of tabs. Keys 1 to 9 jump to them.
 pub const PAGES: usize = 9;
@@ -104,6 +104,9 @@ pub struct App {
     pub quit: bool,
     pub sort: Sort,
     pub filter_idx: usize,
+    /// Text filter from `--filter`: whitespace-separated terms, a row matches when any term matches.
+    /// Empty means no text filter. Backspace and Esc clear it.
+    pub text: String,
     pub status: Option<String>,
     /// The loop flow file (runs/loop/flow/<board>.json), its last good read, and the last read error.
     pub flow_path: PathBuf,
@@ -135,6 +138,7 @@ impl App {
             quit: false,
             sort: Sort::Worst,
             filter_idx: 0,
+            text: String::new(),
             status: None,
             flow: None,
             flow_error: None,
@@ -209,9 +213,45 @@ impl App {
         opts[self.filter_idx % opts.len()].clone()
     }
 
+    /// True when no text filter is set, or any of its terms is part of one of `fields` (case-insensitive).
+    fn text_hit(&self, fields: &[&str]) -> bool {
+        let terms: Vec<String> = self.text.split_whitespace().map(str::to_lowercase).collect();
+        terms.is_empty()
+            || terms
+                .iter()
+                .any(|t| fields.iter().any(|f| f.to_lowercase().contains(t.as_str())))
+    }
+
+    fn card_text(&self, c: &Card) -> bool {
+        let mut fields = vec![
+            c.id.as_str(),
+            c.code.as_deref().unwrap_or(""),
+            c.title.as_deref().unwrap_or(""),
+            c.executor.as_deref().unwrap_or(""),
+        ];
+        fields.extend(c.reviewers.iter().map(String::as_str));
+        self.text_hit(&fields)
+    }
+
+    /// Flow rows the text filter keeps: card id, code, title, profile and model.
+    pub fn flow_text(&self, c: &FlowCard) -> bool {
+        self.text_hit(&[
+            c.card.as_str(),
+            c.code.as_str(),
+            c.title.as_str(),
+            c.profile.as_deref().unwrap_or(""),
+            c.served_model.as_deref().unwrap_or(""),
+        ])
+    }
+
     pub fn visible_cards(&self) -> Vec<&Card> {
         let f = self.filter();
-        let mut v: Vec<&Card> = self.metrics.cards.iter().filter(|c| f.matches(c)).collect();
+        let mut v: Vec<&Card> = self
+            .metrics
+            .cards
+            .iter()
+            .filter(|c| f.matches(c) && self.card_text(c))
+            .collect();
         match self.sort {
             Sort::Worst => {
                 v.sort_by(|a, b| (a.state().rank(), &a.id).cmp(&(b.state().rank(), &b.id)))
@@ -286,6 +326,7 @@ impl App {
             .iter()
             .filter(|c| lane.as_deref().map_or(true, |g| c.group == g))
             .filter(|c| self.flow_done || c.state != "done")
+            .filter(|c| self.flow_text(c))
             .count()
     }
 
@@ -328,6 +369,7 @@ impl App {
         match key.code {
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Esc if self.show_help => self.show_help = false,
+            KeyCode::Esc if !self.text.is_empty() => self.text.clear(),
             KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = !self.show_help,
             _ if self.show_help => {}
@@ -376,6 +418,7 @@ impl App {
                 Some(Target::Job(_)) => self.go(Page::Resumes),
                 None => {}
             },
+            KeyCode::Backspace if !self.text.is_empty() => self.text.clear(),
             KeyCode::Backspace => {
                 if let Some((page, sel)) = self.history.pop() {
                     self.page = page;

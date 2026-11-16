@@ -31,7 +31,15 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         Constraint::Length(1),
     ])
     .areas(f.area());
-    f.render_widget(Paragraph::new(header(app, t)), head);
+    let mut title = header(app, t);
+    if !app.text.is_empty() {
+        title.spans.push(Span::styled(" · ", t.dim()));
+        title.spans.push(Span::styled(
+            format!("filter: {} (Backspace clears)", app.text),
+            t.text(),
+        ));
+    }
+    f.render_widget(Paragraph::new(title), head);
     let titles: Vec<&str> = Page::ALL.iter().map(|p| p.title()).collect();
     let tabs_w = Tabs::new(titles)
         .select(app.page.index())
@@ -2136,6 +2144,7 @@ fn flow(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .cards
         .iter()
         .filter(|c| group.as_deref().map_or(true, |g| c.group == g))
+        .filter(|c| app.flow_text(c))
         .collect();
     let lines = flow_page(flow, &cards, app, t, area.width as usize, area.height as usize);
     f.render_widget(Paragraph::new(lines), area);
@@ -2196,7 +2205,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme) {
         "1 to 7             jump to a page",
         "Up / Down, j / k   move the selection",
         "Enter              open the selected row",
-        "Backspace          back to the previous page",
+        "Backspace          clear filter, else go back",
         "s (Cards)          sort: worst state or card id",
         "f (Cards)          cycle the filter",
         "r                  reload the metrics file",
