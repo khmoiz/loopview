@@ -38,6 +38,15 @@ Build once from the repository root. If `cargo` is not on `PATH`, run `source ~/
 cargo build --release --manifest-path loopview/Cargo.toml
 ```
 
+Workers and reviewers build into their own target dir, never into `loopview/target/`:
+
+```sh
+CARGO_TARGET_DIR=runs/loop/<card id>/target cargo build --release --manifest-path loopview/Cargo.toml
+runs/loop/<card id>/target/release/loopview --plain
+```
+
+Only the engine builds `loopview/target/release` after it commits a loopview change.
+
 From the repository root, the default path works:
 
 ```sh
