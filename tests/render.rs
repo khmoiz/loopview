@@ -371,7 +371,8 @@ fn v3b_mock_matches_the_130x40_render_of_the_fixture() {
     for (i, (got, exp)) in rows.iter().zip(want.iter()).enumerate() {
         let (got, exp) = (got.trim_end(), exp.trim_end());
         match i {
-            0 => assert_eq!(got.split(" flow ").next(), exp.split(" flow ").next(), "title"),
+            // The header shows the data age now (owner 2026-11-16): the mock's `live` marker is gone.
+            0 => assert!(got.starts_with("loopview · jobhunter · data 15:33:42 (5s ago)"), "title: {got}"),
             5 => assert!(got.trim_start().starts_with("MEMORY") && exp.trim_start().starts_with("MEMORY"), "row 5: {got}"),
             _ => assert_eq!(got, exp, "row {}", i + 1),
         }
@@ -715,12 +716,78 @@ fn a_table_taller_than_the_screen_scrolls_and_the_strip_stays() {
 }
 
 #[test]
-fn flow_header_marks_a_file_older_than_ten_minutes_as_stale() {
+fn flow_header_shows_the_data_time_and_its_age_in_amber_and_red() {
+    // The fixture's data is 15:33:42 on 2026-11-16 (EST). The age counts from the screen clock.
+    let base = data::parse_iso("2026-11-16T15:33:42-05:00").unwrap();
+    let theme = Theme::new(true, true);
     let mut app = flow_1533_app();
-    // The fixture's clock is 15:33 on 2026-11-16 (EST); 14 minutes later the file is stale.
-    app.now = data::parse_iso("2026-11-16T15:33:42-05:00").unwrap() + 14 * 60;
+    app.now = base + 5;
+    assert!(page(&app, 130, 40)[0].starts_with("loopview · jobhunter · data 15:33:42 (5s ago)"));
+    app.now = base + 14 * 60; // 840 s: past six minutes, so amber
     let rows = page(&app, 130, 40);
-    row_with(&rows, &["loopview · jobhunter · ▲ stale 14m · flow 15:33:42"]);
+    row_with(&rows, &["loopview · jobhunter · data 15:33:42 (840s ago)"]);
+    // The age text and colour by level, at the thresholds: 360 s is still fresh, 361 s is amber, 901 s is red.
+    assert_eq!(ui::data_age(360, &theme).1, theme.text());
+    assert_eq!(ui::data_age(361, &theme).1, Theme::new(true, true).text().fg(Color::Rgb(0xFF, 0xC8, 0x3D)));
+    assert_eq!(ui::data_age(900, &theme).1, Theme::new(true, true).text().fg(Color::Rgb(0xFF, 0xC8, 0x3D)));
+    assert_eq!(ui::data_age(901, &theme).1, Theme::new(true, true).text().fg(Color::Rgb(0xFF, 0x5A, 0x5A)));
+    assert_eq!(ui::data_age(7, &theme).0, "(7s ago)");
+}
+
+#[test]
+fn clock_at_gives_the_local_clock_of_a_flow_time_and_wraps_at_midnight() {
+    assert_eq!(data::clock_at("2026-11-16T15:33:42-05:00", data::parse_iso("2026-11-16T15:33:47-05:00").unwrap()).unwrap(), "15:33:47");
+    assert_eq!(data::clock_at("2026-11-16T23:59:50-05:00", data::parse_iso("2026-11-16T23:59:50-05:00").unwrap() + 20).unwrap(), "00:00:10");
+    assert_eq!(data::clock_at("not a time", 0), None);
+}
+
+#[test]
+fn reload_text_shows_the_time_and_clears_after_three_seconds() {
+    let mut app = flow_app();
+    app.reload(); // the r key
+    let at = app.now;
+    let clock = data::clock_at(&app.flow.as_ref().unwrap().generated.clone(), at).unwrap();
+    assert_eq!(app.status.as_deref(), Some(format!("reloaded {clock}").as_str()));
+    assert!(page(&app, 130, 40)[39].contains(&format!("reloaded {clock}")));
+    app.set_clock(at + 2);
+    assert!(app.status.is_some(), "still shown at 2 s");
+    app.set_clock(at + 3);
+    assert_eq!(app.status, None, "cleared at 3 s");
+    assert!(!page(&app, 130, 40)[39].contains("reloaded"));
+}
+
+#[test]
+fn a_changed_file_is_read_again_with_no_key_press() {
+    // Temp copies of the fixtures, so a write can be made and its mtime moved forward without a sleep.
+    let dir = std::env::temp_dir().join("loopview-auto-refresh-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (metrics, flow) = (dir.join("metrics.json"), dir.join("flow.json"));
+    std::fs::write(&metrics, GOOD).unwrap();
+    std::fs::write(&flow, FLOW_FIXTURE).unwrap();
+    let mut app = App::new(data::parse(GOOD).unwrap(), metrics.clone(), "jobhunter".into(), NOW);
+    app.flow_path = flow.clone();
+    app.reload_flow();
+    assert!(!app.refresh_changed(), "no write, no read");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::OpenOptions::new().write(true).open(&flow).unwrap().set_modified(later).unwrap();
+    assert!(app.refresh_changed(), "a new flow mtime is read");
+    assert!(app.status.as_deref().unwrap().starts_with("reloaded "));
+    assert!(!app.refresh_changed(), "read once per write");
+    let later = later + std::time::Duration::from_secs(60);
+    std::fs::OpenOptions::new().write(true).open(&metrics).unwrap().set_modified(later).unwrap();
+    assert!(app.refresh_changed(), "a new metrics mtime is read too");
+}
+
+#[test]
+fn a_triage_card_shows_stuck_with_the_block_reason_at_its_stage() {
+    // Owner 2026-11-16: a card in triage is stuck, never queued. STUCK counts it and its WHY names the reason.
+    let json = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","totals":{"stuck":1,"queued":0},"cards":[{"card":"t_tr1","code":"P3-FIN-GUARD","title":"[dev] invented triage card","group":"P3","state":"stuck","wire_stage":"queued","stage":"orchestrator","status":"triage","reason":"needs the orchestrator: invented reason","in_stage_minutes":9.0,"parents":[],"open_parents":[]}],"side":{}}"#;
+    let app = app_with_flow(json);
+    let rows = page(&app, 130, 40);
+    row_with(&rows, &["! STUCK 1"]);
+    // The row's state word is `stuck`. Its stage column keeps the layout's `queued` label for the orchestrator stage.
+    row_with(&rows, &["! stuck", "P3-FIN-GUARD", "needs the orchestrator: invented reason"]);
+    assert!(!rows.iter().any(|r| r.contains("no open parents")), "{}", rows.join("\n"));
 }
 
 #[test]

@@ -101,23 +101,38 @@ fn header(app: &App, t: &Theme) -> Line<'static> {
     ])
 }
 
-/// The Flow page's title line: `loopview · jobhunter · live · flow 15:33:42`. A file older than
-/// 10 minutes shows `▲ stale 14m` in place of `live`.
-fn flow_header(flow: &Flow, app: &App, t: &Theme) -> Line<'static> {
-    let state = match data::parse_iso(&flow.generated).map(|g| (app.now - g) / 60) {
-        Some(m) if m > 10 => Span::styled(format!("▲ stale {m}m"), paint(t, AMBER_C)),
-        _ => Span::styled("live", t.text()),
+/// Seconds of data age after which the Flow header turns amber (two engine cycles) and red (five cycles).
+pub const DATA_AMBER_SECS: i64 = 6 * 60;
+pub const DATA_RED_SECS: i64 = 15 * 60;
+
+/// The Flow header's data age: `(12s ago)`, in amber past DATA_AMBER_SECS and red past DATA_RED_SECS.
+pub fn data_age(age: i64, t: &Theme) -> (String, Style) {
+    let style = if age > DATA_RED_SECS {
+        paint(t, STUCK_C)
+    } else if age > DATA_AMBER_SECS {
+        paint(t, AMBER_C)
+    } else {
+        t.text()
     };
+    (format!("({age}s ago)"), style)
+}
+
+/// The Flow page's title line: `loopview · jobhunter · data 15:33:42 (5s ago)`. The age counts from the screen clock,
+/// so it ticks each second; the clock is the flow file's generated time.
+fn flow_header(flow: &Flow, app: &App, t: &Theme) -> Line<'static> {
     let clock = flow.generated.get(11..19).unwrap_or("?").to_string();
-    Line::from(vec![
+    let mut spans = vec![
         Span::styled("loopview", t.text()),
         Span::styled(" · ", t.dim()),
         Span::styled(app.board.clone(), t.text()),
-        Span::styled(" · ", t.dim()),
-        state,
-        Span::styled(" · flow ", t.dim()),
+        Span::styled(" · data ", t.dim()),
         Span::styled(clock, t.text()),
-    ])
+    ];
+    if let Some(age) = data::parse_iso(&flow.generated).map(|g| (app.now - g).max(0)) {
+        let (text, style) = data_age(age, t);
+        spans.push(Span::styled(format!(" {text}"), style));
+    }
+    Line::from(spans)
 }
 
 fn scope_label(scope: Option<&str>) -> &'static str {
@@ -1461,16 +1476,31 @@ fn open_parents<'a>(c: &'a FlowCard, done: &[&str]) -> Vec<&'a str> {
 fn why_cell(c: &FlowCard, width: usize, done: &[&str], oldest: bool) -> (String, Option<String>) {
     match c.state.as_str() {
         "stuck" | "on_you" => {
-            let (cause_d, action_d) = if c.state == "stuck" {
-                ("stuck", "no next action recorded")
+            // A stuck card shows its reason when it has no cause of its own (a triage card, or a route stale).
+            let reason = if c.state == "stuck" && !c.reason.is_empty() { c.reason.as_str() } else { "" };
+            let cause_d = if c.state == "stuck" { "stuck" } else { "paused" };
+            let cause: &str = if !c.cause.is_empty() {
+                &c.cause
+            } else if !reason.is_empty() {
+                reason
             } else {
-                ("paused", "resume or archive?")
+                cause_d
             };
-            let cause: &str = if c.cause.is_empty() { cause_d } else { &c.cause };
+            let action_d = if !reason.is_empty() {
+                ""
+            } else if c.state == "stuck" {
+                "no next action recorded"
+            } else {
+                "resume or archive?"
+            };
             let action: &str = if c.next_action.is_empty() { action_d } else { &c.next_action };
             let mark = if oldest { " ▲ oldest" } else { "" };
-            let full = format!("{cause}: {action}{mark}");
-            if full.chars().count() <= width {
+            let full = if action.is_empty() {
+                format!("{cause}{mark}")
+            } else {
+                format!("{cause}: {action}{mark}")
+            };
+            if full.chars().count() <= width || action.is_empty() {
                 (full, None)
             } else {
                 (format!("{cause}{mark}"), Some(action.to_string()))

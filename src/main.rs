@@ -12,8 +12,8 @@ use ratatui::DefaultTerminal;
 
 /// Idle time between redraws. Each idle redraw is one tick of the Flow pulse.
 const TICK: Duration = Duration::from_millis(250);
-/// How often the flow file is read again (the viewer never writes it).
-const FLOW_EVERY: Duration = Duration::from_secs(5);
+/// How often the metrics and flow files are checked for a new write (the viewer never writes them).
+const AUTO_EVERY: Duration = Duration::from_secs(2);
 
 /// Read-only viewer for the loop: the Flow wire and the health metrics (python3 -m loop metrics).
 #[derive(Parser)]
@@ -43,8 +43,9 @@ fn now_epoch() -> i64 {
 }
 
 fn run(terminal: &mut DefaultTerminal, app: &mut App, theme: &Theme) -> std::io::Result<()> {
-    let mut flow_read = Instant::now();
+    let mut checked = Instant::now();
     while !app.quit {
+        app.set_clock(now_epoch());
         terminal.draw(|f| ui::draw(f, app, theme))?;
         if event::poll(TICK)? {
             if let Event::Key(key) = event::read()? {
@@ -55,9 +56,9 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, theme: &Theme) -> std::io:
         } else {
             app.tick();
         }
-        if flow_read.elapsed() >= FLOW_EVERY {
-            app.reload_flow();
-            flow_read = Instant::now();
+        if checked.elapsed() >= AUTO_EVERY {
+            app.refresh_changed();
+            checked = Instant::now();
         }
     }
     Ok(())

@@ -10,6 +10,12 @@ use crate::data::{self, Card, CardState, Flow, FlowCard, Metrics};
 /// Number of tabs. Keys 1 to 9 jump to them.
 pub const PAGES: usize = 9;
 
+/// Seconds the footer shows "reloaded HH:MM:SS" after a reload.
+pub const RELOAD_SHOWN_SECS: i64 = 3;
+
+/// The clock of a UTC epoch: the fallback when no generated time is known.
+const UTC_BASE: &str = "1970-01-01T00:00:00+00:00";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Flow,
@@ -99,6 +105,7 @@ pub struct App {
     pub path: PathBuf,
     pub board: String,
     pub page: Page,
+    /// The screen clock (epoch seconds), set by `set_clock` each frame. The data age in the header counts from it.
     pub now: i64,
     pub show_help: bool,
     pub quit: bool,
@@ -108,10 +115,15 @@ pub struct App {
     /// Empty means no text filter. Backspace and Esc clear it.
     pub text: String,
     pub status: Option<String>,
+    /// When the footer's "reloaded HH:MM:SS" was set. `set_clock` clears it after RELOAD_SHOWN_SECS.
+    pub reloaded_at: Option<i64>,
     /// The loop flow file (runs/loop/flow/<board>.json), its last good read, and the last read error.
     pub flow_path: PathBuf,
     pub flow: Option<Flow>,
     pub flow_error: Option<String>,
+    /// Modification time of each file at its last read, so `refresh_changed` sees a new write.
+    seen_metrics: Option<SystemTime>,
+    seen_flow: Option<SystemTime>,
     /// Index into `group_options()`. 0 shows every group.
     pub group_idx: usize,
     /// Flow page: the selected card (index in the table order), whether the done list is shown, and
@@ -128,6 +140,9 @@ pub struct App {
 impl App {
     pub fn new(metrics: Metrics, path: PathBuf, board: String, now: i64) -> App {
         App {
+            seen_metrics: data::mtime(&path),
+            seen_flow: None,
+            reloaded_at: None,
             metrics,
             path,
             flow_path: data::flow_file(&board),
@@ -167,18 +182,72 @@ impl App {
         opts[self.group_idx % opts.len()].clone()
     }
 
+    /// Reads the metrics file. A failed read keeps the last good metrics and puts the error in the footer.
+    fn read_metrics(&mut self) -> bool {
+        self.seen_metrics = data::mtime(&self.path);
+        match data::load(&self.path) {
+            Ok(m) => {
+                self.metrics = m;
+                true
+            }
+            Err(e) => {
+                self.status = Some(e);
+                false
+            }
+        }
+    }
+
     /// Reads the flow file. A failed read keeps the last good flow and records the error.
     pub fn reload_flow(&mut self) {
-        // The clock of the screen: the flow age (stale marker) is measured against it.
         if let Ok(d) = SystemTime::now().duration_since(UNIX_EPOCH) {
             self.now = i64::try_from(d.as_secs()).unwrap_or(self.now);
         }
+        self.seen_flow = data::mtime(&self.flow_path);
         match data::load_flow(&self.flow_path) {
             Ok(f) => {
                 self.flow = Some(f);
                 self.flow_error = None;
             }
             Err(e) => self.flow_error = Some(e),
+        }
+    }
+
+    /// The footer's "reloaded HH:MM:SS", in the clock of the flow file (or UTC when there is none).
+    fn mark_reloaded(&mut self) {
+        let base = self.flow.as_ref().map_or(self.metrics.generated.as_str(), |f| f.generated.as_str());
+        let clock = data::clock_at(base, self.now)
+            .or_else(|| data::clock_at(UTC_BASE, self.now))
+            .unwrap_or_default();
+        self.status = Some(format!("reloaded {clock}"));
+        self.reloaded_at = Some(self.now);
+    }
+
+    /// Re-reads the metrics and flow files whose modification time changed since their last read.
+    /// True when one was read. The screen then shows the reload time.
+    pub fn refresh_changed(&mut self) -> bool {
+        let metrics_changed = data::mtime(&self.path) != self.seen_metrics;
+        let flow_changed = data::mtime(&self.flow_path) != self.seen_flow;
+        if !metrics_changed && !flow_changed {
+            return false;
+        }
+        let metrics_ok = !metrics_changed || self.read_metrics();
+        if flow_changed {
+            self.reload_flow();
+        }
+        if metrics_ok {
+            self.mark_reloaded();
+        }
+        true
+    }
+
+    /// Sets the screen clock and clears the footer's reload time once it is RELOAD_SHOWN_SECS old.
+    pub fn set_clock(&mut self, now: i64) {
+        self.now = now;
+        if self.reloaded_at.is_some_and(|at| now - at >= RELOAD_SHOWN_SECS) {
+            self.reloaded_at = None;
+            if self.status.as_deref().is_some_and(|s| s.starts_with("reloaded ")) {
+                self.status = None;
+            }
         }
     }
 
@@ -304,15 +373,13 @@ impl App {
         self.sel[self.page.index()].min(self.selectable().len().saturating_sub(1))
     }
 
+    /// The `r` key: re-reads both files whether or not they changed.
     pub fn reload(&mut self) {
-        match data::load(&self.path) {
-            Ok(m) => {
-                self.metrics = m;
-                self.status = Some("reloaded".to_string());
-            }
-            Err(e) => self.status = Some(e),
-        }
+        let metrics_ok = self.read_metrics();
         self.reload_flow();
+        if metrics_ok {
+            self.mark_reloaded();
+        }
     }
 
     /// Flow rows the selection can reach: the open cards of the lane, plus the done cards when the

@@ -510,6 +510,11 @@ pub fn flow_file(board: &str) -> PathBuf {
     PathBuf::from("runs/loop/flow").join(format!("{board}.json"))
 }
 
+/// When a file was last written. None when it cannot be read: the viewer then treats it as unchanged.
+pub fn mtime(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
 /// A board name becomes a file name, so only letters, digits, '-' and '_' are allowed.
 pub fn valid_board(board: &str) -> bool {
     !board.is_empty()
@@ -606,6 +611,16 @@ pub fn parse_iso(s: &str) -> Option<i64> {
         }
     };
     Some(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se - offset)
+}
+
+/// The local clock `HH:MM:SS` at epoch `t`, in the wall-clock offset of the ISO time `base` (the flow file's
+/// generated time). None when `base` is not an ISO time.
+pub fn clock_at(base: &str, t: i64) -> Option<String> {
+    let base_epoch = parse_iso(base)?;
+    let num = |a: usize, z: usize| base.get(a..z)?.parse::<i64>().ok();
+    let wall = num(11, 13)? * 3600 + num(14, 16)? * 60 + num(17, 19)?;
+    let secs = (wall + t - base_epoch).rem_euclid(86_400);
+    Some(format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60))
 }
 
 /// Days since 1970-01-01 (Howard Hinnant's civil-date algorithm).
