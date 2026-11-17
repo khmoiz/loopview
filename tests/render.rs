@@ -676,6 +676,28 @@ fn cells_json(app: &App, w: u16, h: u16) -> serde_json::Value {
     )
 }
 
+/// Evidence only: the Models tab of the real-trace metrics written by the card's probe, as cells for the PNG renderer.
+#[test]
+#[ignore]
+fn dump_models_screens() {
+    // Evidence: cargo test --release -- --ignored dump_models_screens
+    let text = std::fs::read_to_string("../runs/loop/t_xxxxxxxx/metrics-real/latest.json").unwrap();
+    let app = App::new(
+        data::parse(&text).unwrap(),
+        PathBuf::from("../runs/loop/t_xxxxxxxx/metrics-real/latest.json"),
+        "jobhunter-loop".into(),
+        NOW,
+    );
+    let mut app = app;
+    app.handle_key(key('9'));
+    for (w, h) in [(130u16, 40u16), (80, 24)] {
+        let text = rows(&app, &Theme::new(true, false), w, h);
+        std::fs::write(format!("../runs/loop/t_xxxxxxxx/shots/models-{w}x{h}.txt"), text).unwrap();
+        let cells = cells_json(&app, w, h);
+        std::fs::write(format!("../runs/loop/t_xxxxxxxx/shots/models-{w}x{h}.cells.json"), cells.to_string()).unwrap();
+    }
+}
+
 #[test]
 fn missing_flow_file_says_what_to_run() {
     let mut app = App::new(
@@ -726,6 +748,42 @@ fn models_tab_without_a_models_section_says_how_to_get_it() {
     app.handle_key(key('9'));
     let shown = screen_text(&app, 100, 20);
     assert!(shown.contains("python3 -m loop metrics"), "{shown}");
+}
+
+#[test]
+fn models_tab_at_130_columns_shows_every_column_and_the_legend() {  // P3-TOKENS 3
+    let mut app = app_from(GOOD);
+    app.handle_key(key('9'));
+    let text = screen_text(&app, 130, 40);
+    for head in ["Fresh", "Cache write", "Cache read", "Out", "Hit %", "Per run", "Est. $"] {
+        assert!(text.contains(head), "{head} missing:\n{text}");
+    }
+    assert!(
+        text.contains("input = fresh + cache write + cache read; cache read costs ~1/10 of fresh"),
+        "{text}"
+    );
+}
+
+#[test]
+fn models_tab_at_80_columns_drops_cache_write_and_per_run() {  // P3-TOKENS 3
+    let mut app = app_from(GOOD);
+    app.handle_key(key('9'));
+    let text = screen_text(&app, 80, 24);
+    for head in ["Fresh", "Cache read", "Out", "Hit %", "Est. $"] {
+        assert!(text.contains(head), "{head} missing:\n{text}");
+    }
+    assert!(!text.contains("Cache write"), "{text}");
+    assert!(!text.contains("Per run"), "{text}");
+}
+
+#[test]
+fn cards_tab_marks_a_heavy_card_with_a_warning_sign() {  // P3-TOKENS 2
+    let mut app = app_from(&with(|v| {
+        v["cards"][0]["heavy"] = serde_json::json!(true);
+    }));
+    app.handle_key(key('3'));
+    let text = screen_text(&app, 130, 40);
+    assert!(text.contains("⚠"), "{text}");
 }
 
 #[test]

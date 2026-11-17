@@ -104,6 +104,11 @@ pub struct Card {
     pub tokens_in: Option<u64>,
     pub tokens_out: Option<u64>,
     pub cost_usd: Option<f64>,
+    /// Input plus output tokens of all the card's runs. None without a usage run.
+    pub total_tokens: Option<u64>,
+    pub tokens_per_run: Option<f64>,
+    /// True when one run's input plus output is above policy.HEAVY_RUN_TOKENS. None without a usage run.
+    pub heavy: Option<bool>,
 }
 
 impl Card {
@@ -204,6 +209,16 @@ pub struct ModelRow {
     pub profiles: Vec<String>,
     pub tokens_in: Option<u64>,
     pub tokens_out: Option<u64>,
+    /// Fresh input, cache writes and cache reads: the three parts of tokens_in.
+    pub fresh_in: Option<u64>,
+    pub cache_write: Option<u64>,
+    pub cache_read: Option<u64>,
+    /// cache_read / tokens_in. None when the model has no usage.
+    pub cache_hit: Option<f64>,
+    /// tokens_in per run that carries usage.
+    pub tokens_per_run: Option<f64>,
+    /// Estimate at policy.PRICES. None when the model has no price (shown as unknown, never 0).
+    pub est_cost_usd: Option<f64>,
     pub last_seen: Option<String>,
     /// Plain text, e.g. "fallback from claude-opus-5-5". Empty when nothing is flagged.
     pub flags: Vec<String>,
@@ -636,6 +651,9 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
             tokens_in: uint(c, "tokens_in"),
             tokens_out: uint(c, "tokens_out"),
             cost_usd: num(c, "cost_usd"),
+            total_tokens: uint(c, "total_tokens"),
+            tokens_per_run: num(c, "tokens_per_run"),
+            heavy: c.get("heavy").and_then(Value::as_bool),
         });
     }
     let causes_obj = root.get("causes");
@@ -678,6 +696,12 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
                 profiles: strings(m, "profiles"),
                 tokens_in: uint(m, "tokens_in"),
                 tokens_out: uint(m, "tokens_out"),
+                fresh_in: uint(m, "fresh_in"),
+                cache_write: uint(m, "cache_write"),
+                cache_read: uint(m, "cache_read"),
+                cache_hit: num(m, "cache_hit"),
+                tokens_per_run: num(m, "tokens_per_run"),
+                est_cost_usd: num(m, "est_cost_usd"),
                 last_seen: text(m, "last_seen"),
                 flags: strings(m, "flags"),
             })

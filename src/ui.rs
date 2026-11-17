@@ -342,7 +342,10 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                     card_state_text(s),
                     t.card_state(s),
                 ))),
-                Cell::from(clip(&app.metrics.name(&c.id), name_w)),
+                Cell::from(match (c.heavy, name_w) {
+                    (Some(true), w) => format!("⚠ {}", clip(&app.metrics.name(&c.id), w.saturating_sub(2))),
+                    (_, w) => clip(&app.metrics.name(&c.id), w),
+                }),
                 Cell::from(c.tries.to_string()),
                 Cell::from(c.first_pass_text()),
                 Cell::from(c.final_action()),
@@ -2162,40 +2165,66 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         );
     }
     let body = section(f, area, "Models served (one row per model that ran; Flags names a fallback)", t);
+    let [table_area, legend_area] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(body);
+    // At 80 columns Cache write and Per run are dropped; the other columns stay.
+    let wide = body.width >= 110;
     let rows = app
         .metrics
         .models
         .iter()
         .map(|m| {
-            row(vec![
-                m.name.clone(),
-                num_opt(m.runs),
-                num_opt(m.cards),
-                count(m.tokens_in),
-                count(m.tokens_out),
-                if m.flags.is_empty() {
-                    "none".to_string()
-                } else {
-                    m.flags.join(", ")
-                },
-            ])
+            let flags = if m.flags.is_empty() {
+                "none".to_string()
+            } else {
+                m.flags.join(", ")
+            };
+            let mut cells = vec![m.name.clone(), num_opt(m.runs), count(m.fresh_in)];
+            if wide {
+                cells.push(count(m.cache_write));
+            }
+            cells.push(count(m.cache_read));
+            cells.push(count(m.tokens_out));
+            cells.push(pct(m.cache_hit));
+            if wide {
+                cells.push(tokens_mean(m.tokens_per_run));
+            }
+            cells.push(cost(m.est_cost_usd));
+            cells.push(flags);
+            row(cells)
         })
         .collect();
-    table(
-        f,
-        body,
-        &["Model", "Runs", "Cards", "Tokens in", "Tokens out", "Flags"],
-        rows,
-        vec![
-            Constraint::Min(18),
-            Constraint::Length(6),
-            Constraint::Length(6),
-            Constraint::Length(11),
-            Constraint::Length(11),
-            Constraint::Min(20),
-        ],
-        None,
-        t,
+    let mut head = vec!["Model", "Runs", "Fresh"];
+    let mut widths = vec![
+        Constraint::Length(18),
+        Constraint::Length(5),
+        Constraint::Length(7),
+    ];
+    if wide {
+        head.push("Cache write");
+        widths.push(Constraint::Length(11));
+    }
+    head.extend(["Cache read", "Out", "Hit %"]);
+    widths.extend([
+        Constraint::Length(10),
+        Constraint::Length(7),
+        Constraint::Length(7),
+    ]);
+    if wide {
+        head.push("Per run");
+        widths.push(Constraint::Length(7));
+    }
+    head.push("Est. $");
+    widths.push(Constraint::Length(7));
+    head.push("Flags");
+    widths.push(Constraint::Min(10));
+    table(f, table_area, &head, rows, widths, None, t);
+    f.render_widget(
+        Paragraph::new(Line::styled(
+            "input = fresh + cache write + cache read; cache read costs ~1/10 of fresh",
+            t.dim(),
+        )),
+        legend_area,
     );
 }
 

@@ -41,19 +41,19 @@
     "worker-beta": {"role": "worker", "configured": "claude-haiku-5-5", "seen": null}
   },
   "models": {
-    "claude-haiku-5-5": {"runs": 3, "cards": 2, "profiles": ["worker-alpha"], "tokens_in": 1500000, "tokens_out": 20000, "last_seen": "2026-11-15T09:30:00-05:00", "flags": []},
-    "claude-sonnet-5-5": {"runs": 2, "cards": 1, "profiles": ["worker-beta"], "tokens_in": null, "tokens_out": null, "last_seen": "2026-11-15T08:10:00-05:00", "flags": ["fallback from claude-haiku-5-5"]},
-    "fable-5-5": {"runs": 1, "cards": 1, "profiles": ["reviewer-fable"], "tokens_in": 40000, "tokens_out": 900, "last_seen": "2026-11-15T07:45:00-05:00", "flags": []}
+    "claude-haiku-5-5": {"runs": 3, "cards": 2, "profiles": ["worker-alpha"], "tokens_in": 1500000, "tokens_out": 20000, "fresh_in": 1000, "cache_write": 100000, "cache_read": 1399000, "out": 20000, "reasoning": 0, "cache_hit": 0.933, "tokens_per_run": 500000.0, "est_cost_usd": 0.03659, "last_seen": "2026-11-15T09:30:00-05:00", "flags": []},
+    "claude-sonnet-5-5": {"runs": 2, "cards": 1, "profiles": ["worker-beta"], "tokens_in": null, "tokens_out": null, "fresh_in": null, "cache_write": null, "cache_read": null, "out": null, "reasoning": null, "cache_hit": null, "tokens_per_run": null, "est_cost_usd": null, "last_seen": "2026-11-15T08:10:00-05:00", "flags": ["fallback from claude-haiku-5-5"]},
+    "fable-5-5": {"runs": 1, "cards": 1, "profiles": ["reviewer-fable"], "tokens_in": 40000, "tokens_out": 900, "fresh_in": 40000, "cache_write": 0, "cache_read": 0, "out": 900, "reasoning": 0, "cache_hit": 0.0, "tokens_per_run": 40000.0, "est_cost_usd": null, "last_seen": "2026-11-15T07:45:00-05:00", "flags": []}
   },
   "causes": {"executor": 2, "orchestrator": 1, "spec": null, "unknown": 0},
   "cards": [
     {"card": "t_0a1b2c01", "code": "LOOP-41", "title": "invented sample one", "done": true, "tracked": true, "acked": true, "tries": 1, "verdicts": ["pass"],
      "reviewers": ["reviewer-one"], "first_pass": "yes", "executor": "worker-alpha", "escalations": 0,
-     "wall_minutes": 12.5, "usage_runs": 1, "tokens_in": 812345, "tokens_out": 9012, "cost_usd": null,
+     "wall_minutes": 12.5, "usage_runs": 1, "tokens_in": 812345, "tokens_out": 9012, "total_tokens": 821357, "tokens_per_run": 821357.0, "heavy": false, "cost_usd": null,
      "prompt_growth_per_try": null},
     {"card": "t_0a1b2c02", "code": "LOOP-42", "title": "invented sample two", "done": true, "tracked": true, "acked": false, "tries": 2, "verdicts": ["fail", "pass"],
      "reviewers": ["reviewer-one", "reviewer-one"], "first_pass": "no", "executor": "worker-beta", "escalations": 0,
-     "wall_minutes": 40.0, "usage_runs": 2, "tokens_in": 1200000, "tokens_out": 15000, "cost_usd": null,
+     "wall_minutes": 40.0, "usage_runs": 2, "tokens_in": 1200000, "tokens_out": 15000, "total_tokens": 1215000, "tokens_per_run": 607500.0, "heavy": false, "cost_usd": null,
      "prompt_growth_per_try": 1500.0},
     {"card": "t_0a1b2c03", "code": "LOOP-43", "title": "invented sample three", "done": false, "tracked": true, "acked": false, "tries": 3, "verdicts": ["fail"],
      "reviewers": ["reviewer-one"], "first_pass": "no", "executor": "worker-beta", "escalations": 1,
