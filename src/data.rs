@@ -863,6 +863,81 @@ impl Metrics {
     }
 }
 
+/// runs/loop/live/queue.json, read only (written by python3 -m loop queue). A missing field stays empty.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Queue {
+    pub generated: String,
+    /// Role queues in file order: (role, depth, oldest minutes, in flight).
+    pub roles: Vec<(String, u64, Option<f64>, u64)>,
+    /// Dead-letter ladder counts in ladder order: base, higher, top, advisor.
+    pub tiers: Vec<(String, u64)>,
+    pub cards: Vec<QueueCard>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QueueCard {
+    pub id: String,
+    pub code: Option<String>,
+    pub title: String,
+    pub queue: String,
+    pub state: String,
+    pub group: String,
+    pub age_min: Option<f64>,
+    pub why: String,
+}
+
+impl Queue {
+    /// Open cards in one group (`owner`, `running`, `ready`).
+    pub fn in_group(&self, group: &str) -> usize {
+        self.cards.iter().filter(|c| c.group == group).count()
+    }
+
+    /// Open cards in none of the owner, running and ready groups (waiting on a reviewer or a parent, blocked).
+    pub fn other(&self) -> usize {
+        self.cards.len() - self.in_group("owner") - self.in_group("running") - self.in_group("ready")
+    }
+}
+
+pub fn parse_queue(input: &str) -> Result<Queue, String> {
+    let root: Value = serde_json::from_str(input).map_err(|e| format!("not valid JSON ({e})"))?;
+    if !root.is_object() {
+        return Err("the top level is not a JSON object".to_string());
+    }
+    let roles = root.get("queues").and_then(Value::as_object).into_iter().flatten().map(|(k, v)| {
+        (k.clone(), uint(v, "depth").unwrap_or(0), num(v, "oldest_min"), uint(v, "running").unwrap_or(0))
+    });
+    let tiers = ["base", "higher", "top", "advisor"]
+        .iter()
+        .map(|k| (k.to_string(), root.get("tiers").and_then(|t| uint(t, k)).unwrap_or(0)));
+    let cards = root.get("cards").and_then(Value::as_array).into_iter().flatten().map(|c| QueueCard {
+        id: text(c, "id").unwrap_or_default(),
+        code: text(c, "code"),
+        title: text(c, "title").unwrap_or_default(),
+        queue: text(c, "queue").unwrap_or_default(),
+        state: text(c, "state").unwrap_or_default(),
+        group: text(c, "group").unwrap_or_default(),
+        age_min: num(c, "age_min"),
+        why: text(c, "why").unwrap_or_default(),
+    });
+    Ok(Queue {
+        generated: text(&root, "generated").unwrap_or_default(),
+        roles: roles.collect(),
+        tiers: tiers.collect(),
+        cards: cards.collect(),
+    })
+}
+
+/// A missing file gives "queue data missing"; the screen shows it and does not crash.
+pub fn load_queue(path: &Path) -> Result<Queue, String> {
+    let body = std::fs::read_to_string(path).map_err(|_| "queue data missing".to_string())?;
+    parse_queue(&body).map_err(|e| format!("queue data unreadable: {e}"))
+}
+
+/// One file for the loop instance: loop.queue writes it, not one per board.
+pub fn queue_file() -> PathBuf {
+    PathBuf::from("runs/loop/live/queue.json")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

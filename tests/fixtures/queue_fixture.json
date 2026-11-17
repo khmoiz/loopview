@@ -1,0 +1,20 @@
+{
+  "board": "jobhunter",
+  "generated": "2026-11-16T15:33:42-05:00",
+  "stuck_after_seconds": 3600,
+  "owner": ["t_q_01"],
+  "queues": {
+    "orchestrator": {"depth": 1, "oldest_min": 12.0, "running": 0},
+    "worker-haiku": {"depth": 1, "oldest_min": 95.5, "running": 1},
+    "other": {"depth": 0, "oldest_min": null, "running": 0}
+  },
+  "tiers": {"base": 4, "higher": 1, "top": 0, "advisor": 0},
+  "cards": [
+    {"id": "t_q_01", "code": "Q-OWNER", "title": "Invented card that waits on the owner", "queue": "orchestrator", "state": "owner", "status": "blocked", "group": "owner", "age_min": 300.0, "why": "owner card", "stuck": true, "dead": false},
+    {"id": "t_q_02", "code": "Q-RUN", "title": "Invented running card", "queue": "worker-haiku", "state": "run", "status": "running", "group": "running", "age_min": 5.0, "why": "", "stuck": false, "dead": false},
+    {"id": "t_q_03", "code": "Q-READY-A", "title": "Invented ready card", "queue": "worker-haiku", "state": "queued", "status": "ready", "group": "ready", "age_min": 95.5, "why": "", "stuck": false, "dead": false},
+    {"id": "t_q_04", "code": null, "title": "Invented ready card with no code", "queue": "orchestrator", "state": "queued", "status": "ready", "group": "ready", "age_min": 12.0, "why": "", "stuck": false, "dead": false},
+    {"id": "t_q_05", "code": "Q-WAIT", "title": "Invented card that waits on a parent", "queue": "worker-haiku", "state": "deps", "status": "todo", "group": "waiting on parent", "age_min": 3000.0, "why": "waits for Q-RUN", "stuck": true, "dead": false},
+    {"id": "t_q_06", "code": "Q-BLOCK", "title": "Invented blocked card", "queue": "other", "state": "parked", "status": "blocked", "group": "blocked", "age_min": 40.0, "why": "orchestrator card", "stuck": false, "dead": false}
+  ]
+}

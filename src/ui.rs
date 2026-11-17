@@ -20,6 +20,8 @@ const NO_METRICS: &str = "No data. Run python3 -m loop metrics.";
 const NO_AREAS: &str = "No data. Run python3 -m loop import.";
 const KEYS: &str =
     "Tab page · Enter open · Bksp back · s sort · f filter · r reload · ? keys · q quit";
+// Below 90 columns the full line does not fit.
+const KEYS_SHORT: &str = "Tab page · Bksp back · s sort · f filter · r reload · ? keys · q quit";
 // The Flow page keys that work. Below 120 columns the short line is used.
 const FLOW_KEYS: &str = " Tab page · ↑↓ select · Enter open card · g lane · d done list · / filter · r reload · ? keys and stage names · q quit";
 // Below 120 columns the full line does not fit.
@@ -61,9 +63,12 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         Page::Resumes => resumes(f, body, app, t),
         Page::Applications => applications(f, body, app, t),
         Page::Models => models(f, body, app, t),
+        Page::Queue => queue(f, body, app, t),
     }
     let keys = if app.page == Page::Flow {
         if f.area().width < 120 { FLOW_KEYS_SHORT } else { FLOW_KEYS }
+    } else if f.area().width < 90 {
+        KEYS_SHORT
     } else {
         KEYS
     };
@@ -2204,6 +2209,30 @@ fn join(parts: Vec<Vec<Span<'static>>>, sep: &'static str, t: &Theme) -> Line<'s
 
 
 // ---- Models: one row per served model ------------------------------------------
+
+// Owner queue first, then role queues, ladder counts and every open card. Same lines as --plain.
+fn queue(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    let Some(q) = &app.queue else {
+        let why = app.queue_error.as_deref().unwrap_or("queue data missing");
+        return note(f, area, &format!("{why}. Run python3 -m loop queue."), t);
+    };
+    let w = area.width as usize;
+    let mut lines: Vec<Line> = crate::plain::queue_lines(q)
+        .into_iter()
+        .map(|l| {
+            let head = !l.starts_with(' ');
+            let style = if head { t.text().add_modifier(Modifier::BOLD) } else { t.dim() };
+            Line::from(Span::styled(clip(&l, w), style))
+        })
+        .collect();
+    let room = area.height as usize;
+    if lines.len() > room && room > 0 {
+        let hidden = lines.len() - room + 1;
+        lines.truncate(room - 1);
+        lines.push(Line::from(Span::styled(format!("  … {hidden} more cards"), t.dim())));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
 
 fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.models.is_empty() {

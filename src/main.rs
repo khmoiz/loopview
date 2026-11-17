@@ -81,6 +81,7 @@ fn main() -> ExitCode {
     let now = now_epoch();
     if cli.plain || !std::io::stdout().is_terminal() {
         print!("{}", plain::summary(&metrics, now));
+        print!("{}", plain::queue(data::load_queue(&data::queue_file()).as_ref()));
         return ExitCode::SUCCESS;
     }
     let theme = Theme::from_env();
@@ -90,6 +91,7 @@ fn main() -> ExitCode {
         app.flow_path = flow;
     }
     app.reload_flow();
+    app.reload_queue();
     let mut terminal = ratatui::init();
     let result = run(&mut terminal, &mut app, &theme);
     ratatui::restore();

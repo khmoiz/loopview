@@ -373,6 +373,8 @@ fn v3b_mock_matches_the_130x40_render_of_the_fixture() {
         match i {
             // The header shows the data age now (owner 2026-11-16): the mock's `live` marker is gone.
             0 => assert!(got.starts_with("loopview · jobhunter · data 15:33:42 (5s ago)"), "title: {got}"),
+            // The tab row has the 0 Queue tab and shorter titles now; the mock predates it.
+            1 => assert!(got.starts_with(" 1 Flow  2 Health") && got.ends_with("9 Models  0 Queue"), "tabs: {got}"),
             5 => assert!(got.trim_start().starts_with("MEMORY") && exp.trim_start().starts_with("MEMORY"), "row 5: {got}"),
             _ => assert_eq!(got, exp, "row {}", i + 1),
         }
@@ -1042,3 +1044,68 @@ fn esc_clears_a_text_filter_before_it_quits() {
     assert!(app.quit);
 }
 
+
+const QUEUE_FIXTURE: &str = include_str!("fixtures/queue_fixture.json");
+
+fn queue_app() -> App {
+    let mut app = app_from(GOOD);
+    app.queue_path = PathBuf::from("tests/fixtures/queue_fixture.json");
+    app.reload_queue();
+    app.handle_key(key('0'));
+    app
+}
+
+#[test]
+fn queue_page_shows_the_owner_queue_above_the_role_queues() {
+    let app = queue_app();
+    for (w, h) in [(80, 24), (130, 40)] {
+        let (text, _) = screen(&app, &Theme::new(true, false), w, h);
+        let owner = text.find("Owner queue").unwrap_or_else(|| panic!("{w}x{h}: {text}"));
+        let roles = text.find("Role queues").unwrap();
+        let ladder = text.find("Dead-letter ladder").unwrap();
+        assert!(owner < roles && roles < ladder, "{w}x{h}: {text}");
+        assert!(text.contains("0 Queue") && text.contains("q quit"), "{w}x{h}: {text}");
+    }
+}
+
+#[test]
+fn queue_page_counts_add_up_on_the_screen() {
+    let app = queue_app();
+    let (text, _) = screen(&app, &Theme::new(true, false), 130, 40);
+    let rest = &text[text.find("Open cards: ").unwrap() + "Open cards: ".len()..];
+    let nums: Vec<usize> = rest
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .take(5)
+        .map(|s| s.parse().unwrap())
+        .collect();
+    assert_eq!(nums[0], nums[1] + nums[2] + nums[3] + nums[4], "{rest}");
+    assert_eq!(text.matches("Invented").count(), nums[0], "every open card is listed: {text}");
+}
+
+#[test]
+fn queue_page_without_a_file_says_so_and_does_not_crash() {
+    let mut app = app_from(GOOD);
+    app.queue_path = PathBuf::from("tests/fixtures/no_such_queue.json");
+    app.reload_queue();
+    app.handle_key(key('0'));
+    let (text, _) = screen(&app, &Theme::new(true, false), 80, 24);
+    assert!(text.contains("queue data missing"), "{text}");
+}
+
+#[test]
+fn queue_file_change_refreshes_the_page_without_a_key() {
+    let path = std::env::temp_dir().join("loopview_queue_refresh.json");
+    std::fs::write(&path, QUEUE_FIXTURE).unwrap();
+    let mut app = app_from(GOOD);
+    app.queue_path = path.clone();
+    app.reload_queue();
+    assert!(!app.refresh_changed() || app.queue.is_some());
+    assert_eq!(app.queue.as_ref().unwrap().cards.len(), 6);
+    std::fs::write(&path, "{\"board\": \"jobhunter\", \"cards\": []}").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+    assert!(app.refresh_changed());
+    assert_eq!(app.queue.as_ref().unwrap().cards.len(), 0);
+    std::fs::remove_file(&path).ok();
+}

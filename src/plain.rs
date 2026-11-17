@@ -1,5 +1,5 @@
 //! Plain text summary for pipes, --plain and scripts. No colour, no symbols.
-use crate::data::{threshold, Metrics};
+use crate::data::{threshold, Metrics, Queue, QueueCard};
 
 pub fn summary(m: &Metrics, now: i64) -> String {
     let mut out = format!("Overall health: {}.\n", m.overall.word());
@@ -23,4 +23,65 @@ pub fn summary(m: &Metrics, now: i64) -> String {
         None => out += "Data age: no data\n",
     }
     out
+}
+
+fn age(min: Option<f64>) -> String {
+    match min {
+        None => "-".to_string(),
+        Some(m) if m < 90.0 => format!("{m:.0}m"),
+        Some(m) if m < 2880.0 => format!("{:.0}h", m / 60.0),
+        Some(m) => format!("{:.0}d", m / 1440.0),
+    }
+}
+
+fn card_row(c: &QueueCard) -> String {
+    let name = c.code.as_deref().unwrap_or(&c.id);
+    format!("  {name:<24} {:<16} {:<7} {:>4}  {}", c.queue, c.state, age(c.age_min), c.title)
+}
+
+// The Queue page as lines, owner queue first. Lines that start in column 0 are headings.
+// The Open cards line shows the sums: owner + in flight + ready + other = the open cards listed below it.
+pub fn queue_lines(q: &Queue) -> Vec<String> {
+    let mut out = vec![format!("Owner queue (waits on you): {}", q.in_group("owner"))];
+    let mut rest: Vec<&QueueCard> = Vec::new();
+    for c in &q.cards {
+        if c.group == "owner" {
+            out.push(card_row(c));
+        } else {
+            rest.push(c);
+        }
+    }
+    if q.in_group("owner") == 0 {
+        out.push("  none".to_string());
+    }
+    out.push("Role queues".to_string());
+    out.push(format!("  {:<18} {:>5} {:>6} {:>9}", "Role", "Ready", "Oldest", "In flight"));
+    for (role, depth, oldest, running) in &q.roles {
+        out.push(format!("  {role:<18} {depth:>5} {:>6} {running:>9}", age(*oldest)));
+    }
+    let tiers: Vec<String> = q.tiers.iter().map(|(k, n)| format!("{k} {n}")).collect();
+    out.push(format!("Dead-letter ladder: {}", tiers.join(", ")));
+    out.push(format!(
+        "Open cards: {} = owner {} + in flight {} + ready {} + other {}",
+        q.cards.len(),
+        q.in_group("owner"),
+        q.in_group("running"),
+        q.in_group("ready"),
+        q.other()
+    ));
+    rest.sort_by_key(|c| match c.group.as_str() {
+        "running" => 0,
+        "ready" => 1,
+        _ => 2,
+    });
+    out.extend(rest.into_iter().map(card_row));
+    out
+}
+
+// The same lines for --plain, or why there are none.
+pub fn queue(q: Result<&Queue, &String>) -> String {
+    match q {
+        Ok(q) => queue_lines(q).join("\n") + "\n",
+        Err(e) => format!("{e}. Run python3 -m loop queue.\n"),
+    }
 }

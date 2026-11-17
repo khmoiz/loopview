@@ -192,3 +192,29 @@ fn a_metrics_file_without_models_has_no_rows() {
     assert!(m.models.is_empty());
 }
 
+
+const QUEUE_FIXTURE: &str = include_str!("fixtures/queue_fixture.json");
+
+#[test]
+fn queue_file_loads_and_its_groups_add_up() {
+    let q = data::parse_queue(QUEUE_FIXTURE).unwrap();
+    assert_eq!(q.cards.len(), 6);
+    assert_eq!(q.roles.len(), 3);
+    assert_eq!(q.tiers[0], ("base".to_string(), 4));
+    let sum = q.in_group("owner") + q.in_group("running") + q.in_group("ready") + q.other();
+    assert_eq!(sum, q.cards.len());
+    assert_eq!(q.roles.iter().map(|r| r.1).sum::<u64>() as usize, q.in_group("ready"));
+    assert_eq!(q.roles.iter().map(|r| r.3).sum::<u64>() as usize, q.in_group("running"));
+}
+
+#[test]
+fn queue_file_with_only_a_board_still_loads() {
+    let q = data::parse_queue("{\"board\": \"x\"}").unwrap();
+    assert!(q.cards.is_empty() && q.roles.is_empty());
+}
+
+#[test]
+fn missing_queue_file_says_so() {
+    let e = data::load_queue(std::path::Path::new("tests/fixtures/no_such_queue.json")).unwrap_err();
+    assert_eq!(e, "queue data missing");
+}

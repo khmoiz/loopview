@@ -5,10 +5,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
-use crate::data::{self, Card, CardState, Flow, FlowCard, Metrics};
+use crate::data::{self, Card, CardState, Flow, FlowCard, Metrics, Queue};
 
-/// Number of tabs. Keys 1 to 9 jump to them.
-pub const PAGES: usize = 9;
+/// Number of tabs. Keys 1 to 9 and 0 jump to them.
+pub const PAGES: usize = 10;
 
 /// Seconds the footer shows "reloaded HH:MM:SS" after a reload.
 pub const RELOAD_SHOWN_SECS: i64 = 3;
@@ -27,6 +27,7 @@ pub enum Page {
     Resumes,
     Applications,
     Models,
+    Queue,
 }
 
 impl Page {
@@ -40,6 +41,7 @@ impl Page {
         Page::Resumes,
         Page::Applications,
         Page::Models,
+        Page::Queue,
     ];
 
     pub fn index(self) -> usize {
@@ -52,11 +54,12 @@ impl Page {
             Page::Health => "2 Health",
             Page::Cards => "3 Cards",
             Page::Roles => "4 Roles",
-            Page::Failures => "5 Failures",
+            Page::Failures => "5 Fails",
             Page::Tokens => "6 Tokens",
-            Page::Resumes => "7 Resumes",
+            Page::Resumes => "7 CVs",
             Page::Applications => "8 Apps",
             Page::Models => "9 Models",
+            Page::Queue => "0 Queue",
         }
     }
 }
@@ -121,6 +124,11 @@ pub struct App {
     pub flow_path: PathBuf,
     pub flow: Option<Flow>,
     pub flow_error: Option<String>,
+    /// The queue file (runs/loop/live/queue.json), its last read, and the last read error.
+    pub queue_path: PathBuf,
+    pub queue: Option<Queue>,
+    pub queue_error: Option<String>,
+    seen_queue: Option<SystemTime>,
     /// Modification time of each file at its last read, so `refresh_changed` sees a new write.
     seen_metrics: Option<SystemTime>,
     seen_flow: Option<SystemTime>,
@@ -157,6 +165,10 @@ impl App {
             status: None,
             flow: None,
             flow_error: None,
+            queue_path: data::queue_file(),
+            queue: None,
+            queue_error: None,
+            seen_queue: None,
             group_idx: 0,
             flow_sel: 0,
             flow_done: false,
@@ -212,6 +224,21 @@ impl App {
         }
     }
 
+    /// Reads the queue file. A failed read drops the old queue, so the page never shows stale counts.
+    pub fn reload_queue(&mut self) {
+        self.seen_queue = data::mtime(&self.queue_path);
+        match data::load_queue(&self.queue_path) {
+            Ok(q) => {
+                self.queue = Some(q);
+                self.queue_error = None;
+            }
+            Err(e) => {
+                self.queue = None;
+                self.queue_error = Some(e);
+            }
+        }
+    }
+
     /// The footer's "reloaded HH:MM:SS", in the clock of the flow file (or UTC when there is none).
     fn mark_reloaded(&mut self) {
         let base = self.flow.as_ref().map_or(self.metrics.generated.as_str(), |f| f.generated.as_str());
@@ -227,12 +254,16 @@ impl App {
     pub fn refresh_changed(&mut self) -> bool {
         let metrics_changed = data::mtime(&self.path) != self.seen_metrics;
         let flow_changed = data::mtime(&self.flow_path) != self.seen_flow;
-        if !metrics_changed && !flow_changed {
+        let queue_changed = data::mtime(&self.queue_path) != self.seen_queue;
+        if !metrics_changed && !flow_changed && !queue_changed {
             return false;
         }
         let metrics_ok = !metrics_changed || self.read_metrics();
         if flow_changed {
             self.reload_flow();
+        }
+        if queue_changed {
+            self.reload_queue();
         }
         if metrics_ok {
             self.mark_reloaded();
@@ -377,6 +408,7 @@ impl App {
     pub fn reload(&mut self) {
         let metrics_ok = self.read_metrics();
         self.reload_flow();
+        self.reload_queue();
         if metrics_ok {
             self.mark_reloaded();
         }
@@ -446,6 +478,7 @@ impl App {
                 let i = c as usize - '1' as usize;
                 self.set_page(Page::ALL[i]);
             }
+            KeyCode::Char('0') => self.set_page(Page::Queue),
             KeyCode::Char('r') => self.reload(),
             KeyCode::Char('g') if self.page == Page::Flow => {
                 self.group_idx = (self.group_idx + 1) % self.group_options().len();
