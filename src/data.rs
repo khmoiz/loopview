@@ -532,6 +532,8 @@ pub fn threshold(name: &str) -> &'static str {
         "schema_fault_rate" => "green 0.05 or less; amber 0.15 or less",
         "unhooked_actions" => "green 0; amber 5 or less",
         "done_without_ack" => "green 0",
+        "closed_by_override" => "amber above 0; gate skipped, permanent record",
+        "review_cards" => "green 0; amber above 0",
         _ => "",
     }
 }

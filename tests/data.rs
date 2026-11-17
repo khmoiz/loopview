@@ -105,6 +105,8 @@ fn iso_time_applies_the_offset() {
 #[test]
 fn threshold_text_names_the_limit() {
     assert!(data::threshold("pass_at_1").contains("0.6"));
+    assert!(data::threshold("closed_by_override").contains("permanent record"));
+    assert!(!data::threshold("review_cards").is_empty());
     assert_eq!(data::threshold("unknown_metric"), "");
 }
 
