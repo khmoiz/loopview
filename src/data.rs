@@ -264,7 +264,7 @@ pub struct FlowCard {
     /// `record`, `span` or `cfg`. `cfg` is the configured model, not one seen in a run.
     pub model_source: Option<String>,
     pub minutes_in_stage: Option<f64>,
-    /// One of run, stuck, on_you, queued, done.
+    /// One of run, stuck, on_you, queued, parked, done.
     pub state: String,
     /// The wire column of a card: queued, plan, worker, reviewer, done, or advisor (a detour, not a column).
     pub wire_stage: String,
@@ -349,7 +349,7 @@ impl Flow {
     }
 }
 
-const STATES: [&str; 5] = ["run", "stuck", "on_you", "queued", "done"];
+const STATES: [&str; 6] = ["run", "stuck", "on_you", "queued", "parked", "done"];
 
 /// The state of a card: the file's `state` when it is one of the five, else worked out from
 /// today's fields (`stage`, `status`, the owner box). Queued is the fallback for the rest.

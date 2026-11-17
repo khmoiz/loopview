@@ -442,6 +442,30 @@ fn strip_counts_each_state_and_the_total_at_130x40() {
     }
 }
 
+/// N8: a parked card is counted apart from the queued ones, its chip says parked, and its row says why.
+#[test]
+fn parked_card_is_counted_apart_from_queued_and_says_why() {
+    let json = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","totals":{"done_today":0,"blocked_deps":0},"cards":[{"card":"t_k1","code":"P2-F3","title":"[FEATURE] invented parked card","group":"P2","state":"parked","wire_stage":"queued","stage":"orchestrator","status":"blocked","action":"plan","reason":"parked: orchestrator or owner card","in_stage_minutes":9.0,"parents":[],"open_parents":[]},{"card":"t_k2","code":"P3-9","title":"[dev] invented queued card","group":"P3","state":"queued","wire_stage":"queued","stage":"orchestrator","status":"ready","action":"plan","reason":"no packet yet","in_stage_minutes":2.0,"parents":[],"open_parents":[]}],"side":{}}"#;
+    let mut app = app_with_flow(json);
+    app.page = Page::Flow;
+    let rows = page(&app, 130, 40);
+    let strip = rows.iter().find(|r| r.contains("= 2 cards")).expect("strip");
+    assert!(strip.contains("· QUEUED 1") && strip.contains("◦ PARKED 1"), "{strip}");
+    row_with(&rows, &["◦ parked", "P2-F3", "parked: orchestrator or owner card"]);
+    row_with(&rows, &[" P2 ", "◦ 1 parked"]);
+}
+
+/// N9: a reviewer run at base sits in the reviewer lane, with no advisor detour line, and IN STATE is its run time.
+#[test]
+fn reviewer_run_at_base_is_in_the_reviewer_lane_not_an_advisor_detour() {
+    let json = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","totals":{"done_today":0,"blocked_deps":0},"cards":[{"card":"t_n1","code":"P2-N1","title":"[review] invented review card","group":"P2","state":"run","wire_stage":"reviewer","stage":"reviewer","status":"running","action":"qa","profile":"reviewer-sonnet","in_stage_minutes":3.0,"detour_from":null,"parents":[],"open_parents":[]}],"side":{}}"#;
+    let mut app = app_with_flow(json);
+    app.page = Page::Flow;
+    let rows = page(&app, 130, 40);
+    assert!(!rows.iter().any(|r| r.contains("advisor detour")), "{}", rows.join("\n"));
+    row_with(&rows, &["reviewer", "P2-N1", "3m"]);
+}
+
 #[test]
 fn engine_and_watch_share_a_row_at_130_columns() {
     let rows = page(&flow_app(), 130, 40);
@@ -727,6 +751,22 @@ fn dump_flow_screens() {
             let path = format!("../runs/loop/t_xxxxxxxx/shots/{name}-{w}x{h}.cells.json");
             std::fs::write(&path, cells.to_string()).unwrap();
         }
+    }
+}
+
+#[test]
+#[ignore]
+fn dump_live_flow_screens_t106f502d() {
+    // Evidence: cargo test --release -- --ignored dump_live_flow_screens_t106f502d
+    let mut live = flow_app();
+    live.flow_path = PathBuf::from("../runs/loop/flow/jobhunter.json");
+    live.reload_flow();
+    live.now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    for (w, h) in [(130u16, 40u16), (80, 24)] {
+        let text = rows(&live, &Theme::new(true, false), w, h);
+        std::fs::write(format!("../runs/loop/t_xxxxxxxx/shots/live-2-flow-{w}x{h}.txt"), text).unwrap();
+        let cells = cells_json(&live, w, h);
+        std::fs::write(format!("../runs/loop/t_xxxxxxxx/shots/live-2-flow-{w}x{h}.cells.json"), cells.to_string()).unwrap();
     }
 }
 

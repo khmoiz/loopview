@@ -1192,7 +1192,7 @@ fn chip_text(cells: &[&FlowCard], room: usize) -> Option<(String, String)> {
     let worst = cells.iter().map(|c| c.state.as_str()).min_by_key(|s| state_rank(s))?;
     let mut with_codes: Vec<String> = Vec::new();
     let mut counts: Vec<String> = Vec::new();
-    for s in ["queued", "on_you", "stuck", "run", "done"] {
+    for s in ["queued", "parked", "on_you", "stuck", "run", "done"] {
         let of: Vec<&FlowCard> = cells.iter().filter(|c| c.state == s).copied().collect();
         let n = of.len();
         if n == 0 {
@@ -1202,6 +1202,10 @@ fn chip_text(cells: &[&FlowCard], room: usize) -> Option<(String, String)> {
             "queued" => {
                 with_codes.push(format!("· {n} queued"));
                 counts.push(format!("· {n} queued"));
+            }
+            "parked" => {
+                with_codes.push(format!("◦ {n} parked"));
+                counts.push(format!("◦ {n} parked"));
             }
             "done" => {
                 with_codes.push(format!("✓ {n} done"));
@@ -1414,7 +1418,7 @@ fn table_header(band: Band, w: usize, t: &Theme) -> Line<'static> {
 fn stage_cell(c: &FlowCard) -> String {
     match c.state.as_str() {
         "on_you" => "you".to_string(),
-        "queued" => String::new(),
+        "queued" | "parked" => String::new(),
         _ if c.wire_stage == "advisor" => "advisor".to_string(),
         _ => match c.wire_stage.as_str() {
             "worker" | "executor" => "executor".to_string(),
@@ -1497,6 +1501,7 @@ fn why_cell(c: &FlowCard, width: usize, done: &[&str], oldest: bool) -> (String,
                 (format!("{head}after {} +{}", open[0], open.len() - 1), None)
             }
         }
+        "parked" => (if c.reason.is_empty() { "parked".to_string() } else { c.reason.clone() }, None),
         "done" => (clean_title(&c.code, &c.title), None),
         // A running card shows its next action. Past an hour it is slow, and says so.
         "run" => {
@@ -1588,7 +1593,7 @@ const LEVELS: [Level; 3] = [
 /// The table body: run, stuck, on you, then queued. Each group is sorted by the longest time.
 /// Returns the lines and the index of the selected card's first line (None when its row is not drawn).
 fn table_body(cards: &[&FlowCard], band: Band, w: usize, lvl: Level, done: &[&str], sel: Option<&str>, t: &Theme) -> (Vec<Line<'static>>, Option<usize>) {
-    let groups: Vec<Vec<&FlowCard>> = ["run", "stuck", "on_you", "queued"]
+    let groups: Vec<Vec<&FlowCard>> = ["run", "stuck", "on_you", "queued", "parked"]
         .iter()
         .map(|s| {
             let mut v: Vec<&FlowCard> = cards.iter().filter(|c| c.state == *s).copied().collect();
@@ -1644,7 +1649,7 @@ const PANE_W: usize = 56;
 /// cards when the done list is shown (newest first). The selection indexes this list.
 fn flow_order<'a>(cards: &[&'a FlowCard], done_list: bool) -> Vec<&'a FlowCard> {
     let mut out = Vec::new();
-    for s in ["run", "stuck", "on_you", "queued"] {
+    for s in ["run", "stuck", "on_you", "queued", "parked"] {
         let mut v: Vec<&FlowCard> = cards.iter().filter(|c| c.state == s).copied().collect();
         v.sort_by(|a, b| minutes(b).total_cmp(&minutes(a)));
         out.extend(v);
@@ -1869,6 +1874,7 @@ fn state_mark(s: &str) -> &'static str {
         "stuck" => "!",
         "on_you" => "■",
         "queued" => "·",
+        "parked" => "◦",
         "done" => "✓",
         _ => " ",
     }
@@ -1880,19 +1886,21 @@ fn state_word(s: &str) -> &'static str {
         "stuck" => "stuck",
         "on_you" => "on you",
         "queued" => "queued",
+        "parked" => "parked",
         "done" => "done",
         _ => "",
     }
 }
 
-/// Worse states first: stuck, then on you, then run, then queued, then done.
+/// Worse states first: stuck, then on you, then run, then queued, then parked, then done.
 fn state_rank(s: &str) -> u8 {
     match s {
         "stuck" => 0,
         "on_you" => 1,
         "run" => 2,
         "queued" => 3,
-        _ => 4,
+        "parked" => 4,
+        _ => 5,
     }
 }
 
@@ -2116,8 +2124,11 @@ fn mem_spans(flow: &Flow, running: usize, narrow: bool, t: &Theme) -> Vec<Span<'
 /// The strip's counts: `▶ RUN 3`, `! STUCK 2`, and so on. Zero counts are dim.
 fn count_spans(cards: &[&FlowCard], sep: &'static str, t: &Theme) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
-    for s in ["run", "stuck", "on_you", "queued", "done"] {
+    for s in ["run", "stuck", "on_you", "queued", "parked", "done"] {
         let n = cards.iter().filter(|c| c.state == s).count();
+        if n == 0 && s == "parked" {
+            continue; // the approved V3b strip has no PARKED part until a card is parked
+        }
         let style = if n == 0 { t.dim() } else { state_colour(t, s) };
         if !spans.is_empty() {
             spans.push(Span::raw(sep));
@@ -2127,6 +2138,7 @@ fn count_spans(cards: &[&FlowCard], sep: &'static str, t: &Theme) -> Vec<Span<'s
             "stuck" => "STUCK",
             "on_you" => "ON YOU",
             "queued" => "QUEUED",
+            "parked" => "PARKED",
             _ => "DONE",
         };
         spans.push(Span::styled(format!("{} {word} {n}", state_mark(s)), style));
