@@ -266,14 +266,18 @@ pub struct FlowCard {
     pub minutes_in_stage: Option<f64>,
     /// One of run, stuck, on_you, queued, done.
     pub state: String,
-    /// The wire column: a stage name, `owner`, `advisor` or `done`.
+    /// The wire column of a card: queued, plan, worker, reviewer, done, or advisor (a detour, not a column).
     pub wire_stage: String,
+    /// For an advisor detour: the step the loop comes back from (`worker` or `reviewer`).
+    pub detour_from: Option<String>,
     pub cause: String,
     pub next_action: String,
     pub next_stage: String,
     /// Reason of the last refused release. None when the card was not refused.
     pub refused: Option<String>,
     pub parents: Vec<String>,
+    /// Parents not yet done: the WHY and AFTER cells name only these. Older files: all parents.
+    pub open_parents: Vec<String>,
     /// Planning round (1 to 3) of a card on the plan stage. None when the file has none.
     pub round: Option<u64>,
 }
@@ -304,6 +308,8 @@ pub struct Flow {
     /// Card ids in the owner box (cards waiting for you) and the advisor box (Fable runs).
     pub owner: Vec<String>,
     pub advisor: Vec<String>,
+    /// Cards held because a parent is not done (`totals.blocked_deps`). 0 when the file has none.
+    pub held: u64,
     pub engine: Log,
     pub watch: Log,
     /// Groups named in the file's `groups` section, so a group with no cards still gets a lane.
@@ -413,11 +419,13 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
             minutes_in_stage: num(c, "in_stage_minutes").or_else(|| num(c, "minutes_in_stage")),
             state,
             wire_stage: wire,
+            detour_from: text(c, "detour_from"),
             cause: text(c, "cause").unwrap_or_default(),
             next_action: text(c, "next_action").unwrap_or_default(),
             next_stage: text(c, "next_stage").unwrap_or_default(),
             refused: text(c, "refused"),
             parents: strings(c, "parents"),
+            open_parents: if c.get("open_parents").is_some() { strings(c, "open_parents") } else { strings(c, "parents") },
             round: uint(c, "round"),
             card,
         });
@@ -451,6 +459,7 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
         cards,
         owner,
         advisor,
+        held: root.get("totals").and_then(|t| uint(t, "blocked_deps")).unwrap_or(0),
         engine: log("engine"),
         watch: log("watch"),
         listed_groups: root

@@ -20,8 +20,10 @@ const NO_METRICS: &str = "No data. Run python3 -m loop metrics.";
 const NO_AREAS: &str = "No data. Run python3 -m loop import.";
 const KEYS: &str =
     "Tab page · Enter open · Bksp back · s sort · f filter · r reload · ? keys · q quit";
-// Only keys that work on the Flow page. Enter and / are not built yet (see the card's deviations).
-const FLOW_KEYS: &str = "Tab page · ↑↓ select · g lane · d done list · r reload · ? keys · q quit";
+// The Flow page keys that work. Below 120 columns the short line is used.
+const FLOW_KEYS: &str = " Tab page · ↑↓ select · Enter open card · g lane · d done list · / filter · r reload · ? keys and stage names · q quit";
+// Below 120 columns the full line does not fit.
+const FLOW_KEYS_SHORT: &str = " Tab page · ↑↓ select · g lane · d done · r reload · ? keys · q quit";
 
 pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
     let [head, tabs, body, foot] = Layout::vertical([
@@ -45,7 +47,8 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         .select(app.page.index())
         .highlight_style(t.tab())
         .style(t.dim())
-        .padding("", "")
+        // The mock's two-column gap needs 90 columns; below that the tabs stay on one row at 80.
+        .padding(if f.area().width >= 90 { " " } else { "" }, "")
         .divider(" ");
     f.render_widget(tabs_w, tabs);
     match app.page {
@@ -59,7 +62,11 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         Page::Applications => applications(f, body, app, t),
         Page::Models => models(f, body, app, t),
     }
-    let keys = if app.page == Page::Flow { FLOW_KEYS } else { KEYS };
+    let keys = if app.page == Page::Flow {
+        if f.area().width < 120 { FLOW_KEYS_SHORT } else { FLOW_KEYS }
+    } else {
+        KEYS
+    };
     let foot_text = match &app.status {
         Some(s) => format!("{s} · {keys}"),
         None => keys.to_string(),
@@ -1090,22 +1097,7 @@ fn note(f: &mut Frame, area: Rect, msg: &str, t: &Theme) {
     );
 }
 
-// ---- Flow page: strip, wire and card table (docs/design/loopview-flow.md) ----------------------
-
-/// Pipeline stages in wire order. `owner`, `advisor` and `done` are fixed columns after them, so
-/// the `done` entry of this list is not a column of its own.
-const WIRE: [&str; 9] = [
-    "orchestrator",
-    "release",
-    "worker",
-    "receipt",
-    "reviewer",
-    "verdict",
-    "refresh",
-    "ack",
-    "done",
-];
-
+// ---- Flow page (docs/design/loopview-flow.md sections 2, 3, 4, 8, 11) ------------------------------------
 
 /// Width bands (section 4): compact below 100 columns, standard 100 to 159, wide from 160.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1123,51 +1115,752 @@ fn band_of(width: usize) -> Band {
     }
 }
 
-/// A wire column: the plan stage, a pipeline stage, or one of the three fixed ones.
+/// The five wire columns. The advisor is a detour line under a step, never a column.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Col {
+    Queued,
     Plan,
-    Stage(usize),
-    Owner,
-    Advisor,
+    Executor,
+    Reviewer,
     Done,
 }
 
-fn col_of(c: &FlowCard) -> Col {
+const COLS: [Col; 5] = [Col::Queued, Col::Plan, Col::Executor, Col::Reviewer, Col::Done];
+
+/// Where a card's chip sits. Queued cards (and cards paused in the queue) are always in queued, so a running chip
+/// never holds them. A running card sits at its real stage. An owner pause sits where it stopped.
+/// Advisor cards are detours, so they have no column (None).
+fn col_of(c: &FlowCard) -> Option<Col> {
     match (c.state.as_str(), c.wire_stage.as_str()) {
-        ("done", _) | (_, "done") => Col::Done,
-        ("on_you", _) | (_, "owner") => Col::Owner,
-        // Queued cards wait for the orchestrator column on every lane, whatever their wire stage.
-        ("queued", _) => Col::Stage(0),
-        (_, "advisor") => Col::Advisor,
-        (_, "plan") => Col::Plan,
-        (_, s) => Col::Stage(WIRE[..8].iter().position(|w| *w == s).unwrap_or(0)),
+        ("done", _) | (_, "done") => Some(Col::Done),
+        ("queued", _) => Some(Col::Queued),
+        (_, "advisor") => None,
+        (_, "plan") => Some(Col::Plan),
+        (_, "worker") | (_, "executor") => Some(Col::Executor),
+        (_, "reviewer") => Some(Col::Reviewer),
+        _ => Some(Col::Queued),
     }
 }
 
-/// The column name. At 80 columns the plan column is abbreviated to `pl`.
+
+/// The column name. Below 100 columns the names are abbreviated (owner rule: q, pl, exe, rev, ✓).
 fn col_label(c: Col, band: Band) -> &'static str {
-    match c {
-        Col::Plan if band == Band::Compact => "pl",
-        Col::Plan => "plan",
-        Col::Stage(i) => WIRE[i],
-        Col::Owner => "owner",
-        Col::Advisor => "advisor",
-        Col::Done => "done",
+    match (c, band == Band::Compact) {
+        (Col::Queued, false) => "queued",
+        (Col::Queued, true) => "q",
+        (Col::Plan, false) => "plan",
+        (Col::Plan, true) => "pl",
+        (Col::Executor, false) => "executor",
+        (Col::Executor, true) => "exe",
+        (Col::Reviewer, false) => "reviewer",
+        (Col::Reviewer, true) => "rev",
+        (Col::Done, false) => "done",
+        (Col::Done, true) => "✓",
     }
 }
 
-/// The wire columns: plan, then the stages that hold a card (all of them when wide), then owner,
-/// advisor, done.
-fn columns(cards: &[&FlowCard], band: Band) -> Vec<Col> {
-    let mut v = vec![Col::Plan];
-    v.extend(
-        (0..8)
-            .filter(|&i| band == Band::Wide || cards.iter().any(|c| col_of(c) == Col::Stage(i)))
-            .map(Col::Stage),
-    );
-    v.extend([Col::Owner, Col::Advisor, Col::Done]);
+/// Where each wire column starts (x) and how wide it is. The label takes the left edge, then one lead character.
+/// The done column takes the rest. A narrow standard screen gives the executor and reviewer columns less room.
+struct Geom {
+    label: usize,
+    x: [usize; 5],
+    span: [usize; 5],
+}
+
+fn geom(band: Band, w: usize) -> Geom {
+    let label = if band == Band::Wide { 20 } else { 6 };
+    let x0 = label + 1;
+    let (q, p, e, r) = match band {
+        Band::Compact => (20, 10, 14, 14),
+        _ => (27, 14, 32, 32),
+    };
+    let spare = w.saturating_sub(x0 + q + p + 12); // the done column keeps 12 columns
+    let (e, r) = if e + r <= spare { (e, r) } else { ((spare / 2).max(4), (spare / 2).max(4)) };
+    let span = [q, p, e, r, w.saturating_sub(x0 + q + p + e + r)];
+    let mut x = [0; 5];
+    let mut at = x0;
+    for k in 0..5 {
+        x[k] = at;
+        at += span[k];
+    }
+    Geom { label, x, span }
+}
+
+/// The chip of one column in one lane. It shows card codes per state when that fits `room`, else counts.
+/// Returns (text, worst state). Queued and done parts are counts.
+fn chip_text(cells: &[&FlowCard], room: usize) -> Option<(String, String)> {
+    let worst = cells.iter().map(|c| c.state.as_str()).min_by_key(|s| state_rank(s))?;
+    let mut with_codes: Vec<String> = Vec::new();
+    let mut counts: Vec<String> = Vec::new();
+    for s in ["queued", "on_you", "stuck", "run", "done"] {
+        let of: Vec<&FlowCard> = cells.iter().filter(|c| c.state == s).copied().collect();
+        let n = of.len();
+        if n == 0 {
+            continue;
+        }
+        match s {
+            "queued" => {
+                with_codes.push(format!("· {n} queued"));
+                counts.push(format!("· {n} queued"));
+            }
+            "done" => {
+                with_codes.push(format!("✓ {n} done"));
+                counts.push(format!("✓ {n} done"));
+            }
+            _ => {
+                let (word, suffix) = match s {
+                    "on_you" => ("paused", " paused"),
+                    "stuck" => ("stuck", " stuck"),
+                    _ => ("running", ""),
+                };
+                let codes: Vec<&str> = of.iter().map(|c| c.code.as_str()).collect();
+                with_codes.push(format!("{} {}{suffix}", state_mark(s), codes.join(", ")));
+                counts.push(format!("{} {n} {word}", state_mark(s)));
+            }
+        }
+    }
+    let full = format!("[{}]", with_codes.join("  "));
+    let text = if full.chars().count() <= room { full } else { format!("[{}]", counts.join("  ")) };
+    Some((text, worst.to_string()))
+}
+
+fn blank(w: usize) -> Vec<(char, Style)> {
+    vec![(' ', Style::default()); w]
+}
+
+fn put(cells: &mut [(char, Style)], x: usize, s: &str, style: Style) {
+    for (i, ch) in s.chars().enumerate() {
+        if let Some(c) = cells.get_mut(x + i) {
+            *c = (ch, style);
+        }
+    }
+}
+
+fn fill(cells: &mut [(char, Style)], x: usize, n: usize, ch: char, style: Style) {
+    for i in x..x + n {
+        if let Some(c) = cells.get_mut(i) {
+            *c = (ch, style);
+        }
+    }
+}
+
+fn to_line(cells: Vec<(char, Style)>) -> Line<'static> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut buf = String::new();
+    let mut cur = Style::default();
+    for (ch, st) in cells {
+        if !buf.is_empty() && st != cur {
+            spans.push(Span::styled(std::mem::take(&mut buf), cur));
+        }
+        cur = st;
+        buf.push(ch);
+    }
+    if !buf.is_empty() {
+        spans.push(Span::styled(buf, cur));
+    }
+    Line::from(spans)
+}
+
+/// The short model name of a card: claude-fable-5-2 gives Fable.
+fn short_model(c: &FlowCard) -> String {
+    let Some(m) = c.served_model.as_deref() else {
+        return "?".to_string();
+    };
+    let base = m.strip_prefix("claude-").unwrap_or(m);
+    let name = base.split('-').next().unwrap_or(base);
+    let mut cs = name.chars();
+    match cs.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + cs.as_str(),
+        None => "?".to_string(),
+    }
+}
+
+/// The wire: a names row, then one row per lane with its chips and its advisor detours, the legend and the
+/// NEEDS YOU line. Each chip sits in the column of the step where its card is now.
+fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme) -> Vec<Line<'static>> {
+    let g = geom(band, w);
+    let groups: Vec<String> = flow
+        .groups()
+        .into_iter()
+        .filter(|grp| cards.iter().any(|c| c.group == *grp))
+        .collect();
+    let mut out = Vec::new();
+    let mut names = blank(w);
+    for k in 0..5 {
+        put(&mut names, g.x[k], col_label(COLS[k], band), t.dim());
+    }
+    out.push(to_line(names));
+    for grp in &groups {
+        let mine: Vec<&FlowCard> = cards.iter().filter(|c| c.group == *grp).copied().collect();
+        let cells: Vec<Vec<&FlowCard>> = (0..5)
+            .map(|k| mine.iter().filter(|c| col_of(c) == Some(COLS[k])).copied().collect())
+            .collect();
+        // The wire is lit from the left edge to the last column with a run or stuck card.
+        let lit_upto = (0..5)
+            .filter(|&k| cells[k].iter().any(|c| c.state == "run" || c.state == "stuck"))
+            .max();
+        let lit = |k: usize| k == 0 || lit_upto.is_some_and(|u| k <= u);
+        let wire_fill = |l: bool| (if l { '━' } else { '─' }, if l { paint(t, TEXT_C) } else { paint(t, LINE_C) });
+        let label = match band {
+            Band::Wide => format!(" {:<4} {:<14}", grp, group_name(flow, grp)),
+            _ => format!(" {:<4} ", grp),
+        };
+        let mut line = blank(w);
+        put(&mut line, 0, &label, t.text());
+        fill(&mut line, g.label, g.x[0] - g.label, wire_fill(true).0, wire_fill(true).1);
+        for k in 0..4 {
+            let (ch, st) = wire_fill(lit(k + 1));
+            fill(&mut line, g.x[k], g.span[k], ch, st);
+        }
+        for k in 0..5 {
+            let next_empty = k + 1 < 5 && cells[k + 1].is_empty();
+            let room = g.span[k] + usize::from(next_empty && k < 4);
+            if let Some((text, worst)) = chip_text(&cells[k], room) {
+                put(&mut line, g.x[k], &text, state_colour(t, &worst));
+            }
+        }
+        out.push(to_line(line));
+        // An advisor detour loops back from the executor or the reviewer: its line sits under that step.
+        for c in mine.iter().filter(|c| c.wire_stage == "advisor" && (c.state == "run" || c.state == "stuck" || c.state == "on_you")) {
+            let from = if c.detour_from.as_deref() == Some("reviewer") { 3 } else { 2 };
+            let mut d = blank(w);
+            let text = if band == Band::Compact {
+                format!("↺ detour: {} {} ({}, {})", state_mark(&c.state), c.code, short_model(c), age_text(c.minutes_in_stage))
+            } else {
+                format!("↺ advisor detour: {} {} ({}, {})", state_mark(&c.state), c.code, short_model(c), age_text(c.minutes_in_stage))
+            };
+            put(&mut d, g.x[from], &text, t.text());
+            out.push(to_line(d));
+        }
+    }
+    let legend: Vec<String> = groups
+        .iter()
+        .map(|grp| match group_name(flow, grp) {
+            name if name.is_empty() => grp.clone(),
+            name => format!("{grp} = {name}"),
+        })
+        .collect();
+    let mut lg = vec![Span::styled(format!(" lanes: {}", legend.join(" · ")), t.dim())];
+    if band != Band::Compact {
+        lg.push(Span::styled("      ", t.dim()));
+        lg.push(Span::styled("■", paint(t, AMBER_C)));
+        let text = if w < 120 { " amber = waits on you" } else { " amber = waits on you, shown at the step where it stopped" };
+        lg.push(Span::styled(text, t.dim()));
+    }
+    out.push(Line::from(lg));
+    out.push(needs_line(cards, band == Band::Compact, t));
+    out
+}
+
+/// The NEEDS YOU line: the cards that wait on the owner, oldest first, with how long they have waited.
+/// Below 100 columns the reason in brackets is left out.
+fn needs_line(cards: &[&FlowCard], narrow: bool, t: &Theme) -> Line<'static> {
+    let mut you: Vec<&FlowCard> = cards.iter().filter(|c| c.state == "on_you").copied().collect();
+    if you.is_empty() {
+        return Line::from(Span::styled(" ✓ NEEDS YOU none", t.dim()));
+    }
+    you.sort_by(|a, b| minutes(b).total_cmp(&minutes(a)));
+    let list: Vec<String> = you.iter().map(|c| format!("{} {}", c.code, age_text(c.minutes_in_stage))).collect();
+    let reason = if narrow { "" } else { "   (paused: resume or archive?)" };
+    Line::from(vec![
+        Span::styled(" ■ NEEDS YOU", paint(t, AMBER_C).add_modifier(Modifier::BOLD)),
+        Span::styled(format!("  {}{reason}", list.join(" · ")), t.text()),
+    ])
+}
+
+/// Table grid (section 4): width and gap of each column after the mark. WHY takes the rest.
+fn grid(band: Band) -> Vec<(usize, usize)> {
+    match band {
+        Band::Compact => vec![(8, 1), (14, 1), (8, 1), (10, 1), (8, 1)],
+        Band::Standard => vec![(8, 2), (14, 2), (8, 2), (15, 2), (17, 1), (8, 2)],
+        Band::Wide => vec![(8, 2), (14, 2), (9, 2), (9, 2), (15, 1), (17, 1), (8, 2), (17, 1)],
+    }
+}
+
+/// The table's column names, in grid order. WHY follows them.
+fn header_names(band: Band) -> Vec<&'static str> {
+    match band {
+        Band::Compact => vec!["STATE", "CARD", "STAGE", "MODEL", "IN STATE"],
+        Band::Standard => vec!["STATE", "CARD", "STAGE", "PROFILE", "MODEL", "IN STATE"],
+        Band::Wide => vec!["STATE", "CARD", "NEXT", "STAGE", "PROFILE", "MODEL", "IN STATE", "AFTER"],
+    }
+}
+
+/// One table line: mark, the cells in grid order, then WHY in the rest of the width.
+fn table_row(band: Band, cells: Vec<(String, Style)>, why: (String, Style), sel: bool, t: &Theme) -> Line<'static> {
+    let g = grid(band);
+    let mut spans = vec![Span::styled(if sel { "▌" } else { " " }, t.text())];
+    for ((text, style), (width, gap)) in cells.into_iter().zip(g.iter()) {
+        spans.push(Span::styled(pad(&text, *width), style));
+        spans.push(Span::raw(" ".repeat(*gap)));
+    }
+    spans.push(Span::styled(why.0, why.1));
+    let line = Line::from(spans);
+    if sel {
+        line.style(sel_style(t))
+    } else {
+        line
+    }
+}
+
+fn table_header(band: Band, w: usize, t: &Theme) -> Line<'static> {
+    let cells: Vec<(String, Style)> = header_names(band).iter().map(|n| (n.to_string(), t.dim())).collect();
+    let why = if band == Band::Compact || w < 120 { "WHY → NEXT" } else { "WHY, AND WHAT IS NEXT" };
+    table_row(band, cells, (why.to_string(), t.dim()), false, t)
+}
+
+/// The stage of a card in the table and the pane: `you` for an owner pause, `advisor` for a detour, else the
+/// wire column. Queued cards have none.
+fn stage_cell(c: &FlowCard) -> String {
+    match c.state.as_str() {
+        "on_you" => "you".to_string(),
+        "queued" => String::new(),
+        _ if c.wire_stage == "advisor" => "advisor".to_string(),
+        _ => match c.wire_stage.as_str() {
+            "worker" | "executor" => "executor".to_string(),
+            "orchestrator" | "owner" => "queued".to_string(),
+            other => other.to_string(),
+        },
+    }
+}
+
+/// The NEXT cell (wide band): the file's `next_stage`, else the column after the card's own.
+fn next_stage(c: &FlowCard) -> String {
+    if !c.next_stage.is_empty() {
+        return c.next_stage.clone();
+    }
+    match c.wire_stage.as_str() {
+        "queued" => "plan",
+        "plan" => "executor",
+        "worker" | "executor" => "reviewer",
+        "reviewer" => "done",
+        _ => "",
+    }
+    .to_string()
+}
+
+/// The AFTER cell (wide band): the open parents, or the first one and a count when they do not fit.
+fn after_text(open: &[&str]) -> String {
+    let all = open.join(", ");
+    if all.chars().count() <= 17 || open.len() < 2 {
+        return all;
+    }
+    format!("{} +{}", open[0], open.len() - 1)
+}
+
+/// Parents that are not done yet, in file order.
+fn open_parents<'a>(c: &'a FlowCard, done: &[&str]) -> Vec<&'a str> {
+    c.open_parents.iter().map(|p| p.as_str()).filter(|p| !done.contains(p)).collect()
+}
+
+/// The WHY cell of a card and, when the cell is too narrow, the action for its own line.
+fn why_cell(c: &FlowCard, width: usize, done: &[&str], oldest: bool) -> (String, Option<String>) {
+    match c.state.as_str() {
+        "stuck" | "on_you" => {
+            let (cause_d, action_d) = if c.state == "stuck" {
+                ("stuck", "no next action recorded")
+            } else {
+                ("paused", "resume or archive?")
+            };
+            let cause: &str = if c.cause.is_empty() { cause_d } else { &c.cause };
+            let action: &str = if c.next_action.is_empty() { action_d } else { &c.next_action };
+            let mark = if oldest { " ▲ oldest" } else { "" };
+            let full = format!("{cause}: {action}{mark}");
+            if full.chars().count() <= width {
+                (full, None)
+            } else {
+                (format!("{cause}{mark}"), Some(action.to_string()))
+            }
+        }
+        "queued" => {
+            let mut head = String::new();
+            if let Some(r) = &c.refused {
+                head += &format!("▲ refused: {r} · ");
+            }
+            if c.cause.starts_with("paused by") {
+                head += &format!("{} · ", c.cause);
+            }
+            let open = open_parents(c, done);
+            let full = if !open.is_empty() {
+                format!("{head}after {}", open.join(", "))
+            } else if head.is_empty() && !c.next_action.is_empty() {
+                c.next_action.clone()
+            } else {
+                match head.trim_end_matches(" · ") {
+                    "" => "no open parents".to_string(),
+                    h => h.to_string(),
+                }
+            };
+            if full.chars().count() <= width || open.len() < 2 {
+                (full, None)
+            } else {
+                (format!("{head}after {} +{}", open[0], open.len() - 1), None)
+            }
+        }
+        "done" => (clean_title(&c.code, &c.title), None),
+        // A running card shows its next action. Past an hour it is slow, and says so.
+        "run" => {
+            let why = match (minutes(c) > 60.0, c.next_action.is_empty()) {
+                (true, true) => "▲ slow: over 1h".to_string(),
+                (true, false) => format!("▲ slow: over 1h · {}", c.next_action),
+                (false, _) => c.next_action.clone(),
+            };
+            (why, None)
+        }
+        _ => (String::new(), None),
+    }
+}
+
+/// Rows of one card: its table line, and the action line when the WHY cell cannot hold it.
+fn card_lines(c: &FlowCard, band: Band, w: usize, sel: bool, oldest: bool, done: &[&str], t: &Theme) -> Vec<Line<'static>> {
+    let g = grid(band);
+    let fixed = 1 + g.iter().map(|(wd, gap)| wd + gap).sum::<usize>();
+    let why_w = w.saturating_sub(fixed);
+    let model = match (&c.served_model, c.state.as_str()) {
+        (_, "on_you") | (None, _) => String::new(),
+        (Some(m), _) if band == Band::Compact => m.strip_prefix("claude-").unwrap_or(m).to_string(),
+        (Some(m), _) => m.clone(),
+    };
+    // The selected row is drawn on the selection background, so every cell uses the text colour.
+    let model_style = if !sel && c.model_source.as_deref() == Some("cfg") { t.dim() } else { t.text() };
+    let bold = matches!(c.state.as_str(), "stuck" | "on_you");
+    let emph = |s: Style| if bold { s.add_modifier(Modifier::BOLD) } else { s };
+    let (why, action) = why_cell(c, why_w, done, oldest);
+    let mut cells = vec![
+        (format!("{} {}", state_mark(&c.state), state_word(&c.state)), emph(state_colour(t, &c.state))),
+        (c.code.clone(), emph(t.text())),
+    ];
+    if band == Band::Wide {
+        cells.push((next_stage(c), t.text()));
+    }
+    cells.push((stage_cell(c), t.text()));
+    if band != Band::Compact {
+        cells.push((c.profile.clone().unwrap_or_default(), t.text()));
+    }
+    cells.push((model, model_style));
+    // IN STATE is right-aligned in its column.
+    let age = format!("{:>8}", age_text(c.minutes_in_stage));
+    cells.push((age, t.text()));
+    if band == Band::Wide {
+        let after_style = if sel { t.text() } else { t.dim() };
+        cells.push((after_text(&open_parents(c, done)), after_style));
+    }
+    let mut lines = vec![table_row(band, cells, (why, emph(t.text())), sel, t)];
+    if let Some(a) = action {
+        let indent = " ".repeat(1 + g[0].0 + g[0].1);
+        lines.push(Line::from(vec![Span::raw(indent), Span::styled(format!("└ {a}"), t.text())]));
+    }
+    lines
+}
+
+/// The queued cards in one line (section 5, rule 5): the refused card, then the oldest, then the count.
+fn queued_line(q: &[&FlowCard], t: &Theme) -> Line<'static> {
+    let refused = q.iter().find(|c| c.refused.is_some()).copied();
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(r) = refused {
+        parts.push(format!("▲ {} release refused", r.code));
+    }
+    if let Some(first) = q.iter().find(|c| Some(**c) != refused) {
+        let open: Vec<&str> = first.open_parents.iter().map(|p| p.as_str()).collect();
+        let after = if open.is_empty() { String::new() } else { format!(" after {}", open[0]) };
+        parts.push(format!("{}{after}", first.code));
+    }
+    let more = q.len().saturating_sub(parts.len());
+    if more > 0 {
+        parts.push(format!("+{more} ↓"));
+    }
+    Line::from(Span::styled(format!("· queued {} · {}", q.len(), parts.join(" · ")), t.text()))
+}
+
+/// How much of the table is shown. The first level that fits is used. Queued cards collapse to one line last.
+#[derive(Clone, Copy)]
+struct Level {
+    blanks: bool,
+    collapse: bool,
+}
+
+const LEVELS: [Level; 3] = [
+    Level { blanks: true, collapse: false },
+    Level { blanks: false, collapse: false },
+    Level { blanks: false, collapse: true },
+];
+
+/// The table body: run, stuck, on you, then queued. Each group is sorted by the longest time.
+/// Returns the lines and the index of the selected card's first line (None when its row is not drawn).
+fn table_body(cards: &[&FlowCard], band: Band, w: usize, lvl: Level, done: &[&str], sel: Option<&str>, t: &Theme) -> (Vec<Line<'static>>, Option<usize>) {
+    let groups: Vec<Vec<&FlowCard>> = ["run", "stuck", "on_you", "queued"]
+        .iter()
+        .map(|s| {
+            let mut v: Vec<&FlowCard> = cards.iter().filter(|c| c.state == *s).copied().collect();
+            v.sort_by(|a, b| minutes(b).total_cmp(&minutes(a)));
+            v
+        })
+        .collect();
+    let oldest_you = groups[2].first().map(|c| c.card.clone());
+    let mut out = Vec::new();
+    let mut sel_at = None;
+    for (gi, g) in groups.into_iter().enumerate() {
+        if g.is_empty() {
+            continue;
+        }
+        if lvl.blanks && !out.is_empty() {
+            out.push(Line::from(""));
+        }
+        if gi == 3 && lvl.collapse {
+            out.push(queued_line(&g, t));
+            continue;
+        }
+        for c in g {
+            let is_sel = sel == Some(c.card.as_str());
+            if is_sel {
+                sel_at = Some(out.len());
+            }
+            let oldest = oldest_you.as_deref() == Some(c.card.as_str());
+            out.extend(card_lines(c, band, w, is_sel, oldest, done, t));
+        }
+    }
+    (out, sel_at)
+}
+
+/// The done line: `✓ 22 done · last P3-B2 14m ago · d: done list`. The count is the live done cards, as the strip and the lanes count them.
+fn done_line(cards: &[&FlowCard], t: &Theme) -> Line<'static> {
+    let done: Vec<&FlowCard> = cards.iter().filter(|c| c.state == "done").copied().collect();
+    let n = done.len();
+    if done.is_empty() {
+        return Line::from(Span::styled(format!("✓ {n} done"), t.dim()));
+    }
+    let last = done.iter().min_by(|a, b| minutes(a).total_cmp(&minutes(b))).copied();
+    let text = match last {
+        Some(l) => format!(" ✓ {n} done · last {} {} ago · d: done list", l.code, age_text(l.minutes_in_stage)),
+        None => format!(" ✓ {n} done · d: done list"),
+    };
+    Line::from(Span::styled(text, t.dim()))
+}
+
+/// Width of the selected-card pane (200 columns and more), without its one-column divider.
+const PANE_W: usize = 56;
+
+/// The flow rows in selection order: run, stuck, on you, queued (each longest first), then the done
+/// cards when the done list is shown (newest first). The selection indexes this list.
+fn flow_order<'a>(cards: &[&'a FlowCard], done_list: bool) -> Vec<&'a FlowCard> {
+    let mut out = Vec::new();
+    for s in ["run", "stuck", "on_you", "queued"] {
+        let mut v: Vec<&FlowCard> = cards.iter().filter(|c| c.state == s).copied().collect();
+        v.sort_by(|a, b| minutes(b).total_cmp(&minutes(a)));
+        out.extend(v);
+    }
+    if done_list {
+        let mut v: Vec<&FlowCard> = cards.iter().filter(|c| c.state == "done").copied().collect();
+        v.sort_by(|a, b| minutes(a).total_cmp(&minutes(b)));
+        out.extend(v);
+    }
+    out
+}
+
+/// Cuts a styled line to `w` columns. A cut line ends in `…`, so no text crosses the pane divider.
+fn fit_line(l: Line<'static>, w: usize) -> Line<'static> {
+    if l.width() <= w {
+        return l;
+    }
+    let style = l.style;
+    let mut left = w.saturating_sub(1);
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for s in l.spans {
+        let n = s.content.chars().count();
+        if n <= left {
+            left -= n;
+            spans.push(s);
+        } else {
+            let head: String = s.content.chars().take(left).chain(std::iter::once('…')).collect();
+            spans.push(Span::styled(head, s.style));
+            break;
+        }
+    }
+    Line::from(spans).style(style)
+}
+
+/// The selected-card pane (200 columns and more): the card in full, one fact per line.
+fn pane_lines(c: &FlowCard, flow: &Flow, done: &[&str], t: &Theme) -> Vec<Line<'static>> {
+    let row = |s: String, style: Style| Line::from(Span::styled(pad(&s, PANE_W), style));
+    let kv = |k: &str, v: String| row(format!("{k:<9}{v}"), t.text());
+    let (why, action) = why_cell(c, PANE_W - 9, done, false);
+    let model = match (&c.served_model, c.model_source.as_deref()) {
+        (Some(m), Some("cfg")) => format!("{m} (configured)"),
+        (Some(m), _) => m.clone(),
+        (None, _) => String::new(),
+    };
+    let mut v = vec![
+        row(
+            format!("{}  {} {}", c.code, state_mark(&c.state), state_word(&c.state)),
+            state_colour(t, &c.state).add_modifier(Modifier::BOLD),
+        ),
+        row(format!("└ {}", clean_title(&c.code, &c.title)), t.dim()),
+        row(String::new(), t.text()),
+        kv("lane", format!("{} {}", c.group, group_name(flow, &c.group))),
+        kv("stage", stage_cell(c)),
+        kv("model", model),
+        kv("profile", c.profile.clone().unwrap_or_default()),
+        kv("in state", age_text(c.minutes_in_stage)),
+        kv("why", why),
+    ];
+    if let Some(a) = action {
+        v.push(row(format!("{:<9}└ {a}", ""), t.text()));
+    }
+    let after = open_parents(c, done);
+    if !after.is_empty() {
+        v.push(kv("after", after.join(", ")));
+    }
     v
+}
+
+/// The table rows that fit in `room` rows: the first level that fits, else the last level in a
+/// window that keeps the selected row on screen. Returns the rows and the selected row's index.
+fn table_rows(cards: &[&FlowCard], band: Band, w: usize, room: usize, done: &[&str], sel: Option<&str>, app: &App, t: &Theme) -> (Vec<Line<'static>>, Option<usize>) {
+    for lvl in LEVELS {
+        let (rows, at) = table_body(cards, band, w, lvl, done, sel, t);
+        if rows.len() <= room {
+            app.flow_top.set(0);
+            return (rows, at);
+        }
+    }
+    let (rows, at) = table_body(cards, band, w, LEVELS[LEVELS.len() - 1], done, sel, t);
+    let mut start = app.flow_top.get().min(rows.len().saturating_sub(room));
+    if let Some(i) = at {
+        if i < start {
+            start = i;
+        } else if i >= start + room {
+            start = i + 1 - room;
+        }
+    }
+    app.flow_top.set(start);
+    (rows.into_iter().skip(start).take(room).collect(), at)
+}
+
+/// Cuts or pads the page to `h` rows.
+fn finish(mut out: Vec<Line<'static>>, h: usize) -> Vec<Line<'static>> {
+    out.truncate(h);
+    while out.len() < h {
+        out.push(Line::from(""));
+    }
+    out
+}
+
+/// The Flow page's rows start one column in, as in the owner mock.
+fn lead(l: Line<'static>) -> Line<'static> {
+    let mut spans = vec![Span::raw(" ")];
+    spans.extend(l.spans);
+    Line::from(spans).style(l.style)
+}
+
+/// The page: the system lines, the wire and the table, in `h` rows. At 200 columns and more, with 30 rows,
+/// the selected card has a pane at the right of the table. The keys line is drawn by `draw`.
+fn flow_page(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize, h: usize) -> Vec<Line<'static>> {
+    let band = band_of(w);
+    let done: Vec<&str> = flow.cards.iter().filter(|c| c.state == "done").map(|c| c.code.as_str()).collect();
+    let mut top: Vec<Line<'static>> = Vec::new();
+    if app.flow_error.is_some() {
+        top.push(Line::from(Span::styled("Last reload failed. Showing the last good read.", paint(t, AMBER_C))));
+    }
+    top.push(Line::from("")); // the row under the tabs
+    top.extend(strip_lines(flow, cards, app, t, w).into_iter().map(lead));
+    if w >= 120 {
+        top.push(lead(join(vec![engine_spans(flow, w < 100, t), watch_spans(&flow.watch, t)], "  │  ", t)));
+    } else {
+        top.push(lead(join(vec![engine_spans(flow, w < 100, t)], "", t)));
+        top.push(lead(join(vec![watch_spans(&flow.watch, t)], "", t)));
+    }
+    let running = cards.iter().filter(|c| c.state == "run").count();
+    top.push(lead(join(vec![mem_spans(flow, running, w < 100, t)], "", t)));
+    top.push(Line::from(""));
+    if cards.is_empty() {
+        top.push(Line::from(Span::styled("no cards on this board", t.dim())));
+        return finish(top, h);
+    }
+    top.extend(wire_lines(flow, cards, band, w, t).into_iter().map(|l| fit_line(l, w)));
+    top.push(Line::from(""));
+
+    // The table, and the pane beside it when the screen is wide and tall enough.
+    let pane = w >= 200 && h >= 30;
+    let tw = if pane { w - PANE_W - 1 } else { w };
+    let all_done = cards.iter().all(|c| c.state == "done");
+    let order = flow_order(cards, app.flow_done);
+    let sel = order.get(app.flow_sel.min(order.len().saturating_sub(1))).copied();
+    let sel_id = sel.map(|c| c.card.as_str());
+    let room = h.saturating_sub(top.len());
+    // One row for the table header, one for the done line when open cards exist.
+    let body_room = room.saturating_sub(1 + usize::from(!all_done));
+    let (body, _) = if all_done {
+        let msg = format!("no open cards · {} done", cards.len());
+        (vec![Line::from(Span::styled(msg, t.dim()))], None)
+    } else {
+        table_rows(cards, band, tw, body_room, &done, sel_id, app, t)
+    };
+    let mut footer: Vec<Line<'static>> = Vec::new();
+    if !all_done {
+        footer.push(done_line(cards, t));
+    }
+    if app.flow_done {
+        let mut dn: Vec<&FlowCard> = cards.iter().filter(|c| c.state == "done").copied().collect();
+        dn.sort_by(|a, b| minutes(a).total_cmp(&minutes(b)));
+        let budget = room.saturating_sub(1 + body.len() + footer.len());
+        for c in dn.into_iter().take(budget) {
+            footer.extend(card_lines(c, band, tw, sel_id == Some(c.card.as_str()), false, &done, t));
+        }
+    }
+    let mut left: Vec<Line<'static>> = vec![table_header(band, w, t)];
+    left.extend(body);
+    left.extend(footer);
+    left.truncate(room);
+    // Table rows are cut at the table's right edge (the pane divider or the screen edge).
+    let mut left: Vec<Line<'static>> = left.into_iter().map(|l| fit_line(l, tw)).collect();
+    if pane {
+        let p = sel.map(|c| pane_lines(c, flow, &done, t)).unwrap_or_default();
+        left = left
+            .into_iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let style = l.style;
+                let used = l.width();
+                let mut spans: Vec<Span<'static>> = l
+                    .spans
+                    .into_iter()
+                    .map(|s| Span::styled(s.content, style.patch(s.style)))
+                    .collect();
+                spans.push(Span::styled(" ".repeat(tw.saturating_sub(used)), style));
+                spans.push(Span::styled("│", t.line()));
+                if let Some(pl) = p.get(i) {
+                    spans.extend(pl.spans.iter().cloned());
+                }
+                Line::from(spans)
+            })
+            .collect();
+    }
+    let mut out = top;
+    out.extend(left);
+    finish(out, h)
+}
+
+fn flow(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    let Some(flow) = app.flow.as_ref() else {
+        let msg = app
+            .flow_error
+            .clone()
+            .unwrap_or_else(|| format!("no flow data: run python3 -m loop flow {}", app.board));
+        return note(f, area, &msg, t);
+    };
+    // The page needs 80 columns and 24 rows: the title, the tabs and the keys line take 3 more.
+    if area.width < 80 || area.height + 3 < 24 {
+        return note(f, area, "terminal too small: 80x24 at least", t);
+    }
+    let group = app.group();
+    let cards: Vec<&FlowCard> = flow
+        .cards
+        .iter()
+        .filter(|c| group.as_deref().map_or(true, |g| c.group == g))
+        .filter(|c| app.flow_text(c))
+        .collect();
+    let lines = flow_page(flow, &cards, app, t, area.width as usize, area.height as usize);
+    f.render_widget(Paragraph::new(lines), area);
 }
 
 fn state_mark(s: &str) -> &'static str {
@@ -1321,7 +2014,6 @@ fn health_spans(flow: &Flow, app: &App, t: &Theme) -> Vec<Span<'static>> {
             (app.metrics.overall.word().to_string(), cause.trim().to_string())
         }
     };
-    let press = " (press 2)";
     match state.as_str() {
         "green" => vec![Span::styled("✓ HEALTH green", t.dim())],
         "amber" | "red" => {
@@ -1331,9 +2023,9 @@ fn health_spans(flow: &Flow, app: &App, t: &Theme) -> Vec<Span<'static>> {
                 ("✕", paint(t, STUCK_C))
             };
             let why = if cause.is_empty() { state.clone() } else { format!("{state}: {cause}") };
-            vec![Span::styled(format!("{mark} HEALTH {why}{press}"), style)]
+            vec![Span::styled(format!("{mark} HEALTH {why} · press 2"), style)]
         }
-        _ => vec![Span::styled("? HEALTH no data (press 2)", t.dim())],
+        _ => vec![Span::styled("? HEALTH no data · press 2", t.dim())],
     }
 }
 
@@ -1350,7 +2042,9 @@ fn watch_spans(w: &Log, t: &Theme) -> Vec<Span<'static>> {
     }
 }
 
-fn engine_spans(e: &Log, long: bool, t: &Theme) -> Vec<Span<'static>> {
+/// The ENGINE line: the last cycle, its errors, the last release and the cards held for their parents.
+fn engine_spans(flow: &Flow, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
+    let e = &flow.engine;
     let Some(time) = e.last_cycle.as_deref().or(e.last_run.as_deref()) else {
         return vec![Span::styled("ENGINE ? no cycle recorded", t.dim())];
     };
@@ -1364,15 +2058,19 @@ fn engine_spans(e: &Log, long: bool, t: &Theme) -> Vec<Span<'static>> {
     };
     let errors = if e.errors == 0 { "no errors".to_string() } else { format!("{} errors", e.errors) };
     let mut rest = format!(" · {errors}");
-    if let Some((code, reason)) = e.refused.first() {
-        if !long {
-            rest += &format!(" · {code} release refused");
-        } else {
-            rest += &format!(" · {} release refused: {code} ({reason})", e.refused.len());
-        }
+    if let Some((code, _)) = e.refused.first() {
+        rest += &format!(" · {code} release refused");
     }
     if let Some(r) = &e.last_release {
         rest += &format!(" · last release {r}");
+    }
+    if flow.held > 0 {
+        let noun = if flow.held == 1 { "card" } else { "cards" };
+        rest += &if narrow {
+            format!(" · {} held", flow.held)
+        } else {
+            format!(" · {} queued {noun} held for parents", flow.held)
+        };
     }
     vec![
         Span::styled(format!("ENGINE {mark} {}", clock(time)), style),
@@ -1380,44 +2078,42 @@ fn engine_spans(e: &Log, long: bool, t: &Theme) -> Vec<Span<'static>> {
     ]
 }
 
-/// The strip's MEM line (loop/flow.py read_system). Amber when the memory gate is shut. Long form from 120 columns.
-fn mem_spans(flow: &Flow, long: bool, t: &Theme) -> Vec<Span<'static>> {
+/// The MEMORY line: the gate, the local LLM and the agents. Amber when the memory gate is shut.
+/// Agents show `agents ?` when fewer agents run than cards are in the run state.
+fn mem_spans(flow: &Flow, running: usize, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
     let Some(s) = flow.system.as_ref() else {
-        return vec![Span::styled("MEM ? no system block", t.dim())];
+        return vec![Span::styled("MEMORY ? no system block", t.dim())];
     };
-    let free = s.mem_free_pct.map_or("MEM ?".to_string(), |p| format!("MEM {p:.0}%"));
     let (mark, style) = match s.gate_ok {
         Some(false) => ("▲", paint(t, AMBER_C)),
         Some(true) => ("✓", t.text()),
         None => ("?", t.dim()),
     };
-    let llm = match s.llm_rss_gb {
-        None => "LLM ?".to_string(),
-        Some(r) if r <= 0.0 => "LLM off".to_string(), // no process: ps found none, so the sum is 0.0
-        Some(r) => {
-            let state = match s.llm_loaded {
-                Some(true) if long => " loaded",
-                Some(false) if long => " idle",
-                _ => "",
-            };
-            format!("LLM {r:.1}G{state}")
-        }
+    let free = s.mem_free_pct.map_or("? free".to_string(), |p| format!("{p:.0}% free"));
+    let gate = match (s.gate_threshold_pct, narrow) {
+        (Some(g), true) => format!(" · gate {g:.0}%"),
+        (Some(g), false) => format!(" · workers start above {g:.0}%"),
+        (None, _) => String::new(),
     };
-    let text = if long {
-        let gate = s.gate_threshold_pct.map_or(String::new(), |g| format!(" (gate {g:.0}%)"));
-        let agents = match (s.agents, s.agents_rss_gb) {
-            (Some(n), Some(r)) => format!("agents {n} · {r:.1}G"),
-            (Some(n), None) => format!("agents {n}"),
-            _ => "agents ?".to_string(),
-        };
-        format!("{free} free {mark}{gate} · {llm} · {agents}")
-    } else {
-        format!("{free} {mark} · {llm}")
+    let llm = match (s.llm_loaded, narrow) {
+        (Some(true), false) => "local LLM loaded",
+        (Some(false), false) => "local LLM asleep",
+        (None, false) => "local LLM ?",
+        (Some(true), true) => "LLM loaded",
+        (Some(false), true) => "LLM asleep",
+        (None, true) => "LLM ?",
     };
-    vec![Span::styled(text, style)]
+    let agents = match (s.agents, s.agents_rss_gb, narrow) {
+        (Some(n), _, _) if (n as usize) < running => "agents ?".to_string(),
+        (Some(n), Some(gb), true) => format!("{n} agents {gb:.1}G"),
+        (Some(n), Some(gb), false) => format!("{n} agents use {gb:.1} GB"),
+        (Some(n), None, _) => format!("{n} agents"),
+        (None, _, _) => "agents ?".to_string(),
+    };
+    vec![Span::styled(format!("MEMORY {mark} {free}{gate} · {llm} · {agents}"), style)]
 }
 
-/// The strip's counts. Zero counts are dim.
+/// The strip's counts: `▶ RUN 3`, `! STUCK 2`, and so on. Zero counts are dim.
 fn count_spans(cards: &[&FlowCard], sep: &'static str, t: &Theme) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     for s in ["run", "stuck", "on_you", "queued", "done"] {
@@ -1426,10 +2122,31 @@ fn count_spans(cards: &[&FlowCard], sep: &'static str, t: &Theme) -> Vec<Span<'s
         if !spans.is_empty() {
             spans.push(Span::raw(sep));
         }
-        spans.push(Span::styled(format!("{} {} {n}", state_mark(s), state_word(s)), style));
+        let word = match s {
+            "run" => "RUN",
+            "stuck" => "STUCK",
+            "on_you" => "ON YOU",
+            "queued" => "QUEUED",
+            _ => "DONE",
+        };
+        spans.push(Span::styled(format!("{} {word} {n}", state_mark(s)), style));
     }
     spans.push(Span::styled(format!("{sep}= {} cards", cards.len()), t.dim()));
     spans
+}
+
+/// The strip: counts, then HEALTH. Four spaces between parts when they fit, else two, else HEALTH on its own row.
+fn strip_lines(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize) -> Vec<Line<'static>> {
+    for sep in ["    ", "  "] {
+        let line = join(vec![count_spans(cards, sep, t), health_spans(flow, app, t)], sep, t);
+        if line.width() <= w {
+            return vec![line];
+        }
+    }
+    vec![
+        join(vec![count_spans(cards, "  ", t)], "", t),
+        join(vec![health_spans(flow, app, t)], "", t),
+    ]
 }
 
 fn join(parts: Vec<Vec<Span<'static>>>, sep: &'static str, t: &Theme) -> Line<'static> {
@@ -1443,715 +2160,6 @@ fn join(parts: Vec<Vec<Span<'static>>>, sep: &'static str, t: &Theme) -> Line<'s
     Line::from(spans)
 }
 
-/// One chip: the cards of a lane in one column. The worst state shows first, with its codes; the
-/// others are a count. Queued and done chips show a count and the state word. Returns (text, state).
-fn chip(cells: &[&FlowCard], col: Col, band: Band, limit: usize) -> Option<(String, String)> {
-    let worst = cells.iter().map(|c| c.state.as_str()).min_by_key(|s| state_rank(s))?;
-    let n = cells.len();
-    let compact = band == Band::Compact;
-    let text = match worst {
-        _ if col == Col::Plan => {
-            let round = cells.iter().filter_map(|c| c.round).max().unwrap_or(1);
-            format!("[{} plan {round}/3]", state_mark(worst))
-        }
-        "queued" => format!("[· {n} queued]"),
-        "done" if compact => format!("[✓ {n}]"),
-        "done" => format!("[✓ {n} done]"),
-        _ if limit == 0 || (compact && matches!(col, Col::Owner | Col::Advisor)) => {
-            format!("[{} {n}]", state_mark(worst))
-        }
-        _ => {
-            let codes: Vec<&str> = cells
-                .iter()
-                .filter(|c| c.state == worst)
-                .map(|c| c.code.as_str())
-                .collect();
-            let shown = codes.len().min(limit);
-            let rest = n - shown;
-            let more = if rest > 0 { format!(" +{rest}") } else { String::new() };
-            format!("[{} {}{more}]", state_mark(worst), codes[..shown].join(", "))
-        }
-    };
-    Some((text, worst.to_string()))
-}
-
-/// The chips of every lane in every column, at one code limit (see `chip`).
-fn lane_chips(groups: &[String], cards: &[&FlowCard], cols: &[Col], band: Band, limit: usize) -> Vec<Vec<Option<(String, String)>>> {
-    groups
-        .iter()
-        .map(|g| {
-            let mine: Vec<&FlowCard> = cards.iter().filter(|c| c.group == *g).copied().collect();
-            cols.iter()
-                .map(|col| {
-                    let cell: Vec<&FlowCard> =
-                        mine.iter().filter(|c| col_of(c) == *col).copied().collect();
-                    chip(&cell, *col, band, limit)
-                })
-                .collect()
-        })
-        .collect()
-}
-
-fn blank(w: usize) -> Vec<(char, Style)> {
-    vec![(' ', Style::default()); w]
-}
-
-fn put(cells: &mut [(char, Style)], x: usize, s: &str, style: Style) {
-    for (i, ch) in s.chars().enumerate() {
-        if let Some(c) = cells.get_mut(x + i) {
-            *c = (ch, style);
-        }
-    }
-}
-
-fn fill(cells: &mut [(char, Style)], x: usize, n: usize, ch: char, style: Style) {
-    for i in x..x + n {
-        if let Some(c) = cells.get_mut(i) {
-            *c = (ch, style);
-        }
-    }
-}
-
-fn to_line(cells: Vec<(char, Style)>) -> Line<'static> {
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    let mut buf = String::new();
-    let mut cur = Style::default();
-    for (ch, st) in cells {
-        if !buf.is_empty() && st != cur {
-            spans.push(Span::styled(std::mem::take(&mut buf), cur));
-        }
-        cur = st;
-        buf.push(ch);
-    }
-    if !buf.is_empty() {
-        spans.push(Span::styled(buf, cur));
-    }
-    Line::from(spans)
-}
-
-/// The wire: a names row, one row per lane with a card, and a legend row. Chips sit in one grid:
-/// each column is as wide as its widest chip or its name, and the spare width goes to the joins.
-fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, tick: u64, t: &Theme) -> Vec<Line<'static>> {
-    let groups: Vec<String> = flow
-        .groups()
-        .into_iter()
-        .filter(|g| cards.iter().any(|c| c.group == *g))
-        .collect();
-    let cols = columns(cards, band);
-    let n = cols.len();
-    let label_w = if band == Band::Wide { 20 } else { 6 };
-    // A join is 2 wire characters, or 1 below 100 columns where the plan column needs the room.
-    let join_min = if band == Band::Compact { 1 } else { 2 };
-    // Chips show as many card codes as the width allows: the band's maximum first, then fewer,
-    // then counts only (limit 0).
-    let cap = match band {
-        Band::Compact => 1,
-        Band::Standard => 2,
-        Band::Wide => 3,
-    };
-    let mut limit = cap;
-    let (lanes, cw) = loop {
-        let lanes = lane_chips(&groups, cards, &cols, band, limit);
-        let cw: Vec<usize> = (0..n)
-            .map(|k| {
-                let widest = lanes
-                    .iter()
-                    .filter_map(|l| l[k].as_ref())
-                    .map(|(s, _)| s.chars().count())
-                    .max()
-                    .unwrap_or(0);
-                widest.max(col_label(cols[k], band).chars().count())
-            })
-            .collect();
-        let fits = label_w + 2 + cw.iter().sum::<usize>() + join_min * (n - 1) <= w;
-        if fits || limit == 0 {
-            break (lanes, cw);
-        }
-        limit -= 1;
-    };
-    // seg[k] is the wire before column k (seg[0] is the lead-in); seg[n] is the tail, not drawn.
-    let joins = n - 1;
-    let used = label_w + 2 + cw.iter().sum::<usize>() + join_min * joins;
-    let extra = w.saturating_sub(used);
-    let mut seg = vec![2usize; n + 1];
-    seg[n] = 0;
-    for k in 1..n {
-        seg[k] = join_min + extra / joins + usize::from(k - 1 < extra % joins);
-    }
-    let mut xs = Vec::with_capacity(n);
-    let mut x = label_w + seg[0];
-    for k in 0..n {
-        xs.push(x);
-        x += cw[k] + seg[k + 1];
-    }
-    let mut out = Vec::new();
-    let mut names = blank(w);
-    for k in 0..n {
-        put(&mut names, xs[k], col_label(cols[k], band), t.dim());
-    }
-    out.push(to_line(names));
-    for (gi, g) in groups.iter().enumerate() {
-        let chips = &lanes[gi];
-        let lit_upto = (0..n)
-            .filter(|&k| {
-                matches!(&chips[k], Some((_, s)) if s.as_str() == "run" || s.as_str() == "stuck")
-            })
-            .max();
-        // The lit wire runs from the left end to the last chip with a run or stuck card.
-        let lit = |k: usize| lit_upto.is_some_and(|u| k <= u);
-        let wire_char = |l: bool| if l { '━' } else { '─' };
-        let wire_style = |l: bool| if l { paint(t, TEXT_C) } else { paint(t, LINE_C) };
-        let mut c = blank(w);
-        let label = match band {
-            Band::Wide => format!(" {:<4} {:<14}", g, group_name(flow, g)),
-            _ => format!(" {:<4} ", g),
-        };
-        put(&mut c, 0, &label, t.text());
-        for k in 0..n {
-            let start = xs[k] - seg[k];
-            fill(&mut c, start, seg[k], wire_char(lit(k)), wire_style(lit(k)));
-        }
-        for k in 0..n {
-            fill(&mut c, xs[k], cw[k], wire_char(lit(k + 1)), wire_style(lit(k + 1)));
-            if let Some((text, st)) = &chips[k] {
-                put(&mut c, xs[k], text, state_colour(t, st));
-            }
-        }
-        // The pulse: one dot on the lit wire, one step per tick, only on a lane with a run card.
-        let runs = cards.iter().any(|c| c.group == *g && c.state == "run");
-        let lit_xs: Vec<usize> = (0..n)
-            .filter(|&k| lit(k))
-            .flat_map(|k| (xs[k] - seg[k])..xs[k])
-            .collect();
-        if runs && !lit_xs.is_empty() {
-            let at = lit_xs[tick as usize % lit_xs.len()];
-            put(&mut c, at, "●", paint(t, RUN_C));
-        }
-        out.push(to_line(c));
-    }
-    let legend: Vec<String> = groups
-        .iter()
-        .map(|g| match group_name(flow, g) {
-            name if name.is_empty() => g.clone(),
-            name => format!("{g} = {name}"),
-        })
-        .collect();
-    out.push(Line::from(Span::styled(format!("lanes: {}", legend.join(" · ")), t.dim())));
-    out
-}
-
-/// Table grid (section 4): width and gap of each column after the mark. WHY takes the rest.
-fn grid(band: Band) -> Vec<(usize, usize)> {
-    match band {
-        Band::Compact => vec![(8, 1), (14, 1), (8, 1), (10, 1), (8, 1)],
-        Band::Standard => vec![(8, 2), (14, 2), (12, 2), (17, 1), (9, 2)],
-        Band::Wide => vec![(8, 2), (14, 2), (12, 2), (12, 2), (17, 1), (9, 2), (14, 2)],
-    }
-}
-
-/// The table's column names, in grid order. The last one is WHY.
-fn header_names(band: Band) -> Vec<&'static str> {
-    match band {
-        Band::Compact => vec!["STATE", "CARD", "STAGE", "MODEL", "IN STATE"],
-        Band::Standard => vec!["STATE", "CARD", "STAGE", "MODEL", "IN STATE"],
-        Band::Wide => vec!["STATE", "CARD", "NEXT", "STAGE", "MODEL", "IN STATE", "AFTER"],
-    }
-}
-
-/// One table line: mark, the cells in grid order, then WHY in the rest of the width.
-fn table_row(band: Band, cells: Vec<(String, Style)>, why: (String, Style), sel: bool, t: &Theme) -> Line<'static> {
-    let g = grid(band);
-    let mut spans = vec![Span::styled(if sel { "▌" } else { " " }, t.text())];
-    for ((text, style), (width, gap)) in cells.into_iter().zip(g.iter()) {
-        spans.push(Span::styled(pad(&text, *width), style));
-        spans.push(Span::raw(" ".repeat(*gap)));
-    }
-    spans.push(Span::styled(why.0, why.1));
-    let line = Line::from(spans);
-    if sel {
-        line.style(sel_style(t))
-    } else {
-        line
-    }
-}
-
-fn table_header(band: Band, t: &Theme) -> Line<'static> {
-    let names = header_names(band);
-    let cells: Vec<(String, Style)> = names.iter().map(|n| (n.to_string(), t.dim())).collect();
-    let why = if band == Band::Compact { "WHY → NEXT" } else { "WHY, AND WHAT IS NEXT" };
-    table_row(band, cells, (why.to_string(), t.dim()), false, t)
-}
-
-/// The WHY cell of a card and, when the cell is too narrow, the action for its own line.
-fn why_cell(c: &FlowCard, width: usize, done: &[&str]) -> (String, Option<String>) {
-    match c.state.as_str() {
-        "stuck" | "on_you" => {
-            let (cause_d, action_d) = if c.state == "stuck" {
-                ("stuck", "no next action recorded")
-            } else {
-                ("paused", "resume or archive?")
-            };
-            let cause: &str = if c.cause.is_empty() { cause_d } else { &c.cause };
-            let action: &str = if c.next_action.is_empty() { action_d } else { &c.next_action };
-            let full = format!("{cause}: {action}");
-            if full.chars().count() <= width {
-                (full, None)
-            } else {
-                (cause.to_string(), Some(action.to_string()))
-            }
-        }
-        "queued" => {
-            let mut head = String::new();
-            if let Some(r) = &c.refused {
-                head += &format!("▲ refused: {r} · ");
-            }
-            if c.cause.starts_with("paused by") {
-                head += &format!("{} · ", c.cause);
-            }
-            let open: Vec<&str> = c
-                .parents
-                .iter()
-                .map(|p| p.as_str())
-                .filter(|p| !done.contains(p))
-                .collect();
-            let full = if open.is_empty() {
-                match head.trim_end_matches(" · ") {
-                    "" => "no open parents".to_string(),
-                    h => h.to_string(),
-                }
-            } else {
-                format!("{head}after {}", open.join(", "))
-            };
-            if full.chars().count() <= width || open.len() < 2 {
-                (full, None)
-            } else {
-                (format!("{head}after {} +{}", open[0], open.len() - 1), None)
-            }
-        }
-        "done" => (clean_title(&c.code, &c.title), None),
-        // A running card has no WHY of its own: show its next action, else where it is.
-        _ if c.state == "run" => {
-            let why = if c.next_action.is_empty() { format!("running at {}", c.wire_stage) } else { c.next_action.clone() };
-            (why, None)
-        }
-        _ => (String::new(), None),
-    }
-}
-
-/// Rows of one card: its table line, and the action line when the WHY cell cannot hold it.
-fn card_lines(c: &FlowCard, band: Band, w: usize, sel: bool, oldest_you: bool, done: &[&str], t: &Theme) -> Vec<Line<'static>> {
-    let g = grid(band);
-    let fixed = 1 + g.iter().map(|(wd, gap)| wd + gap).sum::<usize>();
-    let why_w = w.saturating_sub(fixed);
-    // IN STATE: the fifth column, or the sixth when the wide band adds NEXT.
-    let (age_w, _) = g[if band == Band::Wide { 5 } else { 4 }];
-    let warn = (c.state == "run" && minutes(c) > 60.0) || oldest_you;
-    let age = match age_text(c.minutes_in_stage) {
-        a if a.is_empty() => " ".repeat(age_w),
-        a => format!("{:>nw$} {}", a, if warn { "▲" } else { " " }, nw = age_w - 2),
-    };
-    let stage = match c.state.as_str() {
-        "on_you" => "owner".to_string(),
-        _ if c.wire_stage == "advisor" => "advisor".to_string(),
-        _ if band == Band::Compact && c.wire_stage == "orchestrator" => "orch.".to_string(),
-        _ => c.wire_stage.clone(),
-    };
-    let model = match (&c.served_model, c.state.as_str()) {
-        (_, "on_you") | (None, _) => String::new(),
-        (Some(m), _) if band == Band::Compact => m.strip_prefix("claude-").unwrap_or(m).to_string(),
-        (Some(m), _) => m.clone(),
-    };
-    // The selected row is drawn on the selection background, so every cell uses the text colour.
-    let model_style = if !sel && c.model_source.as_deref() == Some("cfg") { t.dim() } else { t.text() };
-    let bold = matches!(c.state.as_str(), "stuck" | "on_you");
-    let emph = |s: Style| if bold { s.add_modifier(Modifier::BOLD) } else { s };
-    let (why, action) = why_cell(c, why_w, done);
-    let mut cells = vec![
-        (format!("{} {}", state_mark(&c.state), state_word(&c.state)), emph(state_colour(t, &c.state))),
-        (c.code.clone(), emph(t.text())),
-    ];
-    if band == Band::Wide {
-        cells.push((next_stage(c), t.text()));
-    }
-    cells.push((stage, t.text()));
-    cells.push((model, model_style));
-    cells.push((age, t.text()));
-    if band == Band::Wide {
-        let after_style = if sel { t.text() } else { t.dim() };
-        cells.push((open_parents(c, done).join(", "), after_style));
-    }
-    let mut lines = vec![table_row(band, cells, (why, emph(t.text())), sel, t)];
-    if let Some(a) = action {
-        let indent = " ".repeat(1 + g[0].0 + g[0].1);
-        lines.push(Line::from(vec![
-            Span::raw(indent),
-            Span::styled(format!("└ {a}"), t.text()),
-        ]));
-    }
-    lines
-}
-
-/// The title line under a row: `└ <title>`, dim, at the CARD column.
-fn title_line(c: &FlowCard, band: Band, t: &Theme) -> Line<'static> {
-    let g = grid(band);
-    let indent = " ".repeat(1 + g[0].0 + g[0].1);
-    Line::from(vec![
-        Span::raw(indent),
-        Span::styled(format!("└ {}", clean_title(&c.code, &c.title)), t.dim()),
-    ])
-}
-
-/// The queued cards in one line (section 5, rule 5): the refused card, then the oldest, then the count.
-fn queued_line(q: &[&FlowCard], t: &Theme) -> Line<'static> {
-    let refused = q.iter().find(|c| c.refused.is_some()).copied();
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(r) = refused {
-        parts.push(format!("▲ {} release refused", r.code));
-    }
-    if let Some(first) = q.iter().find(|c| Some(**c) != refused) {
-        let open: Vec<&str> = first.parents.iter().map(|p| p.as_str()).collect();
-        let after = if open.is_empty() { String::new() } else { format!(" after {}", open[0]) };
-        parts.push(format!("{}{after}", first.code));
-    }
-    let more = q.len().saturating_sub(parts.len());
-    if more > 0 {
-        parts.push(format!("+{more} ↓"));
-    }
-    Line::from(Span::styled(format!("· queued {} · {}", q.len(), parts.join(" · ")), t.text()))
-}
-
-/// How much of the table is shown. The first level that fits is used (section 5). Title lines go
-/// by group, run first: the stuck titles are the last to go.
-#[derive(Clone, Copy)]
-struct Level {
-    /// Title lines for run, stuck and on you, in that order.
-    titles: [bool; 3],
-    blanks: bool,
-    collapse: bool,
-}
-
-const LEVELS: [Level; 6] = [
-    Level { titles: [true, true, true], blanks: true, collapse: false },
-    Level { titles: [false, true, true], blanks: true, collapse: false },
-    Level { titles: [false, false, true], blanks: true, collapse: false },
-    Level { titles: [false, false, false], blanks: true, collapse: false },
-    Level { titles: [false, false, false], blanks: false, collapse: false },
-    Level { titles: [false, false, false], blanks: false, collapse: true },
-];
-
-/// The table body: run, stuck, on you, then queued. Each group is sorted by the longest time.
-/// Returns the lines and the index of the selected card's first line (None when its row is not drawn).
-fn table_body(cards: &[&FlowCard], band: Band, w: usize, lvl: Level, done: &[&str], sel: Option<&str>, t: &Theme) -> (Vec<Line<'static>>, Option<usize>) {
-    let mut groups: Vec<Vec<&FlowCard>> = ["run", "stuck", "on_you", "queued"]
-        .iter()
-        .map(|s| {
-            let mut v: Vec<&FlowCard> = cards.iter().filter(|c| c.state == *s).copied().collect();
-            v.sort_by(|a, b| minutes(b).total_cmp(&minutes(a)));
-            v
-        })
-        .collect();
-    let oldest_you = groups[2].first().map(|c| c.card.clone());
-    let mut out = Vec::new();
-    let mut sel_at = None;
-    for gi in 0..groups.len() {
-        let g = std::mem::take(&mut groups[gi]);
-        if g.is_empty() {
-            continue;
-        }
-        if lvl.blanks && !out.is_empty() {
-            out.push(Line::from(""));
-        }
-        if gi == 3 && lvl.collapse {
-            out.push(queued_line(&g, t));
-            continue;
-        }
-        for c in g {
-            let is_sel = sel == Some(c.card.as_str());
-            if is_sel {
-                sel_at = Some(out.len());
-            }
-            let oldest = oldest_you.as_deref() == Some(c.card.as_str());
-            out.extend(card_lines(c, band, w, is_sel, oldest, done, t));
-            if gi < 3 && lvl.titles[gi] {
-                out.push(title_line(c, band, t));
-            }
-        }
-    }
-    (out, sel_at)
-}
-
-/// The done line: `✓ 22 done · last P3-B2 14m ago · d: done list`.
-fn done_line(cards: &[&FlowCard], t: &Theme) -> Line<'static> {
-    let done: Vec<&FlowCard> = cards.iter().filter(|c| c.state == "done").copied().collect();
-    if done.is_empty() {
-        return Line::from(Span::styled("✓ 0 done", t.dim()));
-    }
-    let last = done
-        .iter()
-        .min_by(|a, b| minutes(a).total_cmp(&minutes(b)))
-        .copied();
-    let text = match last {
-        Some(l) => format!("✓ {} done · last {} {} ago · d: done list", done.len(), l.code, age_text(l.minutes_in_stage)),
-        None => format!("✓ {} done · d: done list", done.len()),
-    };
-    Line::from(Span::styled(text, t.dim()))
-}
-
-/// Width of the selected-card pane (200 columns and more), without its one-column divider.
-const PANE_W: usize = 56;
-
-/// The flow rows in selection order: run, stuck, on you, queued (each longest first), then the done
-/// cards when the done list is shown (newest first). The selection indexes this list.
-fn flow_order<'a>(cards: &[&'a FlowCard], done_list: bool) -> Vec<&'a FlowCard> {
-    let mut out = Vec::new();
-    for s in ["run", "stuck", "on_you", "queued"] {
-        let mut v: Vec<&FlowCard> = cards.iter().filter(|c| c.state == s).copied().collect();
-        v.sort_by(|a, b| minutes(b).total_cmp(&minutes(a)));
-        out.extend(v);
-    }
-    if done_list {
-        let mut v: Vec<&FlowCard> = cards.iter().filter(|c| c.state == "done").copied().collect();
-        v.sort_by(|a, b| minutes(a).total_cmp(&minutes(b)));
-        out.extend(v);
-    }
-    out
-}
-
-/// The NEXT cell: the file's `next_stage`, else the pipeline stage after the card's wire stage.
-/// Owner, advisor and done cards have none.
-fn next_stage(c: &FlowCard) -> String {
-    if !c.next_stage.is_empty() {
-        return c.next_stage.clone();
-    }
-    match WIRE[..8].iter().position(|w| *w == c.wire_stage) {
-        Some(i) => WIRE[i + 1].to_string(),
-        None if c.wire_stage == "plan" => "orchestrator".to_string(),
-        None => String::new(),
-    }
-}
-
-/// Parents that are not done yet, in file order.
-fn open_parents<'a>(c: &'a FlowCard, done: &[&str]) -> Vec<&'a str> {
-    c.parents.iter().map(|p| p.as_str()).filter(|p| !done.contains(p)).collect()
-}
-
-/// Cuts a styled line to `w` columns. A cut line ends in `…`, so no text crosses the pane divider.
-fn fit_line(l: Line<'static>, w: usize) -> Line<'static> {
-    if l.width() <= w {
-        return l;
-    }
-    let style = l.style;
-    let mut left = w.saturating_sub(1);
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    for s in l.spans {
-        let n = s.content.chars().count();
-        if n <= left {
-            left -= n;
-            spans.push(s);
-        } else {
-            let head: String = s.content.chars().take(left).chain(std::iter::once('…')).collect();
-            spans.push(Span::styled(head, s.style));
-            break;
-        }
-    }
-    Line::from(spans).style(style)
-}
-
-/// The selected-card pane (200 columns and more): the card in full, one fact per line.
-fn pane_lines(c: &FlowCard, flow: &Flow, done: &[&str], t: &Theme) -> Vec<Line<'static>> {
-    let row = |s: String, style: Style| Line::from(Span::styled(pad(&s, PANE_W), style));
-    let kv = |k: &str, v: String| row(format!("{k:<9}{v}"), t.text());
-    let (why, action) = why_cell(c, PANE_W - 9, done);
-    let model = match (&c.served_model, c.model_source.as_deref()) {
-        (Some(m), Some("cfg")) => format!("{m} (configured)"),
-        (Some(m), _) => m.clone(),
-        (None, _) => String::new(),
-    };
-    let mut v = vec![
-        row(
-            format!("{}  {} {}", c.code, state_mark(&c.state), state_word(&c.state)),
-            state_colour(t, &c.state).add_modifier(Modifier::BOLD),
-        ),
-        row(format!("└ {}", clean_title(&c.code, &c.title)), t.dim()),
-        row(String::new(), t.text()),
-        kv("lane", format!("{} {}", c.group, group_name(flow, &c.group))),
-        kv("stage", c.wire_stage.clone()),
-        kv("model", model),
-        kv("profile", c.profile.clone().unwrap_or_default()),
-        kv("in state", age_text(c.minutes_in_stage)),
-        kv("why", why),
-    ];
-    if let Some(a) = action {
-        v.push(row(format!("{:<9}└ {a}", ""), t.text()));
-    }
-    let after = open_parents(c, done);
-    if !after.is_empty() {
-        v.push(kv("after", after.join(", ")));
-    }
-    v
-}
-
-/// The table rows that fit in `room` rows: the first level that fits, else the last level in a
-/// window that keeps the selected row on screen. Returns the rows and the selected row's index.
-fn table_rows(cards: &[&FlowCard], band: Band, w: usize, room: usize, done: &[&str], sel: Option<&str>, app: &App, t: &Theme) -> (Vec<Line<'static>>, Option<usize>) {
-    for lvl in LEVELS {
-        let (rows, at) = table_body(cards, band, w, lvl, done, sel, t);
-        if rows.len() <= room {
-            app.flow_top.set(0);
-            return (rows, at);
-        }
-    }
-    let (rows, at) = table_body(cards, band, w, LEVELS[LEVELS.len() - 1], done, sel, t);
-    let mut start = app.flow_top.get().min(rows.len().saturating_sub(room));
-    if let Some(i) = at {
-        if i < start {
-            start = i;
-        } else if i >= start + room {
-            start = i + 1 - room;
-        }
-    }
-    app.flow_top.set(start);
-    (rows.into_iter().skip(start).take(room).collect(), at)
-}
-
-/// Cuts or pads the page to `h` rows.
-fn finish(mut out: Vec<Line<'static>>, h: usize) -> Vec<Line<'static>> {
-    out.truncate(h);
-    while out.len() < h {
-        out.push(Line::from(""));
-    }
-    out
-}
-
-/// The page: the strip, the wire and the table, in `h` rows. At 200 columns and more, with 30 rows,
-/// the selected card has a pane at the right of the table. The keys line is drawn by `draw`.
-fn flow_page(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize, h: usize) -> Vec<Line<'static>> {
-    let band = band_of(w);
-    let done: Vec<&str> = flow
-        .cards
-        .iter()
-        .filter(|c| c.state == "done")
-        .map(|c| c.code.as_str())
-        .collect();
-    let mut top: Vec<Line<'static>> = Vec::new();
-    if app.flow_error.is_some() {
-        top.push(Line::from(Span::styled(
-            "Last reload failed. Showing the last good read.",
-            paint(t, AMBER_C),
-        )));
-    }
-    // Below 120 columns the strip is three stacked rows (ENGINE and WATCH need about 125 columns).
-    let stacked = w < 120;
-    let long = w >= 130;
-    let sep = if w >= 120 { "   " } else { "  " };
-    let health = health_spans(flow, app, t);
-    if stacked {
-        top.push(join(vec![health, watch_spans(&flow.watch, t)], "  │  ", t));
-        top.push(join(vec![count_spans(cards, sep, t)], "", t));
-        top.push(join(vec![engine_spans(&flow.engine, long, t)], "", t));
-        top.push(join(vec![mem_spans(flow, !stacked, t)], "", t));
-    } else {
-        top.push(join(vec![health, count_spans(cards, sep, t)], "  │  ", t));
-        top.push(join(
-            vec![engine_spans(&flow.engine, long, t), watch_spans(&flow.watch, t)],
-            "  │  ",
-            t,
-        ));
-        top.push(join(vec![mem_spans(flow, !stacked, t)], "", t));
-        top.push(Line::from(""));
-    }
-    if cards.is_empty() {
-        top.push(Line::from(Span::styled("no cards on this board", t.dim())));
-        return finish(top, h);
-    }
-    top.extend(wire_lines(flow, cards, band, w, app.tick, t));
-    if !stacked {
-        top.push(Line::from("")); // the compact screen keeps this row for the queued line
-    }
-
-    // The table, and the pane beside it when the screen is wide and tall enough.
-    let pane = w >= 200 && h >= 30;
-    let tw = if pane { w - PANE_W - 1 } else { w };
-    let all_done = cards.iter().all(|c| c.state == "done");
-    let order = flow_order(cards, app.flow_done);
-    let sel = order.get(app.flow_sel.min(order.len().saturating_sub(1))).copied();
-    let sel_id = sel.map(|c| c.card.as_str());
-    let room = h.saturating_sub(top.len());
-    // One row for the table header, one for the done line when open cards exist.
-    let body_room = room.saturating_sub(1 + usize::from(!all_done));
-    let (body, _) = if all_done {
-        let msg = format!("no open cards · {} done", cards.len());
-        (vec![Line::from(Span::styled(msg, t.dim()))], None)
-    } else {
-        table_rows(cards, band, tw, body_room, &done, sel_id, app, t)
-    };
-    let mut footer: Vec<Line<'static>> = Vec::new();
-    if !all_done {
-        footer.push(done_line(cards, t));
-    }
-    if app.flow_done {
-        let mut dn: Vec<&FlowCard> = cards.iter().filter(|c| c.state == "done").copied().collect();
-        dn.sort_by(|a, b| minutes(a).total_cmp(&minutes(b)));
-        let budget = room.saturating_sub(1 + body.len() + footer.len());
-        for c in dn.into_iter().take(budget) {
-            footer.extend(card_lines(c, band, tw, sel_id == Some(c.card.as_str()), false, &done, t));
-        }
-    }
-    let mut left: Vec<Line<'static>> = vec![table_header(band, t)];
-    left.extend(body);
-    left.extend(footer);
-    left.truncate(room);
-    // Table rows are cut at the table's right edge (the pane divider or the screen edge).
-    let mut left: Vec<Line<'static>> = left.into_iter().map(|l| fit_line(l, tw)).collect();
-    if pane {
-        let p = sel.map(|c| pane_lines(c, flow, &done, t)).unwrap_or_default();
-        left = left
-            .into_iter()
-            .enumerate()
-            .map(|(i, l)| {
-                let style = l.style;
-                let used = l.width();
-                let mut spans: Vec<Span<'static>> = l
-                    .spans
-                    .into_iter()
-                    .map(|s| Span::styled(s.content, style.patch(s.style)))
-                    .collect();
-                spans.push(Span::styled(" ".repeat(tw.saturating_sub(used)), style));
-                spans.push(Span::styled("│", t.line()));
-                if let Some(pl) = p.get(i) {
-                    spans.extend(pl.spans.iter().cloned());
-                }
-                Line::from(spans)
-            })
-            .collect();
-    }
-    let mut out = top;
-    out.extend(left);
-    finish(out, h)
-}
-
-fn flow(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
-    let Some(flow) = app.flow.as_ref() else {
-        let msg = app
-            .flow_error
-            .clone()
-            .unwrap_or_else(|| format!("no flow data: run python3 -m loop flow {}", app.board));
-        return note(f, area, &msg, t);
-    };
-    // The page needs 80 columns and 24 rows: the title, the tabs and the keys line take 3 more.
-    if area.width < 80 || area.height + 3 < 24 {
-        return note(f, area, "terminal too small: 80x24 at least", t);
-    }
-    let group = app.group();
-    let cards: Vec<&FlowCard> = flow
-        .cards
-        .iter()
-        .filter(|c| group.as_deref().map_or(true, |g| c.group == g))
-        .filter(|c| app.flow_text(c))
-        .collect();
-    let lines = flow_page(flow, &cards, app, t, area.width as usize, area.height as usize);
-    f.render_widget(Paragraph::new(lines), area);
-}
 
 // ---- Models: one row per served model ------------------------------------------
 

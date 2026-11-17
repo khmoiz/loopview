@@ -129,16 +129,20 @@ const FLOW: &str = include_str!("fixtures/flow_fixture.json");
 fn flow_file_parses_cards_side_boxes_and_groups() {
     let f = data::parse_flow(FLOW).unwrap();
     assert_eq!(f.board, "jobhunter");
-    assert_eq!(f.cards.len(), 4);
+    assert_eq!(f.cards.len(), 39);
+    assert_eq!(f.held, 3, "totals.blocked_deps");
     assert_eq!(f.groups(), vec!["LOOP", "P2", "P3"]);
-    assert_eq!(f.owner, vec!["t_f1x0004"]);
-    assert_eq!(f.advisor, vec!["t_f1x0003"]);
+    assert_eq!(f.owner, vec!["t_v3b_06", "t_v3b_07", "t_v3b_08"]);
+    assert_eq!(f.advisor, vec!["t_v3b_02"]);
     assert_eq!(f.engine.last_events.len(), 2);
-    let worker = f.cards.iter().find(|c| c.card == "t_f1x0001").unwrap();
+    let worker = f.cards.iter().find(|c| c.card == "t_v3b_01").unwrap();
     assert_eq!(worker.stage, "worker");
+    assert_eq!(worker.wire_stage, "worker");
     assert_eq!(worker.served_model.as_deref(), Some("claude-haiku-5-5"));
-    assert_eq!(worker.minutes_in_stage, Some(4.0));
-    let owner = f.cards.iter().find(|c| c.card == "t_f1x0004").unwrap();
+    assert_eq!(worker.minutes_in_stage, Some(70.0));
+    let detour = f.cards.iter().find(|c| c.card == "t_v3b_02").unwrap();
+    assert_eq!((detour.wire_stage.as_str(), detour.detour_from.as_deref()), ("advisor", Some("worker")));
+    let owner = f.cards.iter().find(|c| c.card == "t_v3b_06").unwrap();
     assert_eq!(owner.served_model, None, "a null model stays unknown");
 }
 

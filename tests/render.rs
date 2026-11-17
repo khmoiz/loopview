@@ -359,132 +359,186 @@ fn row_with(rows: &[String], parts: &[&str]) -> usize {
         .unwrap_or_else(|| panic!("no row with {parts:?} in:\n{}", rows.join("\n")))
 }
 
+/// The owner's pick (V3b) at 130x40. The fixture renders the mock line for line, except the clock and the MEMORY values.
 #[test]
-fn strip_counts_each_state_and_the_total_at_130x40() {
-    let rows = page(&flow_1533_app(), 130, 40);
-    let strip = rows.iter().find(|r| r.contains("= 39 cards")).expect("strip");
-    for part in ["▶ run 3", "! stuck 2", "■ on you 3", "· queued 9", "✓ done 22"] {
+fn v3b_mock_matches_the_130x40_render_of_the_fixture() {
+    let mock = include_str!("../../runs/loop/closing/owner-split/owner-v3b.txt");
+    let want: Vec<&str> = mock.lines().collect();
+    let mut app = flow_app();
+    app.now = data::parse_iso("2026-11-16T15:33:47-05:00").unwrap(); // five seconds after the snapshot: live
+    let rows = page(&app, 130, 40);
+    assert_eq!(rows.len(), want.len(), "rows");
+    for (i, (got, exp)) in rows.iter().zip(want.iter()).enumerate() {
+        let (got, exp) = (got.trim_end(), exp.trim_end());
+        match i {
+            0 => assert_eq!(got.split(" flow ").next(), exp.split(" flow ").next(), "title"),
+            5 => assert!(got.trim_start().starts_with("MEMORY") && exp.trim_start().starts_with("MEMORY"), "row 5: {got}"),
+            _ => assert_eq!(got, exp, "row {}", i + 1),
+        }
+    }
+}
+
+/// The strip, the lanes and the done line count the same live cards. The board-wide totals.done_today is not shown.
+#[test]
+fn strip_lanes_and_done_line_count_the_same_live_cards() {
+    let json = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","totals":{"done_today":74,"blocked_deps":0},"cards":[
+        {"card":"t_r1","code":"P3-1","title":"P3-1 [dev] invented run","group":"P3","status":"running","stage":"executor","wire_stage":"executor","state":"run","action":"execute","in_stage_minutes":5.0,"parents":[],"open_parents":[]},
+        {"card":"t_q1","code":"P3-2","title":"[dev] invented queued card","group":"P3","state":"queued","wire_stage":"queued","stage":"queued","status":"ready","in_stage_minutes":4.0,"parents":[],"open_parents":[]},
+        {"card":"t_d1","code":"LOOP-1","title":"LOOP-1 [dev] invented done card","group":"LOOP","status":"done","stage":"done","wire_stage":"done","state":"done","action":"done","in_stage_minutes":300.0,"parents":[],"open_parents":[]},
+        {"card":"t_d2","code":"P3-3","title":"P3-3 [dev] invented done card","group":"P3","status":"done","stage":"done","wire_stage":"done","state":"done","action":"done","in_stage_minutes":200.0,"parents":[],"open_parents":[]}
+    ],"side":{}}"#;
+    let mut app = app_with_flow(json);
+    app.page = Page::Flow;
+    let rows = page(&app, 130, 40);
+    let strip = rows.iter().find(|r| r.contains("= 4 cards")).expect("strip");
+    for part in ["▶ RUN 1", "! STUCK 0", "■ ON YOU 0", "· QUEUED 1", "✓ DONE 2"] {
         assert!(strip.contains(part), "{strip}");
     }
-    assert!(rows.iter().any(|r| r.contains("ENGINE ▲ 15:32 · no errors")), "{rows:?}");
-    assert!(rows.iter().any(|r| r.contains("WATCH ✓ 15:23 · no open alerts")), "{rows:?}");
+    row_with(&rows, &["✓ 2 done"]);
+    assert!(!rows.iter().any(|r| r.contains("DONE 74") || r.contains("74 done")), "board-wide count shown:\n{}", rows.join("\n"));
+}
+
+/// The number that follows `label` in a row, e.g. 22 for "✓ DONE 22".
+fn number_after(row: &str, label: &str) -> usize {
+    let at = row.find(label).unwrap_or_else(|| panic!("{label} not in {row}")) + label.len();
+    row[at..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap()
+}
+
+/// On the owner's fixture the lane done chips (LOOP, P2, P3) add up to the strip's DONE count.
+#[test]
+fn lane_done_chips_add_up_to_the_strip_done_count() {
+    let rows = page(&flow_app(), 130, 40);
+    let strip = rows.iter().find(|r| r.contains("= 39 cards")).expect("strip");
+    let done = number_after(strip, "✓ DONE ");
+    let lane_rows: Vec<&String> = rows
+        .iter()
+        .filter(|r| {
+            let t = r.trim_start();
+            t.starts_with("LOOP ") || t.starts_with("P2 ") || t.starts_with("P3 ")
+        })
+        .collect();
+    assert_eq!(lane_rows.len(), 3, "one row per lane:\n{}", rows.join("\n"));
+    let lanes: usize = lane_rows.iter().map(|r| number_after(r, "✓ ")).sum();
+    assert_eq!(lanes, done, "lanes {lanes} vs strip {done}");
+}
+
+/// WHY and AFTER name only the parents that are still open; a closed parent is left out.
+#[test]
+fn queued_card_names_only_its_open_parents() {
+    let json = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","totals":{"done_today":0,"blocked_deps":0},"cards":[{"card":"t_q1","code":"P3-2","title":"[dev] invented queued card","group":"P3","state":"queued","wire_stage":"queued","stage":"queued","status":"ready","in_stage_minutes":4.0,"parents":["P3-7","P3-9"],"open_parents":["P3-9"]}],"side":{}}"#;
+    let mut app = app_with_flow(json);
+    app.page = Page::Flow;
+    let rows = page(&app, 130, 40);
+    row_with(&rows, &["P3-2", "after P3-9"]);
+    assert!(!rows.iter().any(|r| r.contains("P3-7")), "closed parent shown:\n{}", rows.join("\n"));
 }
 
 #[test]
-fn wire_chips_name_their_cards_and_counts_at_130x40() {
-    let rows = page(&flow_1533_app(), 130, 40);
-    row_with(&rows, &["P3 ", "[· 7 queued]", "[▶ P3-GATE +1]", "[■ P3-2.9 +1]"]);
-    row_with(&rows, &["P2 ", "[! P2-RENDER +1]", "[■ P2-F3]", "[✓ 3 done]"]);
-    row_with(&rows, &["LOOP", "[· 1 queued]", "[✓ 2 done]"]);
-    // Each chip is one column of its lane; the pulse is one dot on a lit lane.
-    assert!(rows.iter().any(|r| r.contains('●')), "{rows:?}");
+fn strip_counts_each_state_and_the_total_at_130x40() {
+    let rows = page(&flow_app(), 130, 40);
+    let strip = rows.iter().find(|r| r.contains("= 39 cards")).expect("strip");
+    for part in ["▶ RUN 3", "! STUCK 2", "■ ON YOU 3", "· QUEUED 9", "✓ DONE 22", "▲ HEALTH amber: schema faults 8% · press 2"] {
+        assert!(strip.contains(part), "{strip}");
+    }
+}
+
+#[test]
+fn engine_and_watch_share_a_row_at_130_columns() {
+    let rows = page(&flow_app(), 130, 40);
+    row_with(&rows, &["ENGINE ✓ 15:32 · no errors · last release P2-B5 · 3 queued cards held for parents", "│  WATCH ✓ 15:23 · no open alerts"]);
+}
+
+#[test]
+fn memory_line_names_the_gate_the_llm_and_the_agents_at_130_columns() {
+    let rows = page(&flow_app(), 130, 40);
+    row_with(&rows, &["MEMORY ✓ 59% free · workers start above 10% · local LLM asleep · 3 agents use 3.1 GB"]);
+}
+
+#[test]
+fn memory_line_is_amber_only_when_the_gate_is_shut() {
+    let amber = Color::Rgb(0xFF, 0xC8, 0x3D); // theme FLOW_AMBER
+    let shut = app_with_flow(&FLOW_FIXTURE.replace("\"gate_ok\": true", "\"gate_ok\": false"));
+    let (text, fgs) = screen(&shut, &Theme::new(true, true), 130, 40);
+    let at = text.find("MEMORY ▲").map(|b| text[..b].chars().count()).expect("MEMORY line");
+    assert_eq!(fgs[at], amber);
+    let (text, fgs) = screen(&flow_app(), &Theme::new(true, true), 130, 40);
+    let at = text.find("MEMORY ✓").map(|b| text[..b].chars().count()).expect("MEMORY line");
+    assert_ne!(fgs[at], amber);
+}
+
+#[test]
+fn memory_line_is_short_at_80_columns() {
+    let rows = page(&flow_app(), 80, 24);
+    row_with(&rows, &["MEMORY ✓ 59% free · gate 10%"]);
+}
+
+#[test]
+fn memory_line_says_agents_unknown_when_fewer_agents_run_than_cards() {
+    let json = FLOW_FIXTURE.replace("\"agents\": 3,", "\"agents\": 2,");
+    let rows = page(&app_with_flow(&json), 130, 40);
+    row_with(&rows, &["MEMORY", "agents ?"]);
+}
+
+#[test]
+fn mem_line_says_no_data_when_the_file_has_no_system_block() {
+    let rows = page(&app_with_flow(NO_CARDS), 130, 40);
+    row_with(&rows, &["MEMORY ? no system block"]);
+}
+
+#[test]
+fn wire_names_and_chips_at_130x40() {
+    let rows = page(&flow_app(), 130, 40);
+    row_with(&rows, &["queued", "plan", "executor", "reviewer", "done"]);
+    row_with(&rows, &[" P3 ", "[· 7 queued  ■ 2 paused]", "[▶ P3-GATE, P3-FLOW-DATA2]", "[✓ 17 done]"]);
+    row_with(&rows, &[" P2 ", "[· 1 queued  ■ P2-F3 paused]", "[! P2-RENDER, P2-B5 stuck]", "[✓ 3 done]"]);
+    row_with(&rows, &[" LOOP ", "[· 1 queued]", "[✓ 2 done]"]);
+}
+
+#[test]
+fn advisor_detour_sits_under_the_step_it_loops_back_from() {
+    let rows = page(&flow_app(), 130, 40);
+    let names = rows[row_with(&rows, &["queued", "executor"])].clone();
+    let at = names.find("executor").map(|b| names[..b].chars().count()).unwrap();
+    let detour = rows[row_with(&rows, &["↺ advisor detour: ▶ P3-FLOW-DESIGN (Fable, 3m)"])].clone();
+    assert_eq!(detour.find('↺').map(|b| detour[..b].chars().count()), Some(at), "{detour}");
 }
 
 #[test]
 fn table_puts_run_then_stuck_then_on_you_then_queued_at_130x40() {
-    let rows = page(&flow_1533_app(), 130, 40);
+    let rows = page(&flow_app(), 130, 40);
     let run = row_with(&rows, &["▶ run", "P3-GATE"]);
     let stuck = row_with(&rows, &["! stuck", "P2-RENDER"]);
     let owner = row_with(&rows, &["■ on you", "P2-F3"]);
     let queued = row_with(&rows, &["· queued  P3-STATUS"]);
     assert!(run < stuck && stuck < owner && owner < queued, "{rows:?}");
-    assert!(rows[stuck + 1].contains("└ one_page") || rows[stuck + 1].contains("└ sample"), "{rows:?}");
 }
 
 #[test]
-fn queued_chips_sit_in_the_orchestrator_column_at_80x24() {
-    let rows = page(&flow_1533_app(), 80, 24);
-    let names = rows.iter().find(|r| r.contains("orchestrator")).expect("names row");
-    let col = names.find("orchestrator").map(|b| names[..b].chars().count()).unwrap();
-    let queued: Vec<&String> = rows.iter().filter(|r| r.contains("queued]")).collect();
-    assert!(!queued.is_empty(), "{rows:?}");
-    for r in queued {
-        let at = r.find("[·").map(|b| r[..b].chars().count()).unwrap();
-        assert_eq!(at, col, "{r}");
-    }
-}
-
-#[test]
-fn table_rows_stop_at_the_pane_divider_at_200x50() {
-    let rows = page(&flow_1533_app(), 200, 50);
-    let head = row_with(&rows, &["STATE", "CARD"]);
-    // The pane is 56 columns and its divider one more: the divider sits at column 143 of 200.
-    let divider = 143;
-    let last = head + rows[head..].iter().rposition(|r| r.chars().nth(divider) == Some('│')).expect("divider");
-    assert!(last > head, "{rows:?}");
-    for r in &rows[head..=last] {
-        assert_eq!(r.chars().nth(divider), Some('│'), "{r}");
-    }
+fn table_names_the_stage_as_executor_or_you_and_shows_the_profile() {
+    let rows = page(&flow_app(), 130, 40);
+    row_with(&rows, &["STATE", "CARD", "STAGE", "PROFILE", "MODEL", "IN STATE"]);
+    row_with(&rows, &["▶ run", "P3-GATE", "executor", "worker-haiku", "claude-haiku-5-5", "1h 10m", "▲ slow: over 1h"]);
+    row_with(&rows, &["■ on you", "P2-F3", "you", "default", "4d 14h", "paused: resume or archive? ▲ oldest"]);
 }
 
 #[test]
 fn stuck_and_on_you_rows_show_their_cause_and_action() {
-    let rows = page(&flow_1533_app(), 130, 40);
-    row_with(&rows, &["! stuck", "needs orchestrator: triage"]);
+    let rows = page(&flow_app(), 130, 40);
+    row_with(&rows, &["! stuck", "P2-RENDER", "needs orchestrator: triage"]);
     row_with(&rows, &["! stuck", "P2-B5", "needs orchestrator: commit the reviewed patch"]);
-    row_with(&rows, &["■ on you", "P2-F3", "paused: resume or archive?"]);
-    let refused = row_with(&rows, &["· queued  P3-B6", "▲ refused: unacked work in ui.rs"]);
-    assert!(rows[refused].contains("after P3-FLOW-BUILD"), "{rows:?}");
+    row_with(&rows, &["· queued  P3-FLOW-BUILD", "paused by orchestrator · after P3-FLOW-DESIGN +1"]);
 }
 
 #[test]
-fn compact_band_at_80x24_fits_the_page_with_the_queued_line() {
-    let rows = page(&flow_1533_app(), 80, 24);
-    assert_eq!(rows.len(), 24, "{rows:?}");
-    row_with(&rows, &["▲ HEALTH amber: schema faults 8%", "WATCH ✓ 15:23 · no open alerts"]);
-    row_with(&rows, &["▶ run 3", "! stuck 2", "= 39 cards"]);
-    row_with(&rows, &["ENGINE ▲ 15:32 · no errors · P3-B6 release refused · last release P2-B5"]);
-    row_with(&rows, &["orchestrator", "worker", "reviewer", "owner", "advisor", "done"]);
-    row_with(&rows, &["P3 ", "[▶ P3-GATE +1]", "[■ 2]", "[▶ 1]", "[✓ 17]"]);
-    row_with(&rows, &["STATE", "WHY → NEXT"]);
-    row_with(&rows, &["haiku-5-5"]);
-    row_with(&rows, &["└ commit the reviewed patch"]);
-    assert!(!rows.iter().any(|r| r.contains("claude-")), "{rows:?}");
-    row_with(&rows, &["· queued 9 · ▲ P3-B6 release refused · P3-STATUS after P3-GATE · +7 ↓"]);
-    row_with(&rows, &["✓ 22 done · last"]);
-    assert!(rows[23].contains("Tab page"), "{rows:?}");
-}
-
-#[test]
-fn every_size_keeps_the_rows_inside_the_screen_and_the_keys_last() {
-    for (w, h) in [(80u16, 24u16), (100, 30), (130, 40), (160, 48), (200, 50), (240, 60)] {
-        let rows = page(&flow_1533_app(), w, h);
-        assert_eq!(rows.len(), h as usize, "{w}x{h}");
-        assert!(rows[h as usize - 1].contains("Tab page"), "{w}x{h}: {rows:?}");
-        for r in &rows {
-            assert!(r.chars().count() <= w as usize, "{w}x{h}: {r:?}");
-            assert!(!r.contains('—') && !r.contains('–'), "{w}x{h}: {r:?}");
-        }
-        assert!(rows.iter().any(|r| r.contains("= 39 cards")), "{w}x{h}");
-    }
-}
-
-#[test]
-fn wide_band_adds_the_next_column_and_fills_the_wire() {
-    let rows = page(&flow_1533_app(), 200, 50);
-    row_with(&rows, &["STATE", "CARD", "NEXT", "STAGE", "MODEL", "IN STATE"]);
-    row_with(&rows, &["orchestrator", "release", "worker", "receipt", "reviewer", "verdict", "refresh", "ack", "owner", "advisor", "done"]);
+fn needs_you_line_names_each_waiting_card_and_its_wait() {
+    let rows = page(&flow_app(), 130, 40);
+    row_with(&rows, &["■ NEEDS YOU  P2-F3 4d 14h · P3-2.9 1d 22h · P3-E2E-3 1d 22h   (paused: resume or archive?)"]);
 }
 
 #[test]
 fn queued_cards_keep_the_fixed_text_when_there_is_room() {
-    let rows = page(&flow_1533_app(), 130, 40);
+    let rows = page(&flow_app(), 130, 40);
     row_with(&rows, &["· queued  P3-B1", "after P3-GATE, P3-STATUS"]);
-}
-
-#[test]
-fn a_pulse_moves_one_step_per_tick_on_a_lane_with_a_run_card() {
-    let mut app = flow_1533_app();
-    let at = |app: &App| {
-        let rows = page(app, 130, 40);
-        let r = row_with(&rows, &["P3 ", "[▶ P3-GATE"]);
-        rows[r].chars().position(|c| c == '●').expect("dot")
-    };
-    app.tick = 0;
-    let first = at(&app);
-    app.tick = 1;
-    let second = at(&app);
-    assert_ne!(first, second);
 }
 
 #[test]
@@ -502,19 +556,108 @@ fn a_flow_with_no_card_says_no_cards_on_this_board() {
 
 #[test]
 fn a_terminal_below_80_columns_says_its_minimum_size() {
-    let rows = page(&flow_1533_app(), 60, 24);
+    let rows = page(&flow_app(), 60, 24);
     row_with(&rows, &["terminal too small: 80x24 at least"]);
 }
 
 #[test]
-fn the_plan_column_comes_first_and_its_chip_shows_the_round() {
+fn the_plan_column_comes_first_and_its_chip_shows_the_code() {
     let json = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","cards":[{"card":"t_pl1","code":"P3-PEERS","group":"P3","state":"run","wire_stage":"plan","stage":"plan","status":"running","in_stage_minutes":4.0,"round":2,"profile":"worker-haiku","served_model":"claude-haiku-5-5"}],"side":{}}"#;
     let app = app_with_flow(json);
-    row_with(&page(&app, 130, 40), &["plan", "owner", "done"]);
-    row_with(&page(&app, 130, 40), &["P3 ", "[▶ plan 2/3]"]);
-    let narrow = page(&app, 80, 24);
-    row_with(&narrow, &["pl", "owner"]);
-    row_with(&narrow, &["P3 ", "[▶ plan 2/3]"]);
+    row_with(&page(&app, 130, 40), &["queued", "plan", "executor"]);
+    row_with(&page(&app, 130, 40), &["P3 ", "[▶ P3-PEERS]"]);
+    // Below 100 columns the plan chip is a count: its own room is 10 columns.
+    row_with(&page(&app, 80, 24), &["P3 ", "[▶ 1 running]"]);
+}
+
+#[test]
+fn compact_band_at_80x24_fits_the_page_and_abbreviates_the_stages() {
+    let rows = page(&flow_app(), 80, 24);
+    assert_eq!(rows.len(), 24, "{rows:?}");
+    row_with(&rows, &["▶ RUN 3", "= 39 cards"]);
+    row_with(&rows, &["▲ HEALTH amber: schema faults 8%"]);
+    row_with(&rows, &["ENGINE ✓ 15:32 · no errors"]);
+    row_with(&rows, &["WATCH ✓ 15:23 · no open alerts"]);
+    row_with(&rows, &["exe", "rev"]);
+    row_with(&rows, &["P3 ", "[▶ 2 running]"]);
+    row_with(&rows, &["STATE", "WHY → NEXT"]);
+    assert!(!rows.iter().any(|r| r.contains("claude-") || r.contains("PROFILE")), "{rows:?}");
+    assert!(rows[23].contains("Tab page"), "{rows:?}");
+}
+
+#[test]
+fn queued_chips_sit_in_the_queued_column_at_80x24() {
+    let rows = page(&flow_app(), 80, 24);
+    let lane = rows.iter().find(|r| r.starts_with(" LOOP")).expect("LOOP lane");
+    assert_eq!(lane.find("[·").map(|b| lane[..b].chars().count()), Some(7), "{lane}");
+}
+
+#[test]
+fn table_rows_stop_at_the_pane_divider_at_200x50() {
+    let rows = page(&flow_1533_app(), 200, 50);
+    let head = row_with(&rows, &["STATE", "CARD"]);
+    // The pane is 56 columns and its divider one more: the divider sits at column 143 of 200.
+    let divider = 143;
+    let last = head + rows[head..].iter().rposition(|r| r.chars().nth(divider) == Some('│')).expect("divider");
+    assert!(last > head, "{rows:?}");
+    for r in &rows[head..=last] {
+        assert_eq!(r.chars().nth(divider), Some('│'), "{r}");
+    }
+}
+
+#[test]
+fn every_size_keeps_the_rows_inside_the_screen_and_the_keys_last() {
+    for (w, h) in [(80u16, 24u16), (100, 30), (130, 40), (160, 48), (200, 50), (240, 60)] {
+        let rows = page(&flow_app(), w, h);
+        assert_eq!(rows.len(), h as usize, "{w}x{h}");
+        assert!(rows[h as usize - 1].contains("Tab page"), "{w}x{h}: {rows:?}");
+        for r in &rows {
+            assert!(r.chars().count() <= w as usize, "{w}x{h}: {r:?}");
+            assert!(!r.contains('—') && !r.contains('–'), "{w}x{h}: {r:?}");
+        }
+        assert!(rows.iter().any(|r| r.contains("= 39 cards")), "{w}x{h}");
+    }
+}
+
+#[test]
+fn wide_band_adds_the_next_column_and_fills_the_wire() {
+    let rows = page(&flow_app(), 200, 50);
+    row_with(&rows, &["STATE", "CARD", "NEXT", "STAGE", "PROFILE", "MODEL", "IN STATE", "AFTER"]);
+    row_with(&rows, &["queued", "plan", "executor", "reviewer", "done"]);
+}
+
+#[test]
+fn wide_band_shows_next_and_after_columns() {
+    let rows = page(&flow_app(), 160, 48);
+    row_with(&rows, &["STATE", "CARD", "NEXT", "STAGE", "PROFILE", "MODEL", "IN STATE", "AFTER"]);
+    // P3-GATE runs in the executor stage: its next stage is the reviewer.
+    row_with(&rows, &["▶ run", "P3-GATE", "reviewer"]);
+}
+
+#[test]
+fn selected_card_pane_shows_at_200_columns() {
+    let rows = page(&flow_app(), 200, 50);
+    // The first row is selected when the page opens: P3-GATE, with its pane on the same line.
+    row_with(&rows, &["▌▶ run", "P3-GATE"]);
+    // The pane starts at the table header row.
+    row_with(&rows, &["STATE", "CARD", "│P3-GATE  ▶ run"]);
+    row_with(&rows, &["│stage    executor"]);
+    row_with(&rows, &["│lane     P3 apply"]);
+}
+
+#[test]
+fn done_list_key_shows_done_rows_and_the_done_line_says_so() {
+    let mut app = app_with_flow(DONE_ONLY);
+    assert!(!page(&app, 130, 40).iter().any(|r| r.contains("P9-D1")));
+    app.handle_key(key('d'));
+    row_with(&page(&app, 130, 40), &["P9-D1", "invented done card"]);
+}
+
+#[test]
+fn a_pulse_is_not_drawn_on_the_wire() {
+    // The owner's pick is a still picture: no moving dot on any lane.
+    let rows = page(&flow_app(), 130, 40);
+    assert!(!rows.iter().any(|r| r.contains('●')), "{rows:?}");
 }
 
 #[test]
@@ -548,33 +691,6 @@ fn a_table_taller_than_the_screen_scrolls_and_the_strip_stays() {
 }
 
 #[test]
-fn wide_band_shows_next_and_after_columns() {
-    let rows = page(&flow_1533_app(), 160, 48);
-    row_with(&rows, &["STATE", "CARD", "NEXT", "STAGE", "MODEL", "IN STATE", "AFTER"]);
-    // P3-GATE runs in the worker stage: its next stage is the receipt.
-    row_with(&rows, &["▶ run", "P3-GATE", "receipt"]);
-}
-
-#[test]
-fn selected_card_pane_shows_at_200_columns() {
-    let rows = page(&flow_1533_app(), 200, 50);
-    // The first row is selected when the page opens: P3-GATE, with its pane on the same line.
-    row_with(&rows, &["▌▶ run", "P3-GATE"]);
-    // The pane starts at the table header row.
-    row_with(&rows, &["STATE", "CARD", "│P3-GATE  ▶ run"]);
-    row_with(&rows, &["│stage    worker"]);
-    row_with(&rows, &["│lane     P3 apply"]);
-}
-
-#[test]
-fn done_list_key_shows_done_rows_and_the_done_line_says_so() {
-    let mut app = app_with_flow(DONE_ONLY);
-    assert!(!page(&app, 130, 40).iter().any(|r| r.contains("P9-D1")));
-    app.handle_key(key('d'));
-    row_with(&page(&app, 130, 40), &["P9-D1", "invented done card"]);
-}
-
-#[test]
 fn flow_header_marks_a_file_older_than_ten_minutes_as_stale() {
     let mut app = flow_1533_app();
     // The fixture's clock is 15:33 on 2026-11-16 (EST); 14 minutes later the file is stale.
@@ -585,51 +701,21 @@ fn flow_header_marks_a_file_older_than_ten_minutes_as_stale() {
 
 #[test]
 fn a_flow_file_renders_its_states_from_today_s_fields() {
-    // flow_fixture.json predates the state and wire fields: running, owner box and the rest map to states.
+    // flow_fixture.json: 39 cards in the 15:33 state, with states, wire stages and side boxes given.
     let rows = page(&flow_app(), 130, 40);
-    row_with(&rows, &["▶ run 2", "■ on you 1", "· queued 1", "= 4 cards"]);
+    row_with(&rows, &["▶ RUN 3", "! STUCK 2", "■ ON YOU 3", "· QUEUED 9", "= 39 cards"]);
 }
 
-#[test]
-fn mem_line_shows_gate_llm_and_agents_at_130_columns() {
-    let rows = page(&flow_app(), 130, 40);
-    row_with(&rows, &["MEM 25% free ▲ (gate 30%)", "LLM 4.6G loaded", "agents 2 · 3.1G"]);
-    row_with(&rows, &["ENGINE", "last release held: memory"]);
-}
-
-#[test]
-fn mem_line_is_amber_only_when_the_gate_is_shut() {
-    let amber = Color::Rgb(0xFF, 0xC8, 0x3D); // theme FLOW_AMBER
-    let shut = flow_app();
-    let (text, fgs) = screen(&shut, &Theme::new(true, true), 130, 40);
-    let at = text.find("MEM 25% free").map(|b| text[..b].chars().count()).expect("MEM line");
-    assert_eq!(fgs[at], amber);
-    let open = app_with_flow(&FLOW_FIXTURE.replace("\"gate_ok\": false", "\"gate_ok\": true"));
-    let (text, fgs) = screen(&open, &Theme::new(true, true), 130, 40);
-    let at = text.find("MEM 25% free").map(|b| text[..b].chars().count()).expect("MEM line");
-    assert_ne!(fgs[at], amber);
-}
-
-#[test]
-fn mem_line_is_short_at_80_columns() {
-    let rows = page(&flow_app(), 80, 24);
-    row_with(&rows, &["MEM 25% ▲ · LLM 4.6G"]);
-}
-
-#[test]
-fn mem_line_says_no_data_when_the_file_has_no_system_block() {
-    let rows = page(&app_with_flow(NO_CARDS), 130, 40);
-    row_with(&rows, &["MEM ? no system block"]);
-}
 
 #[test]
 #[ignore]
 fn dump_flow_screens() {
     // Evidence: cargo test --release -- --ignored dump_flow_screens
     let sizes = [(80u16, 24u16), (100, 30), (130, 40), (160, 48), (200, 50), (240, 60)];
-    let fixture = flow_1533_app();
+    let mut fixture = flow_app();
+    fixture.now = data::parse_iso("2026-11-16T15:33:47-05:00").unwrap();
     let mut live = flow_app();
-    live.flow_path = PathBuf::from("../runs/loop/t_xxxxxxxx/flow/jobhunter.json");
+    live.flow_path = PathBuf::from("../runs/loop/flow/jobhunter.json");
     live.reload_flow();
     for (name, app) in [("fixture", &fixture), ("live", &live)] {
         for (w, h) in sizes {
