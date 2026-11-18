@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::app::{App, Page};
 use crate::data::{self, threshold, CardState, Flow, FlowCard, Group, Log, Metrics, State};
 use crate::theme::{
-    nearest_256, Theme, FLOW_AMBER as AMBER_C, FLOW_DIM as DIM_C, FLOW_LINE as LINE_C,
+    nearest_256, Theme, FLOW_AMBER as AMBER_C, FLOW_DIM as DIM_C, FLOW_LINE as LINE_C, FLOW_OWNER as OWNER_C,
     FLOW_RUN as RUN_C, FLOW_SEL as SEL_C, FLOW_STUCK as STUCK_C, FLOW_TEXT as TEXT_C,
 };
 
@@ -239,6 +239,19 @@ fn clip(s: &str, max: usize) -> String {
         s.to_string()
     } else {
         format!("{}…", s.chars().take(max - 1).collect::<String>())
+    }
+}
+
+/// Like `clip`, but a cut text ends after a whole word, so a reason never breaks mid-word. One long word is cut hard.
+fn clip_words(s: &str, max: usize) -> String {
+    if s.chars().count() <= max || max == 0 {
+        return clip(s, max);
+    }
+    let head: String = s.chars().take(max - 1).collect();
+    let whole = s.chars().nth(max - 1) == Some(' ');
+    match (whole, head.rfind(' ')) {
+        (false, Some(i)) => format!("{}…", head[..i].trim_end()),
+        _ => format!("{head}…"),
     }
 }
 
@@ -1207,45 +1220,67 @@ fn geom(band: Band, w: usize) -> Geom {
 }
 
 /// The chip of one column in one lane. It shows card codes per state when that fits `room`, else counts.
-/// Returns (text, worst state). Queued and done parts are counts.
+/// When counts do not fit, the lowest-priority labels become bare counts (D1), so the chip keeps its
+/// own column. A chip that still does not fit is cut to `room`. Returns (text, worst state).
 fn chip_text(cells: &[&FlowCard], room: usize) -> Option<(String, String)> {
     let worst = cells.iter().map(|c| c.state.as_str()).min_by_key(|s| state_rank(s))?;
-    let mut with_codes: Vec<String> = Vec::new();
-    let mut counts: Vec<String> = Vec::new();
-    for s in ["queued", "parked", "on_you", "stuck", "run", "done"] {
-        let of: Vec<&FlowCard> = cells.iter().filter(|c| c.state == s).copied().collect();
-        let n = of.len();
-        if n == 0 {
-            continue;
+    // (state, count, codes) of the states present, in chip order.
+    let parts: Vec<(&str, usize, String)> = ["queued", "parked", "on_you", "stuck", "run", "done"]
+        .iter()
+        .filter_map(|s| {
+            let of: Vec<&str> = cells.iter().filter(|c| c.state == *s).map(|c| c.code.as_str()).collect();
+            (!of.is_empty()).then(|| (*s, of.len(), of.join(", ")))
+        })
+        .collect();
+    let with_codes: Vec<String> = parts
+        .iter()
+        .map(|(s, n, codes)| match *s {
+            "run" => format!("{} {codes}", state_mark(s)),
+            "stuck" => format!("{} {codes} stuck", state_mark(s)),
+            "on_you" => format!("{} {codes}", state_mark(s)),
+            _ => format!("{} {n} {}", state_mark(s), count_word(s)),
+        })
+        .collect();
+    let full = format!("[{}]", with_codes.join("  "));
+    if full.chars().count() <= room {
+        return Some((full, worst.to_string()));
+    }
+    // Lowest priority first (done, parked, queued, ...): each one becomes a bare count until the chip fits.
+    let mut demote: Vec<usize> = (0..parts.len()).collect();
+    demote.sort_by_key(|&i| std::cmp::Reverse(state_rank(parts[i].0)));
+    let mut bare = vec![false; parts.len()];
+    for step in 0..parts.len() {
+        if step > 0 {
+            bare[demote[step - 1]] = true;
         }
-        match s {
-            "queued" => {
-                with_codes.push(format!("· {n} queued"));
-                counts.push(format!("· {n} queued"));
-            }
-            "parked" => {
-                with_codes.push(format!("◦ {n} parked"));
-                counts.push(format!("◦ {n} parked"));
-            }
-            "done" => {
-                with_codes.push(format!("✓ {n} done"));
-                counts.push(format!("✓ {n} done"));
-            }
-            _ => {
-                let (word, suffix) = match s {
-                    "on_you" => ("paused", " paused"),
-                    "stuck" => ("stuck", " stuck"),
-                    _ => ("running", ""),
-                };
-                let codes: Vec<&str> = of.iter().map(|c| c.code.as_str()).collect();
-                with_codes.push(format!("{} {}{suffix}", state_mark(s), codes.join(", ")));
-                counts.push(format!("{} {n} {word}", state_mark(s)));
-            }
+        let text: Vec<String> = parts
+            .iter()
+            .enumerate()
+            .map(|(i, (s, n, _))| match bare[i] {
+                true => format!("{} {n}", state_mark(s)),
+                false => format!("{} {n} {}", state_mark(s), count_word(s)),
+            })
+            .collect();
+        let t = format!("[{}]", text.join("  "));
+        if t.chars().count() <= room {
+            return Some((t, worst.to_string()));
         }
     }
-    let full = format!("[{}]", with_codes.join("  "));
-    let text = if full.chars().count() <= room { full } else { format!("[{}]", counts.join("  ")) };
-    Some((text, worst.to_string()))
+    let all: Vec<String> = parts.iter().map(|(s, n, _)| format!("{} {n}", state_mark(s))).collect();
+    let t = format!("[{}]", all.join("  "));
+    Some((t.chars().take(room).collect(), worst.to_string()))
+}
+
+/// The label word of a state in a chip's count.
+fn count_word(s: &str) -> &'static str {
+    match s {
+        "queued" => "queued",
+        "parked" => "parked",
+        "on_you" => "owner queue",
+        "stuck" => "stuck",
+        "run" => "running",
+        _ => "done",
+    }
 }
 
 fn blank(w: usize) -> Vec<(char, Style)> {
@@ -1337,8 +1372,7 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
             fill(&mut line, g.x[k], g.span[k], ch, st);
         }
         for k in 0..5 {
-            let next_empty = k + 1 < 5 && cells[k + 1].is_empty();
-            let room = g.span[k] + usize::from(next_empty && k < 4);
+            let room = g.span[k] + (k + 1..5).take_while(|&j| cells[j].is_empty()).map(|j| g.span[j]).sum::<usize>() * usize::from(k < 4);
             if let Some((text, worst)) = chip_text(&cells[k], room) {
                 put(&mut line, g.x[k], &text, state_colour(t, &worst));
             }
@@ -1367,8 +1401,8 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
     let mut lg = vec![Span::styled(format!(" lanes: {}", legend.join(" · ")), t.dim())];
     if band != Band::Compact {
         lg.push(Span::styled("      ", t.dim()));
-        lg.push(Span::styled("■", paint(t, AMBER_C)));
-        let text = if w < 120 { " amber = waits on you" } else { " amber = waits on you, shown at the step where it stopped" };
+        lg.push(Span::styled("◆", paint(t, OWNER_C)));
+        let text = if w < 120 { " owner queue = waits on you" } else { " owner queue = waits on you, shown where it stopped" };
         lg.push(Span::styled(text, t.dim()));
     }
     out.push(Line::from(lg));
@@ -1381,13 +1415,13 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
 fn needs_line(cards: &[&FlowCard], narrow: bool, t: &Theme) -> Line<'static> {
     let mut you: Vec<&FlowCard> = cards.iter().filter(|c| c.state == "on_you").copied().collect();
     if you.is_empty() {
-        return Line::from(Span::styled(" ✓ NEEDS YOU none", t.dim()));
+        return Line::from(Span::styled(" ✓ Owner queue none", t.dim()));
     }
     you.sort_by(|a, b| minutes(b).total_cmp(&minutes(a)));
     let list: Vec<String> = you.iter().map(|c| format!("{} {}", c.code, age_text(c.minutes_in_stage))).collect();
     let reason = if narrow { "" } else { "   (paused: resume or archive?)" };
     Line::from(vec![
-        Span::styled(" ■ NEEDS YOU", paint(t, AMBER_C).add_modifier(Modifier::BOLD)),
+        Span::styled(" ◆ Owner queue", paint(t, OWNER_C).add_modifier(Modifier::BOLD)),
         Span::styled(format!("  {}{reason}", list.join(" · ")), t.text()),
     ])
 }
@@ -1395,18 +1429,19 @@ fn needs_line(cards: &[&FlowCard], narrow: bool, t: &Theme) -> Line<'static> {
 /// Table grid (section 4): width and gap of each column after the mark. WHY takes the rest.
 fn grid(band: Band) -> Vec<(usize, usize)> {
     match band {
-        Band::Compact => vec![(8, 1), (14, 1), (8, 1), (10, 1), (8, 1)],
-        Band::Standard => vec![(8, 2), (14, 2), (8, 2), (15, 2), (17, 1), (8, 2)],
-        Band::Wide => vec![(8, 2), (14, 2), (9, 2), (9, 2), (15, 1), (17, 1), (8, 2), (17, 1)],
+        Band::Compact => vec![(13, 1), (14, 1), (8, 1), (10, 1), (8, 1)],
+        // Gaps of 1 keep the WHY column wide enough for a whole reason at 100 columns.
+        Band::Standard => vec![(13, 1), (14, 1), (8, 1), (15, 1), (17, 1), (8, 1)],
+        Band::Wide => vec![(13, 2), (14, 2), (9, 2), (9, 2), (15, 1), (17, 1), (8, 2), (17, 1)],
     }
 }
 
 /// The table's column names, in grid order. WHY follows them.
 fn header_names(band: Band) -> Vec<&'static str> {
     match band {
-        Band::Compact => vec!["STATE", "CARD", "STAGE", "MODEL", "IN STATE"],
-        Band::Standard => vec!["STATE", "CARD", "STAGE", "PROFILE", "MODEL", "IN STATE"],
-        Band::Wide => vec!["STATE", "CARD", "NEXT", "STAGE", "PROFILE", "MODEL", "IN STATE", "AFTER"],
+        Band::Compact => vec!["State", "Card", "Stage", "Model", "In state"],
+        Band::Standard => vec!["State", "Card", "Stage", "Profile", "Model", "In state"],
+        Band::Wide => vec!["State", "Card", "Next", "Stage", "Profile", "Model", "In state", "After"],
     }
 }
 
@@ -1429,7 +1464,7 @@ fn table_row(band: Band, cells: Vec<(String, Style)>, why: (String, Style), sel:
 
 fn table_header(band: Band, w: usize, t: &Theme) -> Line<'static> {
     let cells: Vec<(String, Style)> = header_names(band).iter().map(|n| (n.to_string(), t.dim())).collect();
-    let why = if band == Band::Compact || w < 120 { "WHY → NEXT" } else { "WHY, AND WHAT IS NEXT" };
+    let why = if band == Band::Compact || w < 120 { "Why → next" } else { "Why, and what is next" };
     table_row(band, cells, (why.to_string(), t.dim()), false, t)
 }
 
@@ -1566,6 +1601,7 @@ fn card_lines(c: &FlowCard, band: Band, w: usize, sel: bool, oldest: bool, done:
     let bold = matches!(c.state.as_str(), "stuck" | "on_you");
     let emph = |s: Style| if bold { s.add_modifier(Modifier::BOLD) } else { s };
     let (why, action) = why_cell(c, why_w, done, oldest);
+    let why = clip_words(&why, why_w);
     let mut cells = vec![
         (format!("{} {}", state_mark(&c.state), state_word(&c.state)), emph(state_colour(t, &c.state))),
         (c.code.clone(), emph(t.text())),
@@ -1802,7 +1838,7 @@ fn flow_page(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize, h
         top.push(Line::from(Span::styled("Last reload failed. Showing the last good read.", paint(t, AMBER_C))));
     }
     top.push(Line::from("")); // the row under the tabs
-    top.extend(strip_lines(flow, cards, app, t, w).into_iter().map(lead));
+    top.extend(strip_lines(flow, cards, app, t, w.saturating_sub(1)).into_iter().map(lead));
     if w >= 120 {
         top.push(lead(join(vec![engine_spans(flow, w < 100, t), watch_spans(&flow.watch, t)], "  │  ", t)));
     } else {
@@ -1907,7 +1943,7 @@ fn state_mark(s: &str) -> &'static str {
     match s {
         "run" => "▶",
         "stuck" => "!",
-        "on_you" => "■",
+        "on_you" => "◆",
         "queued" => "·",
         "parked" => "◦",
         "done" => "✓",
@@ -1919,7 +1955,7 @@ fn state_word(s: &str) -> &'static str {
     match s {
         "run" => "run",
         "stuck" => "stuck",
-        "on_you" => "on you",
+        "on_you" => "owner queue",
         "queued" => "queued",
         "parked" => "parked",
         "done" => "done",
@@ -1955,7 +1991,7 @@ fn state_colour(t: &Theme, s: &str) -> Style {
     match s {
         "run" => paint(t, RUN_C),
         "stuck" => paint(t, STUCK_C),
-        "on_you" => paint(t, AMBER_C),
+        "on_you" => paint(t, OWNER_C),
         "done" => paint(t, DIM_C),
         _ => paint(t, TEXT_C),
     }
@@ -2058,7 +2094,7 @@ fn health_spans(flow: &Flow, app: &App, t: &Theme) -> Vec<Span<'static>> {
         }
     };
     match state.as_str() {
-        "green" => vec![Span::styled("✓ HEALTH green", t.dim())],
+        "green" => vec![Span::styled("✓ Health green", t.dim())],
         "amber" | "red" => {
             let (mark, style) = if state == "amber" {
                 ("▲", paint(t, AMBER_C))
@@ -2066,22 +2102,22 @@ fn health_spans(flow: &Flow, app: &App, t: &Theme) -> Vec<Span<'static>> {
                 ("✕", paint(t, STUCK_C))
             };
             let why = if cause.is_empty() { state.clone() } else { format!("{state}: {cause}") };
-            vec![Span::styled(format!("{mark} HEALTH {why} · press 2"), style)]
+            vec![Span::styled(format!("{mark} Health {why} · press 2"), style)]
         }
-        _ => vec![Span::styled("? HEALTH no data · press 2", t.dim())],
+        _ => vec![Span::styled("? Health no data · press 2", t.dim())],
     }
 }
 
 fn watch_spans(w: &Log, t: &Theme) -> Vec<Span<'static>> {
     let Some(time) = w.last_run.as_deref() else {
-        return vec![Span::styled("WATCH ? no data", t.dim())];
+        return vec![Span::styled("Watch ? no data", t.dim())];
     };
     match w.alerts.first() {
         Some(first) => vec![Span::styled(
-            format!("WATCH ▲ {} · {} open alerts: {first}", clock(time), w.alerts.len()),
+            format!("Watch ▲ {} · {} open alerts: {first}", clock(time), w.alerts.len()),
             paint(t, AMBER_C),
         )],
-        None => vec![Span::styled(format!("WATCH ✓ {} · no open alerts", clock(time)), t.text())],
+        None => vec![Span::styled(format!("Watch ✓ {} · no open alerts", clock(time)), t.text())],
     }
 }
 
@@ -2089,7 +2125,7 @@ fn watch_spans(w: &Log, t: &Theme) -> Vec<Span<'static>> {
 fn engine_spans(flow: &Flow, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
     let e = &flow.engine;
     let Some(time) = e.last_cycle.as_deref().or(e.last_run.as_deref()) else {
-        return vec![Span::styled("ENGINE ? no cycle recorded", t.dim())];
+        return vec![Span::styled("Engine ? no cycle recorded", t.dim())];
     };
     let bad_status = e.status.as_deref().is_some_and(|s| s != "ok");
     let (mark, style) = if !e.refused.is_empty() {
@@ -2116,7 +2152,7 @@ fn engine_spans(flow: &Flow, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
         };
     }
     vec![
-        Span::styled(format!("ENGINE {mark} {}", clock(time)), style),
+        Span::styled(format!("Engine {mark} {}", clock(time)), style),
         Span::styled(rest, t.text()),
     ]
 }
@@ -2125,7 +2161,7 @@ fn engine_spans(flow: &Flow, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
 /// Agents show `agents ?` when fewer agents run than cards are in the run state.
 fn mem_spans(flow: &Flow, running: usize, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
     let Some(s) = flow.system.as_ref() else {
-        return vec![Span::styled("MEMORY ? no system block", t.dim())];
+        return vec![Span::styled("Memory ? no system block", t.dim())];
     };
     let (mark, style) = match s.gate_ok {
         Some(false) => ("▲", paint(t, AMBER_C)),
@@ -2153,11 +2189,11 @@ fn mem_spans(flow: &Flow, running: usize, narrow: bool, t: &Theme) -> Vec<Span<'
         (Some(n), None, _) => format!("{n} agents"),
         (None, _, _) => "agents ?".to_string(),
     };
-    vec![Span::styled(format!("MEMORY {mark} {free}{gate} · {llm} · {agents}"), style)]
+    vec![Span::styled(format!("Memory {mark} {free}{gate} · {llm} · {agents}"), style)]
 }
 
 /// The strip's counts: `▶ RUN 3`, `! STUCK 2`, and so on. Zero counts are dim.
-fn count_spans(cards: &[&FlowCard], sep: &'static str, t: &Theme) -> Vec<Span<'static>> {
+fn count_spans(cards: &[&FlowCard], sep: &'static str, total: bool, t: &Theme) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     for s in ["run", "stuck", "on_you", "queued", "parked", "done"] {
         let n = cards.iter().filter(|c| c.state == s).count();
@@ -2169,30 +2205,33 @@ fn count_spans(cards: &[&FlowCard], sep: &'static str, t: &Theme) -> Vec<Span<'s
             spans.push(Span::raw(sep));
         }
         let word = match s {
-            "run" => "RUN",
-            "stuck" => "STUCK",
-            "on_you" => "ON YOU",
-            "queued" => "QUEUED",
-            "parked" => "PARKED",
-            _ => "DONE",
+            "run" => "Run",
+            "stuck" => "Stuck",
+            "on_you" => "Owner queue",
+            "queued" => "Queued",
+            "parked" => "Parked",
+            _ => "Done",
         };
         spans.push(Span::styled(format!("{} {word} {n}", state_mark(s)), style));
     }
-    spans.push(Span::styled(format!("{sep}= {} cards", cards.len()), t.dim()));
+    if total {
+        spans.push(Span::styled(format!("{sep}= {} cards", cards.len()), t.dim()));
+    }
     spans
 }
 
 /// The strip: counts, then HEALTH. Four spaces between parts when they fit, else two, else HEALTH on its own row.
 fn strip_lines(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize) -> Vec<Line<'static>> {
     for sep in ["    ", "  "] {
-        let line = join(vec![count_spans(cards, sep, t), health_spans(flow, app, t)], sep, t);
+        let line = join(vec![count_spans(cards, sep, true, t), health_spans(flow, app, t)], sep, t);
         if line.width() <= w {
             return vec![line];
         }
     }
+    // Too narrow for the total on the count row: the total moves to the health row.
     vec![
-        join(vec![count_spans(cards, "  ", t)], "", t),
-        join(vec![health_spans(flow, app, t)], "", t),
+        join(vec![count_spans(cards, "  ", false, t)], "", t),
+        join(vec![health_spans(flow, app, t), vec![Span::styled(format!("  = {} cards", cards.len()), t.dim())]], "", t),
     ]
 }
 

@@ -15,7 +15,8 @@ pub const DANGER: (u8, u8, u8) = (0xE0, 0x70, 0x70);
 // Flow page colours (docs/design/loopview-flow.md, section 9). Only the Flow page uses these.
 pub const FLOW_RUN: (u8, u8, u8) = (0x5F, 0xD7, 0xD7);
 pub const FLOW_STUCK: (u8, u8, u8) = (0xFF, 0x5A, 0x5A);
-pub const FLOW_AMBER: (u8, u8, u8) = (0xFF, 0xC8, 0x3D);
+pub const FLOW_AMBER: (u8, u8, u8) = (0xFF, 0xC8, 0x3D); // health level only
+pub const FLOW_OWNER: (u8, u8, u8) = (0xB4, 0x8C, 0xFF); // the owner queue marker (◆), never a health colour
 pub const FLOW_TEXT: (u8, u8, u8) = (0xD4, 0xD7, 0xDC);
 pub const FLOW_DIM: (u8, u8, u8) = (0xC3, 0xC8, 0xD0);
 pub const FLOW_LINE: (u8, u8, u8) = (0x98, 0xA1, 0xAD);
