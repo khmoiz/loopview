@@ -301,6 +301,10 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Constraint::Length(1),
     ])
     .areas(area);
+    let local = local_lines(app.flow.as_ref(), t);
+    let [body, local_area] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(local.len() as u16)]).areas(body);
+    f.render_widget(Paragraph::new(local), local_area);
     let overall = Line::from(vec![
         Span::styled("Overall  ", t.dim()),
         state_span(app.metrics.overall, t),
@@ -1847,6 +1851,7 @@ fn flow_page(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize, h
     }
     let running = cards.iter().filter(|c| c.state == "run").count();
     top.push(lead(join(vec![mem_spans(flow, running, w < 100, t)], "", t)));
+    top.push(lead(join(vec![local_spans(flow, w < 100, t)], "", t)));
     top.push(Line::from(""));
     if cards.is_empty() {
         top.push(Line::from(Span::styled("no cards on this board", t.dim())));
@@ -2157,7 +2162,7 @@ fn engine_spans(flow: &Flow, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
     ]
 }
 
-/// The MEMORY line: the gate, the local LLM and the agents. Amber when the memory gate is shut.
+/// The MEMORY line: the gate and the agents. Amber when the memory gate is shut. The local model has its own line.
 /// Agents show `agents ?` when fewer agents run than cards are in the run state.
 fn mem_spans(flow: &Flow, running: usize, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
     let Some(s) = flow.system.as_ref() else {
@@ -2174,14 +2179,6 @@ fn mem_spans(flow: &Flow, running: usize, narrow: bool, t: &Theme) -> Vec<Span<'
         (Some(g), false) => format!(" · workers start above {g:.0}%"),
         (None, _) => String::new(),
     };
-    let llm = match (s.llm_loaded, narrow) {
-        (Some(true), false) => "local LLM loaded",
-        (Some(false), false) => "local LLM asleep",
-        (None, false) => "local LLM ?",
-        (Some(true), true) => "LLM loaded",
-        (Some(false), true) => "LLM asleep",
-        (None, true) => "LLM ?",
-    };
     let agents = match (s.agents, s.agents_rss_gb, narrow) {
         (Some(n), _, _) if (n as usize) < running => "agents ?".to_string(),
         (Some(n), Some(gb), true) => format!("{n} agents {gb:.1}G"),
@@ -2189,7 +2186,64 @@ fn mem_spans(flow: &Flow, running: usize, narrow: bool, t: &Theme) -> Vec<Span<'
         (Some(n), None, _) => format!("{n} agents"),
         (None, _, _) => "agents ?".to_string(),
     };
-    vec![Span::styled(format!("Memory {mark} {free}{gate} · {llm} · {agents}"), style)]
+    vec![Span::styled(format!("Memory {mark} {free}{gate} · {agents}"), style)]
+}
+
+/// The local model as three texts: the model with its state, the gate with its held calls, Hindsight.
+/// A port that does not answer reads down. Held calls read ? until the gate publishes a count.
+fn local_parts(s: &data::System) -> [String; 3] {
+    let up = |b: Option<bool>| match b {
+        Some(true) => "up",
+        Some(false) => "down",
+        None => "?",
+    };
+    let port = |p: Option<u64>| p.map_or_else(String::new, |p| format!(" :{p}"));
+    let model = match (&s.model_alias, s.model_state.as_deref()) {
+        (Some(alias), Some(state)) if state != "down" => format!("{alias}{} {state}", port(s.model_port)),
+        (_, state) => format!("model{} {}", port(s.model_port), state.unwrap_or("?")),
+    };
+    let held = s.gate_held.map_or("?".to_string(), |n| n.to_string());
+    let gate = format!("gate{} {} · held {held}", port(s.gate_port), up(s.gate_up));
+    let hindsight = format!("Hindsight{} {}", port(s.hindsight_port), up(s.hindsight_up));
+    [model, gate, hindsight]
+}
+
+/// The Local model line of the Flow status block. Red when more than one llama-server runs (owner rule: one local
+/// model only).
+fn local_spans(flow: &Flow, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
+    let Some(s) = flow.system.as_ref() else {
+        return vec![Span::styled("Local model ? no system block", t.dim())];
+    };
+    let [model, gate, hindsight] = local_parts(s);
+    let mut spans = vec![Span::styled(format!("Local {model} · {gate} · {hindsight}"), t.text())];
+    if let Some(n) = s.llm_count.filter(|n| *n > 1) {
+        let tail = if narrow {
+            format!(" · ▲ {n} llama-servers")
+        } else {
+            format!(" · ▲ {n} llama-servers, one local model only")
+        };
+        spans.push(Span::styled(tail, t.state(State::Red)));
+    }
+    spans
+}
+
+/// The Health page's local model rows: the model, the gate, Hindsight and the llama-server count with its flag.
+fn local_lines(flow: Option<&Flow>, t: &Theme) -> Vec<Line<'static>> {
+    let Some(s) = flow.and_then(|f| f.system.as_ref()) else {
+        return vec![Line::styled("Local model ? no system block", t.dim())];
+    };
+    let [model, gate, hindsight] = local_parts(s);
+    let count = s.llm_count.map_or("?".to_string(), |n| n.to_string());
+    let mut procs = vec![Span::styled(format!("llama-servers {count}"), t.text())];
+    if s.llm_count.is_some_and(|n| n > 1) {
+        procs.push(Span::styled(" · ▲ one local model only", t.state(State::Red)));
+    }
+    vec![
+        Line::styled(format!("Local model  {model}"), t.text()),
+        Line::styled(gate, t.text()),
+        Line::styled(hindsight, t.text()),
+        Line::from(procs),
+    ]
 }
 
 /// The strip's counts: `▶ RUN 3`, `! STUCK 2`, and so on. Zero counts are dim.

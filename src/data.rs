@@ -323,6 +323,7 @@ pub struct Flow {
 }
 
 /// The memory gate, the local LLM and the Hermes agents, as loop/flow.py read them. A null field is None.
+/// The local model fields (alias, state, gate, Hindsight) are absent in older flow files and read as None.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct System {
     pub mem_free_pct: Option<f64>,
@@ -330,8 +331,17 @@ pub struct System {
     pub gate_ok: Option<bool>,
     pub llm_rss_gb: Option<f64>,
     pub llm_loaded: Option<bool>,
+    pub llm_count: Option<u64>,
     pub agents: Option<u64>,
     pub agents_rss_gb: Option<f64>,
+    pub model_alias: Option<String>,
+    pub model_port: Option<u64>,
+    pub model_state: Option<String>,
+    pub gate_port: Option<u64>,
+    pub gate_up: Option<bool>,
+    pub gate_held: Option<u64>,
+    pub hindsight_port: Option<u64>,
+    pub hindsight_up: Option<bool>,
 }
 
 impl Flow {
@@ -480,14 +490,25 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
 }
 
 fn system_of(v: &Value) -> System {
+    let text = |key: &str| v.get(key).and_then(Value::as_str).map(String::from);
+    let flag = |key: &str| v.get(key).and_then(Value::as_bool);
     System {
         mem_free_pct: num(v, "mem_free_pct"),
         gate_threshold_pct: num(v, "gate_threshold_pct"),
-        gate_ok: v.get("gate_ok").and_then(Value::as_bool),
+        gate_ok: flag("gate_ok"),
         llm_rss_gb: num(v, "llm_rss_gb"),
-        llm_loaded: v.get("llm_loaded").and_then(Value::as_bool),
+        llm_loaded: flag("llm_loaded"),
+        llm_count: uint(v, "llm_count"),
         agents: uint(v, "agents"),
         agents_rss_gb: num(v, "agents_rss_gb"),
+        model_alias: text("model_alias"),
+        model_port: uint(v, "model_port"),
+        model_state: text("model_state"),
+        gate_port: uint(v, "gate_port"),
+        gate_up: flag("gate_up"),
+        gate_held: uint(v, "gate_held"),
+        hindsight_port: uint(v, "hindsight_port"),
+        hindsight_up: flag("hindsight_up"),
     }
 }
 

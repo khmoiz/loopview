@@ -14,7 +14,7 @@
     },
     "watch": {"last_run": "2026-11-16T15:23:00-05:00", "last_events": ["watch: no alerts"], "alerts": []}
   },
-  "system": {"mem_free_pct": 59, "gate_threshold_pct": 10, "gate_ok": true, "mem_total_gb": 16.0, "swap_used_gb": 5.78, "llm_rss_gb": 0.0, "llm_loaded": false, "agents": 3, "agents_rss_gb": 3.1, "desktop_rss_gb": 0.5},
+  "system": {"mem_free_pct": 59, "gate_threshold_pct": 10, "gate_ok": true, "mem_total_gb": 16.0, "swap_used_gb": 5.78, "llm_rss_gb": 0.0, "llm_loaded": false, "llm_count": 1, "agents": 3, "agents_rss_gb": 3.1, "desktop_rss_gb": 0.5, "model_alias": "qwen3-8b", "model_port": 8092, "model_state": "asleep", "gate_port": 8090, "gate_up": true, "gate_held": null, "hindsight_port": 9177, "hindsight_up": true},
   "groups": {"LOOP": 3, "P2": 7, "P3": 29},
   "cards": [
     {"card": "t_v3b_01", "code": "P3-GATE", "title": "P3-GATE [dev] invented gate card", "group": "P3", "status": "running", "stage": "worker", "wire_stage": "worker", "state": "run", "action": "execute", "reason": "invented run", "next_action": "", "profile": "worker-haiku", "served_model": "claude-haiku-5-5", "model_source": "span", "in_stage_minutes": 70.0, "parents": []},

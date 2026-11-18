@@ -119,6 +119,13 @@ fn with(edit: impl FnOnce(&mut serde_json::Value)) -> String {
     v.to_string()
 }
 
+/// The invented flow fixture with an edit applied to its JSON.
+fn flow_json(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(FLOW_FIXTURE).unwrap();
+    edit(&mut v);
+    v.to_string()
+}
+
 #[test]
 fn failures_page_shows_schema_faults_as_invalid_of_entries_with_rate() {
     let text = with(|v| {
@@ -406,7 +413,10 @@ fn squash(s: &str) -> String {
 #[test]
 fn v3b_mock_matches_the_130x40_render_of_the_fixture() {
     let mock = include_str!("../../runs/loop/closing/owner-split/owner-v3b.txt");
-    let want: Vec<String> = mock.lines().map(relabel_v3b).collect();
+    let mut want: Vec<String> = mock.lines().map(relabel_v3b).collect();
+    // The Local model line (owner 2026-11-17, card t_xxxxxxxx) sits under the MEMORY line: one row more than the mock.
+    want.insert(6, "Local qwen3-8b :8092 asleep · gate :8090 up · held ? · Hindsight :9177 up".to_string());
+    want.remove(39); // at 40 rows the table gives up the blank line above the keys line
     let mut app = flow_app();
     app.now = data::parse_iso("2026-11-16T15:33:47-05:00").unwrap(); // five seconds after the snapshot: live
     let rows = page(&app, 130, 40);
@@ -521,9 +531,42 @@ fn engine_and_watch_share_a_row_at_130_columns() {
 }
 
 #[test]
-fn memory_line_names_the_gate_the_llm_and_the_agents_at_130_columns() {
+fn memory_line_names_the_gate_and_the_agents_at_130_columns() {
     let rows = page(&flow_app(), 130, 40);
-    row_with(&rows, &["Memory ✓ 59% free · workers start above 10% · local LLM asleep · 3 agents use 3.1 GB"]);
+    row_with(&rows, &["Memory ✓ 59% free · workers start above 10% · 3 agents use 3.1 GB"]);
+}
+
+#[test]
+fn local_line_names_the_model_gate_and_hindsight_at_130_columns() {
+    let rows = page(&flow_app(), 130, 40);
+    row_with(&rows, &["Local qwen3-8b :8092 asleep · gate :8090 up · held ? · Hindsight :9177 up"]);
+}
+
+#[test]
+fn two_llama_servers_show_the_red_flag_on_the_flow_line_and_on_health() {
+    let json = flow_json(|v| v["system"]["llm_count"] = serde_json::json!(2));
+    let mut app = app_with_flow(&json);
+    let rows = page(&app, 130, 40);
+    row_with(&rows, &["▲ 2 llama-servers, one local model only"]);
+    let red = Theme::new(true, true).state(data::State::Red).fg.expect("red");
+    let (text, fgs) = screen(&app, &Theme::new(true, true), 130, 40);
+    let at = text.find("▲ 2 llama-servers").map(|b| text[..b].chars().count()).expect("flag");
+    assert_eq!(fgs[at], red);
+    app.page = Page::Health;
+    let (text, _) = screen(&app, &Theme::new(true, false), 130, 40);
+    assert!(text.contains("one local model only"), "{text}");
+}
+
+#[test]
+fn one_llama_server_shows_no_red_flag_and_health_has_the_model_rows() {
+    let mut app = flow_app();
+    let (text, _) = screen(&app, &Theme::new(true, false), 130, 40);
+    assert!(!text.contains("one local model only"), "{text}");
+    app.page = Page::Health;
+    let (text, _) = screen(&app, &Theme::new(true, false), 130, 40);
+    assert!(text.contains("Local model") && text.contains("qwen3-8b :8092 asleep"), "{text}");
+    assert!(text.contains("gate :8090 up") && text.contains("Hindsight :9177 up"), "{text}");
+    assert!(!text.contains("one local model only"), "{text}");
 }
 
 #[test]
