@@ -323,7 +323,6 @@ pub struct Flow {
 }
 
 /// The memory gate, the local LLM and the Hermes agents, as loop/flow.py read them. A null field is None.
-/// The local model fields (alias, state, gate, Hindsight) are absent in older flow files and read as None.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct System {
     pub mem_free_pct: Option<f64>,
@@ -331,17 +330,8 @@ pub struct System {
     pub gate_ok: Option<bool>,
     pub llm_rss_gb: Option<f64>,
     pub llm_loaded: Option<bool>,
-    pub llm_count: Option<u64>,
     pub agents: Option<u64>,
     pub agents_rss_gb: Option<f64>,
-    pub model_alias: Option<String>,
-    pub model_port: Option<u64>,
-    pub model_state: Option<String>,
-    pub gate_port: Option<u64>,
-    pub gate_up: Option<bool>,
-    pub gate_held: Option<u64>,
-    pub hindsight_port: Option<u64>,
-    pub hindsight_up: Option<bool>,
 }
 
 impl Flow {
@@ -359,7 +349,7 @@ impl Flow {
     }
 }
 
-const STATES: [&str; 6] = ["run", "stuck", "on_you", "queued", "parked", "done"];
+pub const STATES: [&str; 6] = ["run", "stuck", "on_you", "queued", "parked", "done"];
 
 /// The state of a card: the file's `state` when it is one of the five, else worked out from
 /// today's fields (`stage`, `status`, the owner box). Queued is the fallback for the rest.
@@ -490,7 +480,6 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
 }
 
 fn system_of(v: &Value) -> System {
-    let text = |key: &str| v.get(key).and_then(Value::as_str).map(String::from);
     let flag = |key: &str| v.get(key).and_then(Value::as_bool);
     System {
         mem_free_pct: num(v, "mem_free_pct"),
@@ -498,17 +487,8 @@ fn system_of(v: &Value) -> System {
         gate_ok: flag("gate_ok"),
         llm_rss_gb: num(v, "llm_rss_gb"),
         llm_loaded: flag("llm_loaded"),
-        llm_count: uint(v, "llm_count"),
         agents: uint(v, "agents"),
         agents_rss_gb: num(v, "agents_rss_gb"),
-        model_alias: text("model_alias"),
-        model_port: uint(v, "model_port"),
-        model_state: text("model_state"),
-        gate_port: uint(v, "gate_port"),
-        gate_up: flag("gate_up"),
-        gate_held: uint(v, "gate_held"),
-        hindsight_port: uint(v, "hindsight_port"),
-        hindsight_up: flag("hindsight_up"),
     }
 }
 
@@ -529,6 +509,22 @@ pub fn load_flow(path: &Path) -> Result<Flow, String> {
 /// The flow file for a board (the loop instance): runs/loop/flow/<board>.json.
 pub fn flow_file(board: &str) -> PathBuf {
     PathBuf::from("runs/loop/flow").join(format!("{board}.json"))
+}
+
+/// Where the viewer appends a failed reload, one line each. Relative to the repo, like the flow file.
+pub fn log_file() -> PathBuf {
+    PathBuf::from("runs/loop/flow/loopview.log")
+}
+
+/// Appends one line to the log. A write that fails is dropped: the log must never stop or print on the viewer.
+pub fn append_log(path: &Path, when: i64, msg: &str) {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{when} {}", msg.replace('\n', " "));
+    }
 }
 
 /// When a file was last written. None when it cannot be read: the viewer then treats it as unchanged.

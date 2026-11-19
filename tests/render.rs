@@ -5,7 +5,8 @@ use loopview::app::{App, Page};
 use loopview::data;
 use loopview::theme::{self, Theme};
 use loopview::ui;
-use ratatui::backend::TestBackend;
+use ratatui::backend::{Backend, TestBackend};
+use ratatui::buffer::Cell;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Color, Modifier};
 use ratatui::Terminal;
@@ -413,10 +414,11 @@ fn squash(s: &str) -> String {
 #[test]
 fn v3b_mock_matches_the_130x40_render_of_the_fixture() {
     let mock = include_str!("../../runs/loop/closing/owner-split/owner-v3b.txt");
+    // The Local model line is retired (owner 2026-11-18). At 40 rows the table gives up the blank line above the keys line.
     let mut want: Vec<String> = mock.lines().map(relabel_v3b).collect();
-    // The Local model line (owner 2026-11-17, card t_xxxxxxxx) sits under the MEMORY line: one row more than the mock.
-    want.insert(6, "Local qwen3-8b :8092 asleep · gate :8090 up · held ? · Hindsight :9177 up".to_string());
     want.remove(39); // at 40 rows the table gives up the blank line above the keys line
+    // The selected card's full Why sits under the table (one detail line, the blank row of the mock).
+    want[37] = "Why: ▲ slow: over 1h".to_string();
     let mut app = flow_app();
     app.now = data::parse_iso("2026-11-16T15:33:47-05:00").unwrap(); // five seconds after the snapshot: live
     let rows = page(&app, 130, 40);
@@ -537,36 +539,97 @@ fn memory_line_names_the_gate_and_the_agents_at_130_columns() {
 }
 
 #[test]
-fn local_line_names_the_model_gate_and_hindsight_at_130_columns() {
-    let rows = page(&flow_app(), 130, 40);
-    row_with(&rows, &["Local qwen3-8b :8092 asleep · gate :8090 up · held ? · Hindsight :9177 up"]);
-}
-
-#[test]
-fn two_llama_servers_show_the_red_flag_on_the_flow_line_and_on_health() {
-    let json = flow_json(|v| v["system"]["llm_count"] = serde_json::json!(2));
-    let mut app = app_with_flow(&json);
-    let rows = page(&app, 130, 40);
-    row_with(&rows, &["▲ 2 llama-servers, one local model only"]);
-    let red = Theme::new(true, true).state(data::State::Red).fg.expect("red");
-    let (text, fgs) = screen(&app, &Theme::new(true, true), 130, 40);
-    let at = text.find("▲ 2 llama-servers").map(|b| text[..b].chars().count()).expect("flag");
-    assert_eq!(fgs[at], red);
-    app.page = Page::Health;
-    let (text, _) = screen(&app, &Theme::new(true, false), 130, 40);
-    assert!(text.contains("one local model only"), "{text}");
-}
-
-#[test]
-fn one_llama_server_shows_no_red_flag_and_health_has_the_model_rows() {
+fn the_flow_page_and_health_page_have_no_local_model_or_hindsight_lines() {
+    // Owner 2026-11-18: the local model, its gate and Hindsight are retired.
     let mut app = flow_app();
     let (text, _) = screen(&app, &Theme::new(true, false), 130, 40);
-    assert!(!text.contains("one local model only"), "{text}");
+    assert!(!text.contains("Local") && !text.contains("Hindsight") && !text.contains(":8092"), "{text}");
     app.page = Page::Health;
     let (text, _) = screen(&app, &Theme::new(true, false), 130, 40);
-    assert!(text.contains("Local model") && text.contains("qwen3-8b :8092 asleep"), "{text}");
-    assert!(text.contains("gate :8090 up") && text.contains("Hindsight :9177 up"), "{text}");
-    assert!(!text.contains("one local model only"), "{text}");
+    assert!(!text.contains("Local model") && !text.contains("llama-servers") && !text.contains("Hindsight"), "{text}");
+    assert!(text.contains("Overall"), "{text}");
+}
+
+/// A flow with one stuck card whose reason is over 130 characters (invented words).
+fn long_why_app() -> App {
+    let reason = "invented why word ".repeat(9)[..150].trim_end().to_string();
+    let json = flow_json(|v| {
+        let mut card = v["cards"][0].clone();
+        card["state"] = serde_json::json!("stuck");
+        card["cause"] = serde_json::json!("");
+        card["next_action"] = serde_json::json!("");
+        card["reason"] = serde_json::json!(reason);
+        v["cards"] = serde_json::json!([card]);
+    });
+    app_with_flow(&json)
+}
+
+#[test]
+fn the_selected_why_shows_in_full_under_the_table_at_130x40() {
+    let app = long_why_app();
+    let reason = "invented why word ".repeat(9)[..150].trim_end().to_string();
+    assert!(reason.chars().count() > 130);
+    let rows = page(&app, 130, 40);
+    let start = row_with(&rows, &["Why: invented"]);
+    let shown: Vec<&str> = rows[start..].iter().map(|r| r.trim()).take_while(|r| !r.is_empty()).collect();
+    assert_eq!(squash(&shown.join(" ")), squash(&format!("Why: {reason}")), "{}", rows.join("\n"));
+}
+
+#[test]
+fn a_redraw_after_a_resize_and_a_reload_has_no_stale_cell() {
+    // The terminal changed behind the renderer (sleep, wake, resize). The main loop clears the terminal after
+    // a reload and a resize, so the next frame matches a fresh full draw of the same data.
+    let theme = Theme::new(true, false);
+    let mut app = flow_app();
+    let mut term = Terminal::new(TestBackend::new(130, 40)).unwrap();
+    term.draw(|f| ui::draw(f, &app, &theme)).unwrap();
+    scribble(&mut term, 130, 40);
+    term.backend_mut().resize(100, 30);
+    app.reload_flow();
+    term.clear().unwrap();
+    term.draw(|f| ui::draw(f, &app, &theme)).unwrap();
+    let mut fresh = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    fresh.draw(|f| ui::draw(f, &app, &theme)).unwrap();
+    assert_eq!(term.backend().buffer(), fresh.backend().buffer());
+}
+
+#[test]
+fn without_the_clear_a_stale_cell_stays_on_screen() {
+    // The control for the test above: the diff renderer alone keeps the corrupted cells.
+    let theme = Theme::new(true, false);
+    let app = flow_app();
+    let mut term = Terminal::new(TestBackend::new(130, 40)).unwrap();
+    term.draw(|f| ui::draw(f, &app, &theme)).unwrap();
+    scribble(&mut term, 130, 40);
+    term.draw(|f| ui::draw(f, &app, &theme)).unwrap();
+    assert!(term.backend().buffer().content.iter().any(|c| c.symbol() == "#"));
+}
+
+/// Writes `#` into every cell of the backend, as if the terminal showed other content than the renderer expects.
+fn scribble(term: &mut Terminal<TestBackend>, w: u16, h: u16) {
+    let mut cells: Vec<(u16, u16, Cell)> = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            cells.push((x, y, Cell::default().set_symbol("#").clone()));
+        }
+    }
+    term.backend_mut().draw(cells.iter().map(|(x, y, c)| (*x, *y, c))).unwrap();
+}
+
+#[test]
+fn a_failed_reload_is_appended_to_the_log_one_line_each() {
+    let dir = std::env::temp_dir().join(format!("loopview-log-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("loopview.log");
+    let mut app = flow_app();
+    app.log_path = log.clone();
+    app.flow_path = dir.join("missing-flow.json");
+    app.reload_flow();
+    app.reload_flow();
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(text.lines().all(|l| l.contains("missing-flow.json")), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

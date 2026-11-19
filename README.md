@@ -14,7 +14,10 @@ python3 -m loop metrics                                    # writes runs/loop/me
 python3 -m loop flow --board jobhunter                     # writes runs/loop/flow/jobhunter.json (the Flow tab)
 loopview/target/release/loopview                           # terminal viewer: ? shows the keys, q quits
 loopview/target/release/loopview --plain                   # plain summary, then exit
+loopview/target/release/loopview --json                    # the Flow data as one JSON object, then exit (the orchestrator's read)
 ```
+
+`hermes loop view --json` runs the same `--json` command in the repository and returns its output and exit code.
 
 | Metric | Red when | What it means | The one action |
 |---|---|---|---|

@@ -1,5 +1,57 @@
 //! Plain text summary for pipes, --plain and scripts. No colour, no symbols.
-use crate::data::{threshold, Metrics, Queue, QueueCard};
+use std::collections::BTreeMap;
+
+use serde_json::{json, Value};
+
+use crate::app::App;
+use crate::data::{self, threshold, Metrics, Queue, QueueCard, STATES};
+
+/// The wire columns of the Flow page, in order. A card on another wire stage is listed under its own name.
+const LANES: [&str; 6] = ["queued", "plan", "worker", "reviewer", "done", "advisor"];
+
+/// `loopview --json`: the Flow data as one object, read from the same App the Flow page draws. None when the
+/// flow file is not loaded.
+pub fn json(app: &App) -> Option<Value> {
+    let flow = app.flow.as_ref()?;
+    let counts: BTreeMap<&str, usize> = STATES
+        .iter()
+        .map(|s| (*s, flow.cards.iter().filter(|c| c.state == *s).count()))
+        .collect();
+    let mut lanes: BTreeMap<&str, Vec<&str>> = LANES.iter().map(|l| (*l, Vec::new())).collect();
+    for c in &flow.cards {
+        lanes.entry(c.wire_stage.as_str()).or_default().push(c.code.as_str());
+    }
+    let cards: Vec<Value> = flow
+        .cards
+        .iter()
+        .map(|c| {
+            json!({
+                "code": c.code, "id": c.card, "title": c.title, "state": c.state, "wire_stage": c.wire_stage,
+                "profile": c.profile, "minutes_in_stage": c.minutes_in_stage, "reason": c.reason,
+                "cause": c.cause, "next_action": c.next_action,
+            })
+        })
+        .collect();
+    let refused: Vec<Value> = flow
+        .engine
+        .refused
+        .iter()
+        .map(|(code, reason)| json!({"code": code, "reason": reason}))
+        .collect();
+    Some(json!({
+        "board": app.board,
+        "data_age_s": data::parse_iso(&flow.generated).map(|t| app.now - t),
+        "counts": counts,
+        "lanes": lanes,
+        "cards": cards,
+        "alarms": {
+            "engine_errors": flow.engine.errors,
+            "refused_releases": refused,
+            "watch_alerts": flow.watch.alerts,
+            "health": flow.health.as_ref().map(|(colour, cause)| json!({"colour": colour, "cause": cause})),
+        },
+    }))
+}
 
 pub fn summary(m: &Metrics, now: i64) -> String {
     let mut out = format!("Overall health: {}.\n", m.overall.word());

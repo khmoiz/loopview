@@ -128,6 +128,8 @@ pub struct App {
     pub queue_path: PathBuf,
     pub queue: Option<Queue>,
     pub queue_error: Option<String>,
+    /// Where reload errors are appended, one line each (data::log_file by default).
+    pub log_path: PathBuf,
     seen_queue: Option<SystemTime>,
     /// Modification time of each file at its last read, so `refresh_changed` sees a new write.
     seen_metrics: Option<SystemTime>,
@@ -141,6 +143,9 @@ pub struct App {
     pub flow_top: Cell<usize>,
     /// Counts idle ticks. The pulse on the Flow wire moves one cell per tick.
     pub tick: u64,
+    /// Counts the reloads that re-read data. The main loop clears the terminal after one: the diff
+    /// renderer would otherwise keep its stale buffer.
+    pub reloads: u64,
     sel: [usize; PAGES],
     history: Vec<(Page, usize)>,
 }
@@ -168,6 +173,8 @@ impl App {
             queue_path: data::queue_file(),
             queue: None,
             queue_error: None,
+            log_path: data::log_file(),
+            reloads: 0,
             seen_queue: None,
             group_idx: 0,
             flow_sel: 0,
@@ -194,7 +201,7 @@ impl App {
         opts[self.group_idx % opts.len()].clone()
     }
 
-    /// Reads the metrics file. A failed read keeps the last good metrics and puts the error in the footer.
+    /// Reads the metrics file. A failed read keeps the last good metrics and logs the error (not shown on the screen).
     fn read_metrics(&mut self) -> bool {
         self.seen_metrics = data::mtime(&self.path);
         match data::load(&self.path) {
@@ -203,10 +210,15 @@ impl App {
                 true
             }
             Err(e) => {
-                self.status = Some(e);
+                self.log_error(&e);
                 false
             }
         }
+    }
+
+    /// Appends a reload error to the log file. The screen keeps the last good data.
+    fn log_error(&self, msg: &str) {
+        data::append_log(&self.log_path, self.now, msg);
     }
 
     /// Reads the flow file. A failed read keeps the last good flow and records the error.
@@ -220,7 +232,10 @@ impl App {
                 self.flow = Some(f);
                 self.flow_error = None;
             }
-            Err(e) => self.flow_error = Some(e),
+            Err(e) => {
+                self.log_error(&e);
+                self.flow_error = Some(e);
+            }
         }
     }
 
@@ -233,6 +248,7 @@ impl App {
                 self.queue_error = None;
             }
             Err(e) => {
+                self.log_error(&e);
                 self.queue = None;
                 self.queue_error = Some(e);
             }
@@ -258,6 +274,7 @@ impl App {
         if !metrics_changed && !flow_changed && !queue_changed {
             return false;
         }
+        self.reloads += 1;
         let metrics_ok = !metrics_changed || self.read_metrics();
         if flow_changed {
             self.reload_flow();
@@ -406,6 +423,7 @@ impl App {
 
     /// The `r` key: re-reads both files whether or not they changed.
     pub fn reload(&mut self) {
+        self.reloads += 1;
         let metrics_ok = self.read_metrics();
         self.reload_flow();
         self.reload_queue();

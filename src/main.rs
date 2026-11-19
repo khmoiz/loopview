@@ -7,7 +7,7 @@ use clap::Parser;
 use loopview::app::App;
 use loopview::theme::Theme;
 use loopview::{data, plain, ui};
-use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
 
 /// Idle time between redraws. Each idle redraw is one tick of the Flow pulse.
@@ -31,6 +31,9 @@ struct Cli {
     /// Print the plain summary and exit. Also used when stdout is not a terminal.
     #[arg(long)]
     plain: bool,
+    /// Print the flow data as one JSON object and exit (for the orchestrator). Needs a flow file.
+    #[arg(long)]
+    json: bool,
     /// Start with the rows narrowed to these terms (any term matches; Backspace or Esc clears).
     #[arg(long, value_name = "TEXT")]
     filter: Option<String>,
@@ -48,16 +51,26 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, theme: &Theme) -> std::io:
         app.set_clock(now_epoch());
         terminal.draw(|f| ui::draw(f, app, theme))?;
         if event::poll(TICK)? {
-            if let Event::Key(key) = event::read()? {
-                if key.kind == KeyEventKind::Press {
+            match event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => {
+                    let before = app.reloads;
                     app.handle_key(key);
+                    if app.reloads != before {
+                        terminal.clear()?;
+                    }
                 }
+                // A resize, a wake from sleep or a focus change can leave the screen unlike the buffer the diff
+                // renderer keeps, and the diff then does not repaint those cells. A full redraw fixes that.
+                Event::Resize(..) | Event::FocusGained => terminal.clear()?,
+                _ => {}
             }
         } else {
             app.tick();
         }
         if checked.elapsed() >= AUTO_EVERY {
-            app.refresh_changed();
+            if app.refresh_changed() {
+                terminal.clear()?;
+            }
             checked = Instant::now();
         }
     }
@@ -79,6 +92,24 @@ fn main() -> ExitCode {
         }
     };
     let now = now_epoch();
+    if cli.json {
+        let mut app = App::new(metrics, file, cli.board.clone(), now);
+        if let Some(flow) = cli.flow.clone() {
+            app.flow_path = flow;
+        }
+        app.reload_flow();
+        return match plain::json(&app) {
+            Some(value) => {
+                println!("{value}");
+                ExitCode::SUCCESS
+            }
+            None => {
+                let why = app.flow_error.unwrap_or_else(|| "no flow data".to_string());
+                eprintln!("loopview: {why}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if cli.plain || !std::io::stdout().is_terminal() {
         print!("{}", plain::summary(&metrics, now));
         print!("{}", plain::queue(data::load_queue(&data::queue_file()).as_ref()));
@@ -93,7 +124,10 @@ fn main() -> ExitCode {
     app.reload_flow();
     app.reload_queue();
     let mut terminal = ratatui::init();
+    // Focus events let the viewer redraw in full when its window comes back (see run). Off again at exit.
+    let _ = ratatui::crossterm::execute!(std::io::stdout(), EnableFocusChange);
     let result = run(&mut terminal, &mut app, &theme);
+    let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableFocusChange);
     ratatui::restore();
     match result {
         Ok(()) => ExitCode::SUCCESS,

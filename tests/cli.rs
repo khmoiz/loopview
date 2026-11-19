@@ -3,6 +3,7 @@ use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_loopview");
 const GOOD: &str = "tests/fixtures/metrics_good.json";
+const FLOW: &str = "tests/fixtures/flow_fixture.json";
 
 #[test]
 fn plain_prints_the_overall_state_and_one_line_per_metric() {
@@ -47,6 +48,43 @@ fn help_and_version_exit_zero() {
     let ver = Command::new(BIN).arg("--version").output().unwrap();
     assert_eq!(ver.status.code(), Some(0));
     assert!(String::from_utf8(ver.stdout).unwrap().contains("loopview"));
+}
+
+#[test]
+fn json_prints_one_object_whose_counts_equal_the_fixture_states() {
+    let out = Command::new(BIN)
+        .args(["--json", "--file", GOOD, "--flow", FLOW])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for key in ["board", "data_age_s", "counts", "lanes", "cards", "alarms"] {
+        assert!(v.get(key).is_some(), "missing {key}");
+    }
+    for key in ["engine_errors", "refused_releases", "watch_alerts", "health"] {
+        assert!(v["alarms"].get(key).is_some(), "missing alarms.{key}");
+    }
+    let fixture: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(FLOW).unwrap()).unwrap();
+    let cards = fixture["cards"].as_array().unwrap();
+    for state in ["run", "stuck", "on_you", "queued", "parked", "done"] {
+        let want = cards.iter().filter(|c| c["state"] == state).count();
+        assert_eq!(v["counts"][state], want, "counts.{state}");
+    }
+    assert_eq!(v["cards"].as_array().unwrap().len(), cards.len());
+    assert_eq!(v["board"], "jobhunter");
+}
+
+#[test]
+fn json_without_a_flow_file_exits_one_and_names_the_fix() {
+    let out = Command::new(BIN)
+        .args(["--json", "--file", GOOD, "--flow", "tests/fixtures/none_flow.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8(out.stderr).unwrap().contains("python3 -m loop flow"));
 }
 
 #[test]
