@@ -280,6 +280,8 @@ pub struct FlowCard {
     pub open_parents: Vec<String>,
     /// Planning round (1 to 3) of a card on the plan stage. None when the file has none.
     pub round: Option<u64>,
+    /// Kanban runs of the card. Two or more on an open card draw the rework arc.
+    pub runs: u64,
 }
 
 /// The engine or the watch cron box (loop/flow.py): when it last ran, and its events and summary.
@@ -427,6 +429,7 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
             parents: strings(c, "parents"),
             open_parents: if c.get("open_parents").is_some() { strings(c, "open_parents") } else { strings(c, "parents") },
             round: uint(c, "round"),
+            runs: uint(c, "runs").unwrap_or(0),
             card,
         });
     }
@@ -549,7 +552,7 @@ pub fn threshold(name: &str) -> &'static str {
         "schema_fault_rate" => "green 0.05 or less; amber 0.15 or less",
         "unhooked_actions" => "green 0; amber 5 or less",
         "done_without_ack" => "green 0",
-        "closed_by_override" => "amber above 0; gate skipped, permanent record",
+        "closed_by_override" => "amber above 0; permanent record",
         "review_cards" => "green 0; amber above 0",
         _ => "",
     }

@@ -301,41 +301,43 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Constraint::Length(1),
     ])
     .areas(area);
-    let overall = Line::from(vec![
-        Span::styled("Overall  ", t.dim()),
-        state_span(app.metrics.overall, t),
-    ]);
+    // The one place the cause shows: the first red metric, else the first amber one.
+    let ranked = app.metrics.ranked_metrics();
+    let cause = ranked
+        .iter()
+        .find(|x| x.state == State::Red)
+        .or_else(|| ranked.iter().find(|x| x.state == State::Amber));
+    let mut spans = vec![Span::styled("Overall  ", t.dim()), state_span(app.metrics.overall, t)];
+    if let Some(x) = cause {
+        spans.push(Span::styled(format!("  ·  cause: {} {}", x.name, value_text(x.value)), t.state(x.state)));
+    }
+    let overall = Line::from(spans);
     f.render_widget(Paragraph::new(vec![overall, Line::default()]), head);
+    // The shared legend has its own row under the body, so no panel footer shares it.
+    let [body, leg] = if body.height > 4 {
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body)
+    } else {
+        [body, Rect { height: 0, ..body }]
+    };
+    if leg.height > 0 && body.width >= 85 && !app.metrics.metrics.is_empty() {
+        let text = " █ value · ┃ limit · ◦ zero · » past scale · counts log to 100";
+        f.render_widget(Paragraph::new(Line::styled(text, t.dim())), leg);
+    }
     if app.metrics.metrics.is_empty() {
         no_data(f, body, NO_METRICS, t);
+    } else if body.width >= 130 {
+        // Wide: the series on the left, the metric table on the right (round 1 B). The series take the width
+        // their bars need, so the bars fill the panel; the table gets the rest. Below 130 the table has the width.
+        let n = window_cards(&app.metrics).len();
+        let (bw, gap) = bar_geom(n, (body.width as usize).saturating_sub(1 + TABLE_MIN + YAXIS));
+        let left_w = (YAXIS + n * bw + n.saturating_sub(1) * gap).max(36) as u16;
+        let [left, right] = Layout::horizontal([Constraint::Length(left_w), Constraint::Fill(1)])
+            .spacing(1)
+            .areas(body);
+        health_series(f, left, &app.metrics, t);
+        metric_table(f, right, &app.metrics, t);
     } else {
-        let rows = app
-            .metrics
-            .ranked_metrics()
-            .into_iter()
-            .map(|m| {
-                Row::new(vec![
-                    Cell::from(m.name.clone()),
-                    Cell::from(value_text(m.value)),
-                    Cell::from(threshold(&m.name)),
-                    Cell::from(Line::from(state_span(m.state, t))),
-                ])
-            })
-            .collect();
-        table(
-            f,
-            body,
-            &["Metric", "Value", "Threshold", "State"],
-            rows,
-            vec![
-                Constraint::Length(20),
-                Constraint::Length(9),
-                Constraint::Min(30),
-                Constraint::Length(12),
-            ],
-            None,
-            t,
-        );
+        metric_table(f, body, &app.metrics, t);
     }
     let line = match app.metrics.age_hours(app.now) {
         Some(h) if h > 24 => Line::styled(
@@ -346,6 +348,316 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         None => Line::styled("Data age: no data".to_string(), t.dim()),
     };
     f.render_widget(Paragraph::new(line), age);
+}
+
+const NO_WINDOW: &str = "No window in the file.";
+/// pass@1 limit: green from 0.6 (the threshold text of pass_at_1 in data.rs).
+const PASS_LIMIT: f64 = 0.6;
+
+fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
+    // The bar column needs 85 columns with the threshold text in full. Below that the table drops it.
+    let bar = area.width >= 85;
+    let rows = m
+        .ranked_metrics()
+        .into_iter()
+        .map(|x| {
+            let mut cells = vec![Cell::from(x.name.clone()), Cell::from(value_text(x.value))];
+            if bar {
+                cells.push(Cell::from(Line::from(bullet(x, 8, t))));
+            }
+            cells.push(Cell::from(threshold(&x.name)));
+            cells.push(Cell::from(Line::from(state_span(x.state, t))));
+            Row::new(cells)
+        })
+        .collect();
+    let (head, widths) = if bar {
+        (
+            vec!["Metric", "Value", "Bar", "Threshold", "State"],
+            vec![
+                Constraint::Length(19),
+                Constraint::Length(7),
+                Constraint::Length(8),
+                Constraint::Min(30),
+                Constraint::Length(9),
+            ],
+        )
+    } else {
+        (
+            vec!["Metric", "Value", "Threshold", "State"],
+            vec![
+                Constraint::Length(19),
+                Constraint::Length(7),
+                Constraint::Min(30),
+                Constraint::Length(9),
+            ],
+        )
+    };
+    table(f, area, &head, rows, widths, None, t);
+}
+
+/// Counts fill their bar on a log scale up to this value. A count past it draws the `»` overflow mark.
+const COUNT_CAP: f64 = 100.0;
+
+/// A bullet bar of `width` cells: the value in its state colour, `┃` (text colour) at the limit, `◦` for a zero
+/// value. Rates fill to their scale (1, or 0.3 and 0.2 for the two small rates, above their amber limits); counts
+/// fill on a log scale to COUNT_CAP. Value and limit share that scale. Eighth blocks show the part of a cell. A value
+/// past the scale draws `»`. A missing value draws no bar.
+fn bullet(x: &data::Metric, width: usize, t: &Theme) -> Vec<Span<'static>> {
+    const EIGHTHS: [&str; 7] = ["▏", "▎", "▍", "▌", "▋", "▊", "▉"];
+    let Some(v) = x.value else {
+        return vec![Span::styled(" ".repeat(width), t.dim())];
+    };
+    let v = v.max(0.0);
+    let rate = x.name.contains("rate") || x.name.contains("pass");
+    let scale = match x.name.as_str() {
+        "escalation_rate" => 0.3,
+        "schema_fault_rate" => 0.2,
+        _ => 1.0,
+    };
+    let over = if rate { v > scale } else { v > COUNT_CAP };
+    let frac = if rate { (v / scale).min(1.0) } else { (1.0 + v.min(COUNT_CAP)).ln() / (1.0 + COUNT_CAP).ln() };
+    let eighths = (frac * (width * 8) as f64).round() as usize;
+    let limit = match x.name.as_str() {
+        "pass_at_1" => Some(PASS_LIMIT),
+        "escalation_rate" => Some(0.1),
+        "schema_fault_rate" => Some(0.05),
+        _ => None,
+    }
+    // The cell that holds the limit on the same scale as the value: floor, so a value at the limit ends in that cell.
+    .map(|l| ((l / scale * width as f64).floor() as usize).min(width - 1));
+    (0..width)
+        .map(|i| {
+            if Some(i) == limit {
+                Span::styled("┃", t.text())
+            } else if over && i == width - 1 {
+                Span::styled("»", t.state(x.state))
+            } else if v == 0.0 && i == 0 {
+                Span::styled("◦", t.dim())
+            } else {
+                match eighths.saturating_sub(i * 8).min(8) {
+                    0 => Span::styled(" ", t.dim()),
+                    8 => Span::styled("█", t.state(x.state)),
+                    e => Span::styled(EIGHTHS[e - 1], t.state(x.state)),
+                }
+            }
+        })
+        .collect()
+}
+
+
+/// The last 20 finished cards, oldest first. metrics.py `_card_window` sorts by last LOOP entry time, oldest first.
+fn window_cards(m: &Metrics) -> Vec<&data::Card> {
+    m.system
+        .pointer("/window/cards/ids")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| m.card(id.as_str()?))
+        .collect()
+}
+
+/// Columns of the y-axis labels in a series panel.
+const YAXIS: usize = 5;
+/// Columns the metric table keeps beside the series: Metric 19, Value 7, Bar 8, Threshold 38 (the longest text), State 9, and 4 gaps.
+const TABLE_MIN: usize = 85;
+
+/// Bar width and gap for `n` bars in `max_w` columns. Gap 1 when the bars fit, else gap 0; the widest bar that fits (1 to 10).
+fn bar_geom(n: usize, max_w: usize) -> (usize, usize) {
+    for gap in [1, 0] {
+        for bw in (1..=10).rev() {
+            if n * bw + n.saturating_sub(1) * gap <= max_w {
+                return (bw, gap);
+            }
+        }
+    }
+    (1, 0)
+}
+
+/// One series as a bar per card. `cols` has one style per bar.
+struct Bars<'a> {
+    title: &'a str,
+    now: String,
+    vals: Vec<f64>,
+    cols: Vec<Style>,
+    ymax: f64,
+    unit: &'a str,
+    /// (value, footer text). Drawn as a dotted line in the empty cells only, never over a bar; its value sits on the axis.
+    limit: Option<(f64, &'a str)>,
+    /// Axis ticks in priority order: a tick whose row is taken by an earlier one is skipped.
+    ticks: Vec<f64>,
+}
+
+fn bars_panel(f: &mut Frame, area: Rect, b: &Bars, t: &Theme) {
+    let body = section(f, area, &format!("{} · {}", b.title, b.now), t);
+    if body.height < 3 || body.width < 8 {
+        return;
+    }
+    if b.vals.is_empty() {
+        return no_data(f, body, NO_WINDOW, t);
+    }
+    let [main, xrow] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body);
+    let [ylab, chart] = Layout::horizontal([Constraint::Length(5), Constraint::Min(1)]).areas(main);
+    let lab = |v: f64| {
+        if b.ymax <= 1.0 || b.unit == "M" {
+            format!("{v:.1}{}", b.unit)
+        } else {
+            format!("{v:.0}{}", b.unit)
+        }
+    };
+    let h = ylab.height as usize;
+    // Every tick sits on its own row: the same rounding the bars use. The limit is a dotted line only; its words sit
+    // in the footer, never on the axis.
+    let lim_row = b.limit.map(|(l, _)| (h - 1).saturating_sub((l / b.ymax * (h - 1) as f64).round() as usize));
+    let mut axis = vec![Line::default(); h];
+    for &v in &b.ticks {
+        let r = (h - 1).saturating_sub((v / b.ymax * (h - 1) as f64).round() as usize);
+        if axis[r].spans.is_empty() {
+            axis[r] = Line::styled(format!("{:>4} ", lab(v)), t.dim());
+        }
+    }
+    f.render_widget(Paragraph::new(axis), ylab);
+    let n = b.vals.len();
+    // Bars fill the panel: the width and gap come from the panel width (see bar_geom).
+    let (bw, gap) = bar_geom(n, chart.width as usize);
+    let (bw, gap) = (bw as u16, gap as u16);
+    let scale = 100.0 / b.ymax;
+    let bars: Vec<Bar> = b
+        .vals
+        .iter()
+        .zip(&b.cols)
+        .map(|(v, c)| {
+            Bar::default()
+                .value((v * scale).round().clamp(0.0, 100.0) as u64)
+                .text_value(String::new())
+                .style(*c)
+        })
+        .collect();
+    f.render_widget(
+        BarChart::default()
+            .data(BarGroup::default().bars(&bars))
+            .bar_width(bw)
+            .bar_gap(gap)
+            .max(100),
+        chart,
+    );
+    if let (Some(_), Some(r), true) = (b.limit, lim_row, chart.height > 0) {
+        let row = chart.y + r as u16;
+        let buf = f.buffer_mut();
+        for x in chart.x..chart.right() {
+            let c = &mut buf[(x, row)];
+            if c.symbol() == " " {
+                c.set_symbol("╌").set_style(t.dim());
+            }
+        }
+    }
+    // Footer: the axis words on the left, the limit words on the right (never on the bars).
+    let left = format!("{}oldest -> now", " ".repeat(YAXIS));
+    let right = b.limit.map(|(_, name)| name).unwrap_or("");
+    let gap = (xrow.width as usize).saturating_sub(left.chars().count() + right.chars().count());
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(left, t.dim()),
+            Span::raw(" ".repeat(gap)),
+            Span::styled(right.to_string(), t.dim()),
+        ])),
+        xrow,
+    );
+}
+
+/// The three series of round 2 B: pass@1, tokens per card and tries per card, one bar per card.
+fn health_series(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
+    let cards = window_cards(m);
+    let mut yes = 0.0;
+    let mut known = 0.0;
+    // Same denominator as the metrics file: cards whose first try is known.
+    let pass: Vec<f64> = cards
+        .iter()
+        .map(|c| {
+            if let Some(v) = c.first_pass.as_deref() {
+                known += 1.0;
+                if v == "yes" {
+                    yes += 1.0;
+                }
+            }
+            if known > 0.0 { yes / known } else { 0.0 }
+        })
+        .collect();
+    let pass_style = |v: f64| {
+        t.state(if v >= PASS_LIMIT {
+            State::Green
+        } else if v >= 0.4 {
+            State::Amber
+        } else {
+            State::Red
+        })
+    };
+    let now = pass.last().copied().unwrap_or(0.0);
+    let now_word = if now >= PASS_LIMIT { "green" } else if now >= 0.4 { "amber" } else { "red" };
+    let pass_now = if pass.is_empty() { "no window".to_string() } else { format!("now {now:.3} {now_word}") };
+    let pass_title = "pass@1, last 20";
+    let [p, k, r] = Layout::vertical([Constraint::Fill(1); 3]).areas(area);
+    bars_panel(
+        f,
+        p,
+        &Bars {
+            title: pass_title,
+            now: pass_now,
+            cols: pass.iter().map(|v| pass_style(*v)).collect(),
+            vals: pass,
+            ymax: 1.0,
+            unit: "",
+            limit: Some((PASS_LIMIT, "╌ limit 0.6")),
+            ticks: vec![0.0, 1.0, 0.5],
+        },
+        t,
+    );
+    let tokens: Vec<f64> = cards
+        .iter()
+        .map(|c| c.total_tokens.unwrap_or(0) as f64 / 1e6)
+        .collect();
+    let ymax_tok = tokens.iter().copied().fold(0.0_f64, f64::max).max(1.0);
+    bars_panel(
+        f,
+        k,
+        &Bars {
+            title: "tokens per card",
+            now: if cards.is_empty() { "no window".to_string() } else { format!("max {ymax_tok:.1}M") },
+            cols: cards.iter().map(|_| t.text()).collect(),
+            vals: tokens,
+            ymax: ymax_tok,
+            unit: "M",
+            limit: None,
+            ticks: vec![0.0, ymax_tok, ymax_tok / 2.0],
+        },
+        t,
+    );
+    let tries: Vec<f64> = cards.iter().map(|c| c.tries.max(1) as f64).collect();
+    bars_panel(
+        f,
+        r,
+        &Bars {
+            title: "tries per card",
+            now: format!("{} cards", cards.len()),
+            cols: cards
+                .iter()
+                .map(|c| {
+                    t.state(if c.escalations > 0 || c.tries >= 3 {
+                        State::Red
+                    } else if c.tries == 2 {
+                        State::Amber
+                    } else {
+                        State::Green
+                    })
+                })
+                .collect(),
+            vals: tries,
+            ymax: 3.0,
+            unit: "",
+            limit: Some((1.0, "╌ limit 1 = one try")),
+            ticks: vec![0.0, 3.0, 1.0, 2.0],
+        },
+        t,
+    );
 }
 
 fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
@@ -1201,7 +1513,11 @@ struct Geom {
 }
 
 fn geom(band: Band, w: usize) -> Geom {
-    let label = if band == Band::Wide { 20 } else { 6 };
+    let label = match band {
+        Band::Compact => 10,
+        Band::Standard => 12,
+        Band::Wide => 20,
+    };
     let x0 = label + 1;
     let (q, p, e, r) = match band {
         Band::Compact => (20, 10, 14, 14),
@@ -1362,7 +1678,7 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
         let wire_fill = |l: bool| (if l { '━' } else { '─' }, if l { paint(t, TEXT_C) } else { paint(t, LINE_C) });
         let label = match band {
             Band::Wide => format!(" {:<4} {:<14}", grp, group_name(flow, grp)),
-            _ => format!(" {:<4} ", grp),
+            _ => format!(" {:<w$} ", grp, w = g.label - 2),
         };
         let mut line = blank(w);
         put(&mut line, 0, &label, t.text());
@@ -1378,6 +1694,28 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
             }
         }
         out.push(to_line(line));
+        // Row 2 (not compact): the time in step of the longest-waiting card of each step.
+        if band != Band::Compact {
+            let mut tm = blank(w);
+            for k in 0..5 {
+                if let Some(c) = cells[k].iter().copied().max_by(|a, b| minutes(a).total_cmp(&minutes(b))) {
+                    put(&mut tm, g.x[k], &age_text(Some(minutes(c))), t.dim());
+                }
+            }
+            out.push(to_line(tm));
+        }
+        // Rework arc: an open card that has run twice or more loops back under its step.
+        let mut arc = blank(w);
+        let mut any = false;
+        for k in 0..5 {
+            for c in cells[k].iter().filter(|c| c.state != "done" && c.runs >= 2) {
+                put(&mut arc, g.x[k], &format!("╰─ rework x{} ─╯", c.runs - 1), state_colour(t, &c.state));
+                any = true;
+            }
+        }
+        if any {
+            out.push(to_line(arc));
+        }
         // An advisor detour loops back from the executor or the reviewer: its line sits under that step.
         for c in mine.iter().filter(|c| c.wire_stage == "advisor" && (c.state == "run" || c.state == "stuck" || c.state == "on_you")) {
             let from = if c.detour_from.as_deref() == Some("reviewer") { 3 } else { 2 };
@@ -1445,8 +1783,9 @@ fn header_names(band: Band) -> Vec<&'static str> {
     }
 }
 
-/// One table line: mark, the cells in grid order, then WHY in the rest of the width.
-fn table_row(band: Band, cells: Vec<(String, Style)>, why: (String, Style), sel: bool, t: &Theme) -> Line<'static> {
+/// One table line: mark, the cells in grid order, then WHY in the rest of the width. A selected line is padded to
+/// the full table width, so the highlight spans the table.
+fn table_row(band: Band, cells: Vec<(String, Style)>, why: (String, Style), sel: bool, w: usize, t: &Theme) -> Line<'static> {
     let g = grid(band);
     let mut spans = vec![Span::styled(if sel { "▌" } else { " " }, t.text())];
     for ((text, style), (width, gap)) in cells.into_iter().zip(g.iter()) {
@@ -1454,8 +1793,10 @@ fn table_row(band: Band, cells: Vec<(String, Style)>, why: (String, Style), sel:
         spans.push(Span::raw(" ".repeat(*gap)));
     }
     spans.push(Span::styled(why.0, why.1));
-    let line = Line::from(spans);
+    let mut line = Line::from(spans);
     if sel {
+        let fill = w.saturating_sub(line.width());
+        line.spans.push(Span::raw(" ".repeat(fill)));
         line.style(sel_style(t))
     } else {
         line
@@ -1465,7 +1806,7 @@ fn table_row(band: Band, cells: Vec<(String, Style)>, why: (String, Style), sel:
 fn table_header(band: Band, w: usize, t: &Theme) -> Line<'static> {
     let cells: Vec<(String, Style)> = header_names(band).iter().map(|n| (n.to_string(), t.dim())).collect();
     let why = if band == Band::Compact || w < 120 { "Why → next" } else { "Why, and what is next" };
-    table_row(band, cells, (why.to_string(), t.dim()), false, t)
+    table_row(band, cells, (why.to_string(), t.dim()), false, w, t)
 }
 
 /// The stage of a card in the table and the pane: `you` for an owner pause, `advisor` for a detour, else the
@@ -1578,7 +1919,8 @@ fn why_cell(c: &FlowCard, width: usize, done: &[&str], oldest: bool) -> (String,
             let why = match (minutes(c) > 60.0, c.next_action.is_empty()) {
                 (true, true) => "▲ slow: over 1h".to_string(),
                 (true, false) => format!("▲ slow: over 1h · {}", c.next_action),
-                (false, _) => c.next_action.clone(),
+                (false, true) => String::new(),
+                (false, false) => c.next_action.clone(),
             };
             (why, None)
         }
@@ -1601,6 +1943,8 @@ fn card_lines(c: &FlowCard, band: Band, w: usize, sel: bool, oldest: bool, done:
     let bold = matches!(c.state.as_str(), "stuck" | "on_you");
     let emph = |s: Style| if bold { s.add_modifier(Modifier::BOLD) } else { s };
     let (why, action) = why_cell(c, why_w, done, oldest);
+    // At 80 columns an empty Why cell on a running card reads as a missing field, so it says so. Wider keeps the mock.
+    let why = if band == Band::Compact && c.state == "run" && why.is_empty() { "no next action".to_string() } else { why };
     let why = clip_words(&why, why_w);
     let mut cells = vec![
         (format!("{} {}", state_mark(&c.state), state_word(&c.state)), emph(state_colour(t, &c.state))),
@@ -1621,7 +1965,7 @@ fn card_lines(c: &FlowCard, band: Band, w: usize, sel: bool, oldest: bool, done:
         let after_style = if sel { t.text() } else { t.dim() };
         cells.push((after_text(&open_parents(c, done)), after_style));
     }
-    let mut lines = vec![table_row(band, cells, (why, emph(t.text())), sel, t)];
+    let mut lines = vec![table_row(band, cells, (why, emph(t.text())), sel, w, t)];
     if let Some(a) = action {
         let indent = " ".repeat(1 + g[0].0 + g[0].1);
         lines.push(Line::from(vec![Span::raw(indent), Span::styled(format!("└ {a}"), t.text())]));
@@ -2190,6 +2534,11 @@ fn engine_spans(flow: &Flow, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
     ]
 }
 
+/// `1 agent`, `2 agents`.
+fn agent_word(n: u64) -> &'static str {
+    if n == 1 { "agent" } else { "agents" }
+}
+
 /// The MEMORY line: the gate and the agents. Amber when the memory gate is shut.
 /// Agents show `agents ?` when fewer agents run than cards are in the run state.
 fn mem_spans(flow: &Flow, running: usize, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
@@ -2209,9 +2558,9 @@ fn mem_spans(flow: &Flow, running: usize, narrow: bool, t: &Theme) -> Vec<Span<'
     };
     let agents = match (s.agents, s.agents_rss_gb, narrow) {
         (Some(n), _, _) if (n as usize) < running => "agents ?".to_string(),
-        (Some(n), Some(gb), true) => format!("{n} agents {gb:.1}G"),
-        (Some(n), Some(gb), false) => format!("{n} agents use {gb:.1} GB"),
-        (Some(n), None, _) => format!("{n} agents"),
+        (Some(n), Some(gb), true) => format!("{n} {} {gb:.1}G", agent_word(n)),
+        (Some(n), Some(gb), false) => format!("{n} {} use {gb:.1} GB", agent_word(n)),
+        (Some(n), None, _) => format!("{n} {}", agent_word(n)),
         (None, _, _) => "agents ?".to_string(),
     };
     vec![Span::styled(format!("Memory {mark} {free}{gate} · {agents}"), style)]

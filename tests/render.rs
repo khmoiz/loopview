@@ -14,6 +14,8 @@ use ratatui::Terminal;
 const GOOD: &str = include_str!("fixtures/metrics_good.json");
 const NO_AREAS: &str = include_str!("fixtures/metrics_no_areas.json");
 const FLOW_FIXTURE: &str = include_str!("fixtures/flow_fixture.json");
+/// The flow fixture with one open card that ran three times (the rework arc).
+const REWORK_FLOW: &str = include_str!("fixtures/flow_rework_fixture.json");
 const NOW: i64 = 1_794_823_200; // fixed clock for age checks
 
 fn key(c: char) -> KeyEvent {
@@ -352,6 +354,13 @@ fn flow_1533_app() -> App {
     app_with_flow(FLOW_1533)
 }
 
+/// The good metrics on the Health page, with an edit to the JSON first (no window: the series show their no-window line).
+fn health_with(edit: impl FnOnce(&mut serde_json::Value)) -> App {
+    let mut app = app_from(&with(edit));
+    app.handle_key(key('2'));
+    app
+}
+
 /// The page's own text: the screen rows, one per line.
 fn page(app: &App, w: u16, h: u16) -> Vec<String> {
     rows(app, &Theme::new(true, false), w, h)
@@ -421,15 +430,33 @@ fn v3b_mock_matches_the_130x40_render_of_the_fixture() {
     want[37] = "Why: ▲ slow: over 1h".to_string();
     let mut app = flow_app();
     app.now = data::parse_iso("2026-11-16T15:33:47-05:00").unwrap(); // five seconds after the snapshot: live
-    let rows = page(&app, 130, 40);
-    for (i, (got, exp)) in rows.iter().zip(want.iter()).enumerate() {
+    let all = page(&app, 130, 40);
+    // Row 2 under each lane (time in step) is new in the rail. The mock has no such row, so drop it here.
+    let is_lane = |r: &str| [" LOOP", " P2 ", " P3 ", " other"].iter().any(|p| r.starts_with(p));
+    let mut rows: Vec<String> = Vec::new();
+    let mut after_lane = false;
+    for r in all {
+        let t = r.trim();
+        let time_row = after_lane && (t.is_empty() || t.starts_with(|c: char| c.is_ascii_digit()));
+        after_lane = is_lane(&r);
+        if !time_row {
+            rows.push(r);
+        }
+    }
+    let got_rows: Vec<&String> = rows.iter().filter(|r| !r.trim().is_empty()).collect();
+    let want_rows: Vec<&String> = want.iter().filter(|r| !r.trim().is_empty()).collect();
+    for (i, (got, exp)) in got_rows.iter().zip(want_rows.iter()).enumerate() {
         let (got, exp) = (got.trim_end(), exp.trim_end());
         match i {
             // The header shows the data age now (owner 2026-11-16): the mock's `live` marker is gone.
             0 => assert!(got.starts_with("loopview · jobhunter · data 15:33:42 (5s ago)"), "title: {got}"),
             // The tab row has the 0 Queue tab and shorter titles now; the mock predates it.
             1 => assert!(got.starts_with(" 1 Flow  2 Health") && got.ends_with("9 Models  0 Queue"), "tabs: {got}"),
-            5 => assert!(got.trim_start().starts_with("Memory") && exp.trim_start().starts_with("Memory"), "row 5: {got}"),
+            _ if got.trim_start().starts_with("Memory") => assert!(exp.trim_start().starts_with("Memory"), "memory: {got}"),
+
+            // The lane label is the full lane name now. The mock cut it to LOOPV.
+            _ if got.starts_with(" LOOPVIEW") => assert!(exp.starts_with(" LOOPV"), "lane row {}: {got}", i + 1),
+
             // The lane chips show card codes where they fit (a chip takes the empty columns to its right), so the
             // mock's count chips on the P2 and P3 lanes are not compared line for line.
             _ if got.starts_with(" P2 ") || got.starts_with(" P3 ") => assert!(got.contains("[✓"), "lane row {}: {got}", i + 1),
@@ -768,7 +795,8 @@ fn compact_band_at_80x24_fits_the_page_and_abbreviates_the_stages() {
 fn queued_chips_sit_in_the_queued_column_at_80x24() {
     let rows = page(&flow_app(), 80, 24);
     let lane = rows.iter().find(|r| r.starts_with(" LOOP")).expect("LOOP lane");
-    assert_eq!(lane.find("[·").map(|b| lane[..b].chars().count()), Some(7), "{lane}");
+    // The lane label takes 10 columns at 80 wide, so the first chip starts at column 11.
+    assert_eq!(lane.find("[·").map(|b| lane[..b].chars().count()), Some(11), "{lane}");
 }
 
 #[test]
@@ -1333,3 +1361,245 @@ fn strip_is_whole_at_every_width() {
         }
     }
 }
+
+/// The good metrics with a window of the first three invented cards, newest first.
+fn window3_app() -> App {
+    let ids: Vec<String> = data::parse(GOOD)
+        .unwrap()
+        .cards
+        .iter()
+        .take(3)
+        .map(|c| c.id.clone())
+        .collect();
+    let json = with(|v| v["system"]["window"]["cards"]["ids"] = serde_json::json!(ids));
+    let mut app = app_from(&json);
+    app.handle_key(key('2'));
+    app
+}
+
+#[test]
+fn health_series_draws_bars_with_axis_labels_limit_and_window_count_at_130x40() {
+    let app = window3_app();
+    let (text, _) = screen(&app, &Theme::new(true, true), 130, 40);
+    for part in ["oldest -> now", "pass@1, last 20", "tokens per card", "limit 1 = one try", "3 cards", "╌ limit 0.6"] {
+        assert!(text.contains(part), "{part:?} missing:\n{text}");
+    }
+    assert!(text.contains('█'), "no bar drawn:\n{text}");
+}
+
+#[test]
+fn health_series_without_a_window_says_so_instead_of_an_empty_box() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('2'));
+    let (text, _) = screen(&app, &Theme::new(true, true), 130, 40);
+    assert!(text.contains("No window in the file."), "{text}");
+    assert!(!text.contains("oldest -> now"), "{text}");
+}
+
+#[test]
+fn health_at_80_columns_keeps_the_table_and_drops_the_series() {
+    let app = window3_app();
+    let (text, _) = screen(&app, &Theme::new(true, true), 80, 24);
+    assert!(text.contains("Threshold"), "{text}");
+    assert!(!text.contains("oldest -> now"), "{text}");
+    assert!(!text.contains("┃ limit"), "legend for bars that are not drawn:\n{text}");
+}
+
+
+#[test]
+fn wire_row_two_shows_the_time_in_step_under_each_lane_at_130x40() {
+    let rows = page(&flow_app(), 130, 40);
+    let lane = rows.iter().position(|r| r.starts_with(" LOOP ")).expect("LOOP lane");
+    let time = &rows[lane + 1];
+    assert!(time.trim().starts_with(|c: char| c.is_ascii_digit()), "no time row under the lane: {time:?}");
+}
+
+#[test]
+fn health_overall_line_names_the_red_cause_in_one_place() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('2'));
+    let (text, _) = screen(&app, &Theme::new(true, true), 130, 40);
+    assert!(text.contains("Overall  ✕ red  ·  cause: done_without_ack"), "{text}");
+    assert_eq!(text.matches("cause:").count(), 1, "{text}");
+}
+
+#[test]
+fn health_metric_table_draws_bullet_bars_with_value_and_limit_legend() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('2'));
+    let (text, _) = screen(&app, &Theme::new(true, true), 130, 40);
+    assert!(text.contains("Bar"), "{text}");
+    assert!(text.contains("┃ limit"), "legend missing:\n{text}");
+    assert!(text.lines().any(|l| l.contains("pass_at_1") && l.contains('┃')), "no limit tick on pass_at_1:\n{text}");
+}
+
+/// Metrics with a window of `ids`, and the token count of each card set by its place in the window (oldest first).
+fn window_app(ids: Vec<String>, tokens_by_place: bool) -> App {
+    let json = with(|v| {
+        v["system"]["window"]["cards"]["ids"] = serde_json::json!(ids.clone());
+        if tokens_by_place {
+            for c in v["cards"].as_array_mut().unwrap() {
+                if let Some(i) = ids.iter().position(|id| Some(id.as_str()) == c["card"].as_str()) {
+                    c["total_tokens"] = serde_json::json!((i as u64 + 1) * 1_000_000);
+                }
+            }
+        }
+    });
+    let mut app = app_from(&json);
+    app.handle_key(key('2'));
+    app
+}
+
+/// The window lists its cards oldest first, so the newest card's bar is the rightmost bar of the tokens panel.
+#[test]
+fn window_newest_card_is_the_rightmost_bar_at_130x40() {
+    let ids: Vec<String> = data::parse(GOOD).unwrap().cards.iter().take(3).map(|c| c.id.clone()).collect();
+    let rows = page(&window_app(ids, true), 130, 40);
+    // The tallest bar (3M, the newest) is the only one in the top chart row. It sits in the right half of the panel.
+    let top: Vec<char> = rows[row_with(&rows, &["tokens per card"]) + 1].chars().collect();
+    let bars: Vec<usize> = top.iter().enumerate().skip(5).filter(|(_, c)| **c == '█').map(|(i, _)| i).collect();
+    assert!(!bars.is_empty(), "no top bar:\n{}", rows.join("\n"));
+    assert!(bars.iter().all(|&x| x > 21), "the newest bar is not the rightmost: {bars:?}\n{}", rows.join("\n"));
+}
+
+/// The pass@1 bars fill the panel: 20 bars with a gap between each, and the last bar ends at the table's gap column.
+#[test]
+fn pass_at_1_bars_fill_the_panel_width_at_130x40() {
+    let first = data::parse(GOOD).unwrap().cards[0].id.clone();
+    let app = window_app(vec![first; 20], false);
+    let rows = page(&app, 130, 40);
+    let bottom: Vec<char> = rows[row_with(&rows, &["oldest -> now"]) - 1].chars().collect();
+    let cells = &bottom[5..44];
+    assert_eq!(cells.iter().filter(|c| **c == '█').count(), 20, "bars missing:\n{}", rows.join("\n"));
+    assert_eq!(cells.last(), Some(&'█'), "last bar short of the panel edge:\n{}", rows.join("\n"));
+    assert_eq!(bottom.get(44), Some(&' '), "the table starts too early:\n{}", rows.join("\n"));
+}
+
+/// The rework arc sits under the step of an open card that ran twice or more.
+#[test]
+fn rework_arc_shows_under_the_step_of_an_open_card_with_two_runs_at_130x40() {
+    let rows = page(&app_with_flow(REWORK_FLOW), 130, 40);
+    assert!(rows.iter().any(|r| r.contains("╰─ rework x2 ─╯")), "no rework arc:\n{}", rows.join("\n"));
+}
+
+/// Item 1: the limit is named in the footer only. No y tick reads as a negative number, and every tick stays.
+#[test]
+fn chart_axis_keeps_its_ticks_and_names_the_limit_only_in_the_footer_at_130x40() {
+    let rows = page(&window3_app(), 130, 40);
+    assert!(rows.iter().any(|r| r.contains("╌ limit 0.6")), "{}", rows.join("\n"));
+    assert!(rows.iter().any(|r| r.contains("╌ limit 1 = one try")), "{}", rows.join("\n"));
+    assert!(!rows.iter().any(|r| r.chars().take(5).any(|c| c == '╌')), "a limit label on the axis:\n{}", rows.join("\n"));
+    for tick in ["1.0", "0.5", "0.0"] {
+        assert!(rows.iter().any(|r| r.contains(tick)), "tick {tick} missing:\n{}", rows.join("\n"));
+    }
+}
+
+/// Item 2: counts fill on a log scale, and a count past the cap draws the overflow mark, so 17 and 145 differ.
+#[test]
+fn counts_fill_on_a_log_scale_and_a_count_past_the_cap_draws_the_overflow_mark_at_130x40() {
+    let rows = page(&health_with(|v| {
+        v["health"]["metrics"]["done_without_ack"]["value"] = serde_json::json!(17);
+        v["health"]["metrics"]["unhooked_actions"]["value"] = serde_json::json!(145);
+    }), 130, 40);
+    let bar = |name: &str, threshold: &str| {
+        let row = &rows[row_with(&rows, &[name, threshold])];
+        (row.chars().filter(|c| *c == '█').count(), row.contains('»'))
+    };
+    assert_eq!(bar("done_without_ack", "green 0"), (5, false), "17 should fill 5 cells:\n{}", rows.join("\n"));
+    assert_eq!(bar("unhooked_actions", "green 0;"), (7, true), "145 should fill 7 cells and mark the cap:\n{}", rows.join("\n"));
+}
+
+/// Item 3: a zero value draws its own mark, so it does not read as the limit tick.
+#[test]
+fn zero_value_has_its_own_mark_apart_from_the_limit_tick_at_130x40() {
+    let rows = page(&health_with(|v| v["health"]["metrics"]["escalation_rate"]["value"] = serde_json::json!(0)), 130, 40);
+    let row = &rows[row_with(&rows, &["escalation_rate", "green 0.1"])];
+    assert!(row.contains('◦') && row.contains('┃'), "{row}");
+}
+
+/// Item 5: the selected row fills its Why cell, and its highlight covers the whole table width at 80x24.
+#[test]
+fn selected_row_fills_its_why_cell_and_its_highlight_spans_the_table_at_80x24() {
+    // The first run card has no next action and is under an hour, so the viewer has to fill its Why cell.
+    let app = app_with_flow(&FLOW_FIXTURE.replace("\"in_stage_minutes\": 70.0", "\"in_stage_minutes\": 3.0"));
+    let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    term.draw(|f| ui::draw(f, &app, &Theme::new(true, true))).unwrap();
+    let buf = term.backend().buffer().clone();
+    let y = (0..24u16).find(|&y| buf[(0, y)].symbol() == "▌").expect("no selected row");
+    let line: String = (0..80u16).map(|x| buf[(x, y)].symbol()).collect();
+    assert!(line.contains("no next action"), "empty Why cell: {line}");
+    let bg = buf[(0, y)].bg;
+    assert_ne!(bg, Color::Reset, "no highlight on the selected row");
+    assert!((0..80u16).all(|x| buf[(x, y)].bg == bg), "highlight stops short of the table edge: {line}");
+}
+
+/// Item 6: a count of one is singular on the MEMORY line.
+#[test]
+fn one_agent_is_singular_on_the_memory_line_at_130x40() {
+    let json = FLOW_FIXTURE.replace("\"agents\": 3,", "\"agents\": 1,").replace("\"state\": \"run\"", "\"state\": \"queued\"");
+    let rows = page(&app_with_flow(&json), 130, 40);
+    assert!(rows.iter().any(|r| r.contains("1 agent use")), "{}", rows.join("\n"));
+    assert!(!rows.iter().any(|r| r.contains("1 agents")), "{}", rows.join("\n"));
+}
+
+/// Round 3 item 1: the tries axis shows 0, 1, 2 and 3 each on its own row, at the row its value has on the chart.
+#[test]
+fn tries_axis_shows_every_tick_on_its_true_row_at_130x40() {
+    let rows = page(&window3_app(), 130, 40);
+    let top = row_with(&rows, &["tries per card"]);
+    // The label sits in the first five columns, the axis width. The bars start after it.
+    let at: Vec<(usize, usize)> = rows
+        .iter()
+        .enumerate()
+        .skip(top + 1)
+        .filter_map(|(i, r)| {
+            let s: String = r.chars().take(5).collect();
+            s.trim().parse::<usize>().ok().map(|v| (v, i))
+        })
+        .collect();
+    let row_of = |v: usize| at.iter().find(|(x, _)| *x == v).map(|(_, i)| *i);
+    let (r0, r3) = (row_of(0).expect("no 0 tick"), row_of(3).expect("no 3 tick"));
+    let span = r0 - r3;
+    for v in 0..=3usize {
+        let want = r0 - ((v as f64 / 3.0) * span as f64).round() as usize;
+        assert_eq!(row_of(v), Some(want), "tick {v} is not on its row:\n{}", rows.join("\n"));
+    }
+}
+
+/// Round 3 item 2: in a Health row the value bar and the limit tick share one scale. A value past the limit covers
+/// the tick, a value under it ends before the tick. Checked on the Bar column at 100 columns, where no chart is drawn.
+#[test]
+fn health_bar_end_and_limit_tick_share_one_scale_at_100x30() {
+    let end_and_tick = |value: f64| {
+        let rows = page(&health_with(|v| v["health"]["metrics"]["pass_at_1"]["value"] = serde_json::json!(value)), 100, 30);
+        let row: Vec<char> = rows[row_with(&rows, &["pass_at_1", "green 0.6"])].chars().collect();
+        let tick = row.iter().position(|c| *c == '┃').expect("no limit tick");
+        let last_fill = row.iter().rposition(|c| "█▏▎▍▌▋▊▉".contains(*c));
+        (tick, last_fill)
+    };
+    let (tick, end) = end_and_tick(0.737);
+    assert!(end.is_some_and(|e| e > tick), "0.737 should run past the 0.6 tick: tick {tick}, end {end:?}");
+    let (tick, end) = end_and_tick(0.3);
+    assert!(end.is_none_or(|e| e < tick), "0.3 should end before the 0.6 tick: tick {tick}, end {end:?}");
+}
+
+/// Round 3 item 3: the overflow mark shows only past the row's scale. 0.12 is inside the schema scale (its amber limit
+/// is 0.15), so it draws no mark. 0.25 is past the scale, so it does.
+#[test]
+fn overflow_mark_only_past_the_row_scale_at_100x30() {
+    let mark = |value: f64| {
+        let rows = page(&health_with(|v| v["health"]["metrics"]["schema_fault_rate"]["value"] = serde_json::json!(value)), 100, 30);
+        rows[row_with(&rows, &["schema_fault_rate", "green 0.05"])].contains('»')
+    };
+    assert!(!mark(0.12), "0.12 is inside the scale and must not show the overflow mark");
+    assert!(mark(0.25), "0.25 is past the scale and must show the overflow mark");
+}
+
+/// Round 3 item 4: the shared legend has its own row. No chart footer shares it.
+#[test]
+fn shared_legend_has_its_own_row_at_130x40() {
+    let rows = page(&window3_app(), 130, 40);
+    let leg = rows.iter().find(|r| r.contains("█ value")).expect("no legend row");
+    assert!(!leg.contains("oldest") && !leg.contains('╌'), "the legend shares a row with a chart footer:\n{leg}");
+}
+
