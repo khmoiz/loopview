@@ -244,6 +244,26 @@ pub struct Metrics {
     pub context: Option<Value>,
     /// Served models, sorted by name. Empty when the file has no `models` section.
     pub models: Vec<ModelRow>,
+    /// Time to complete (metrics.py `durations`). None for files written before the section existed.
+    pub durations: Option<Durations>,
+}
+
+/// Stats of one row, in minutes. A row with no items is left out of the file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DurStats {
+    pub n: Option<u64>,
+    pub shortest: Option<f64>,
+    pub avg_short_10: Option<f64>,
+    pub average: Option<f64>,
+    pub avg_long_10: Option<f64>,
+    pub longest: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Durations {
+    pub cards: Option<DurStats>,
+    /// Keyed by run profile, sorted.
+    pub profiles: BTreeMap<String, DurStats>,
 }
 
 /// One card on the Flow page (loop/flow.py). `state` and `wire_stage` are read from the file when it
@@ -752,10 +772,25 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
                 flags: strings(m, "flags"),
             })
             .collect(),
+        durations: root.get("durations").filter(|d| d.is_object()).map(durations_of),
     })
 }
 
-/// The file the viewer reads when --file is not given: the live metrics when they exist, else all-time.
+fn durations_of(d: &Value) -> Durations {
+    let stats = |v: &Value| DurStats {
+        n: uint(v, "n"),
+        shortest: num(v, "shortest"),
+        avg_short_10: num(v, "avg_short_10"),
+        average: num(v, "average"),
+        avg_long_10: num(v, "avg_long_10"),
+        longest: num(v, "longest"),
+    };
+    Durations {
+        cards: d.get("cards").map(stats),
+        profiles: object(d.get("profiles")).map(|(k, v)| (k.clone(), stats(v))).collect(),
+    }
+}
+
 pub fn default_file() -> PathBuf {
     let live = PathBuf::from("runs/loop/metrics/latest-live.json");
     if live.is_file() {
@@ -969,5 +1004,32 @@ mod tests {
             days_from_civil(1970, 3, 1) - days_from_civil(1970, 2, 28),
             1
         );
+    }
+
+    #[test]
+    fn durations_are_read_when_present_and_none_when_absent() {
+        let base = r#""health": {"overall": "green", "metrics": {}}"#;
+        let with = format!(
+            r#"{{{base}, "durations": {{"cards": {{"n": 10, "shortest": 1.0, "avg_short_10": 1.0, "average": 5.5, "avg_long_10": 10.0, "longest": 10.0}}, "profiles": {{"worker-haiku": {{"n": 4, "shortest": 2.0, "avg_short_10": 2.0, "average": 3.5, "avg_long_10": 5.0, "longest": 5.0}}}}}}}}"#
+        );
+        let m = parse(&with).expect("parses with durations");
+        let d = m.durations.expect("durations read");
+        let cards = d.cards.expect("cards row");
+        assert_eq!(cards.n, Some(10));
+        assert_eq!(cards.average, Some(5.5));
+        assert_eq!(cards.longest, Some(10.0));
+        let h = &d.profiles["worker-haiku"];
+        assert_eq!((h.n, h.avg_long_10), (Some(4), Some(5.0)));
+
+        let old = format!("{{{base}}}");
+        let m = parse(&old).expect("an old file without durations still parses");
+        assert_eq!(m.durations, None);
+    }
+
+    #[test]
+    fn a_profile_with_no_items_is_not_listed() {
+        let input = r#"{"health": {"overall": "green", "metrics": {}}, "durations": {"profiles": {}}}"#;
+        let d = parse(input).unwrap().durations.unwrap();
+        assert!(d.cards.is_none() && d.profiles.is_empty());
     }
 }

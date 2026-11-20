@@ -323,6 +323,11 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         let text = " █ value · ┃ limit · ◦ zero · » past scale · counts log to 100";
         f.render_widget(Paragraph::new(Line::styled(text, t.dim())), leg);
     }
+    // The time block: a title rule, a header, then one row for cards and one per profile (or one "no data" line).
+    let rows = app.metrics.durations.as_ref().map_or(0, |d| d.profiles.len() + usize::from(d.cards.is_some()));
+    let dur_h = 2 + rows.max(1) as u16;
+    let [body, dur] = Layout::vertical([Constraint::Min(0), Constraint::Length(dur_h)]).areas(body);
+    durations(f, dur, &app.metrics, t);
     if app.metrics.metrics.is_empty() {
         no_data(f, body, NO_METRICS, t);
     } else if body.width >= 130 {
@@ -353,6 +358,38 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 const NO_WINDOW: &str = "No window in the file.";
 /// pass@1 limit: green from 0.6 (the threshold text of pass_at_1 in data.rs).
 const PASS_LIMIT: f64 = 0.6;
+
+/// The "Time to complete" block (minutes): one row for cards, one per profile. "no data" when the file has none.
+fn durations(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
+    let body = section(f, area, "Time to complete", t);
+    let Some(d) = m.durations.as_ref().filter(|d| d.cards.is_some() || !d.profiles.is_empty()) else {
+        return no_data(f, body, "no data", t);
+    };
+    let stat = |name: &str, s: &data::DurStats| {
+        row(vec![
+            clip(name, 16),
+            num_opt(s.n),
+            mean(s.shortest),
+            mean(s.avg_short_10),
+            mean(s.average),
+            mean(s.avg_long_10),
+            mean(s.longest),
+        ])
+    };
+    let mut rows: Vec<Row<'static>> = d.cards.iter().map(|s| stat("cards", s)).collect();
+    rows.extend(d.profiles.iter().map(|(p, s)| stat(p, s)));
+    let head = ["Row (min)", "n", "shortest", "avg short 10%", "average", "avg long 10%", "longest"];
+    let widths = vec![
+        Constraint::Length(16),
+        Constraint::Length(5),
+        Constraint::Length(9),
+        Constraint::Length(14),
+        Constraint::Length(9),
+        Constraint::Length(13),
+        Constraint::Length(9),
+    ];
+    table(f, body, &head, rows, widths, None, t);
+}
 
 fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
     // The bar column needs 85 columns with the threshold text in full. Below that the table drops it.
