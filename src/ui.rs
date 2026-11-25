@@ -1972,8 +1972,8 @@ fn card_lines(c: &FlowCard, band: Band, w: usize, sel: bool, oldest: bool, done:
     let why_w = w.saturating_sub(fixed);
     let model = match (&c.served_model, c.state.as_str()) {
         (_, "on_you") | (None, _) => String::new(),
-        (Some(m), _) if band == Band::Compact => m.strip_prefix("claude-").unwrap_or(m).to_string(),
-        (Some(m), _) => m.clone(),
+        (Some(_), _) if band == Band::Compact => data::model_label(c).replace("claude-", ""),
+        (Some(_), _) => data::model_label(c),
     };
     // The selected row is drawn on the selection background, so every cell uses the text colour.
     let model_style = if !sel && c.model_source.as_deref() == Some("cfg") { t.dim() } else { t.text() };

@@ -218,3 +218,43 @@ fn missing_queue_file_says_so() {
     let e = data::load_queue(std::path::Path::new("tests/fixtures/no_such_queue.json")).unwrap_err();
     assert_eq!(e, "queue data missing");
 }
+
+fn one_card_flow(model: &str, pin: &str, default: &str, rework: bool) -> String {
+    let opt = |v: &str| if v.is_empty() { "null".to_string() } else { format!("\"{v}\"") };
+    let served = if model.is_empty() { "null".to_string() } else { format!("\"{model}\"") };
+    format!(
+        r#"{{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","cards":[{{"card":"t_m1","code":"P4-MODEL-CLEAR","group":"P4","state":"run","wire_stage":"worker","stage":"worker","status":"running","in_stage_minutes":4.0,"profile":"worker-haiku","served_model":{served},"model_source":"span","model_pin":{pin},"profile_default":{default},"rework":{rework}}}],"side":{{}}}}"#,
+        pin = opt(pin),
+        default = opt(default),
+    )
+}
+
+fn label_of(json: &str) -> String {
+    let f = data::parse_flow(json).unwrap();
+    data::model_label(&f.cards[0])
+}
+
+#[test]
+fn model_label_shows_base_for_the_profile_default_on_a_base_try() {
+    assert_eq!(label_of(&one_card_flow("claude-haiku-5-5", "", "claude-haiku-5-5", false)), "haiku (base)");
+}
+
+#[test]
+fn model_label_shows_rework_step_for_a_higher_step_on_rework() {
+    assert_eq!(label_of(&one_card_flow("claude-sonnet-5-5", "", "claude-haiku-5-5", true)), "sonnet (rework step)");
+}
+
+#[test]
+fn model_label_shows_pin_when_the_served_model_is_the_card_override() {
+    assert_eq!(label_of(&one_card_flow("claude-sonnet-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", false)), "sonnet (pin)");
+}
+
+#[test]
+fn model_label_shows_fallback_when_served_differs_from_default_and_pin() {
+    assert_eq!(label_of(&one_card_flow("claude-sonnet-5-5", "", "claude-haiku-5-5", false)), "sonnet (fallback)");
+}
+
+#[test]
+fn model_label_says_not_recorded_when_no_run_holds_the_served_model() {
+    assert_eq!(label_of(&one_card_flow("", "", "claude-haiku-5-5", false)), "? (not recorded)");
+}

@@ -379,6 +379,10 @@ fn row_with(rows: &[String], parts: &[&str]) -> usize {
 /// The owner's mock (V3b) with the S1 and S3 labels: sentence case, the owner queue named and marked ◆.
 fn relabel_v3b(line: &str) -> String {
     let pairs = [
+        ("claude-haiku-5-5", "? (not recorded)"), // the fixture has no profile_default, so the label cannot say base
+        ("claude-fable-5-2", "? (not recorded)"),
+        ("claude-sonnet-5-5", "? (not recorded)"),
+        ("claude-opus-5-5", "? (not recorded)"),
         ("■ amber = waits on you, shown at the step where it stopped", "◆ owner queue = waits on you, shown where it stopped"),
         ("■ amber = waits on you", "◆ owner queue = waits on you"),
         ("WHY → NEXT", "Why → next"),
@@ -722,7 +726,7 @@ fn table_puts_run_then_stuck_then_on_you_then_queued_at_130x40() {
 fn table_names_the_stage_as_executor_or_you_and_shows_the_profile() {
     let rows = page(&flow_app(), 130, 40);
     row_with(&rows, &["State", "Card", "Stage", "Profile", "Model", "In state"]);
-    row_with(&rows, &["▶ run", "P3-GATE", "executor", "worker-haiku", "claude-haiku-5-5", "1h 10m", "▲ slow: over 1h"]);
+    row_with(&rows, &["▶ run", "P3-GATE", "executor", "worker-haiku", "? (not recorded)", "1h 10m", "▲ slow: over 1h"]);
     row_with(&rows, &["◆ owner queue", "P2-F3", "you", "default", "4d 14h", "paused: resume or archive? ▲ oldest"]);
 }
 

@@ -283,6 +283,12 @@ pub struct FlowCard {
     pub served_model: Option<String>,
     /// `record`, `span` or `cfg`. `cfg` is the configured model, not one seen in a run.
     pub model_source: Option<String>,
+    /// The card's model override (set-model). None when the card has no pin.
+    pub model_pin: Option<String>,
+    /// The profile's configured model.
+    pub profile_default: Option<String>,
+    /// True when the card is on a rework step (the engine picks a higher model).
+    pub rework: bool,
     pub minutes_in_stage: Option<f64>,
     /// One of run, stuck, on_you, queued, parked, done.
     pub state: String,
@@ -410,6 +416,28 @@ fn wire_of(state: &str, id: &str, advisor: &[String], stage: &str) -> String {
     s.to_string()
 }
 
+/// Model and source for the running row: `haiku (base)`, `sonnet (rework step)`, `sonnet (pin)`,
+/// `sonnet (fallback)`, or `? (not recorded)` when no run holds the served model.
+pub fn model_label(c: &FlowCard) -> String {
+    let Some(served) = c.served_model.as_deref() else {
+        return "? (not recorded)".to_string();
+    };
+    let family = ["haiku", "sonnet", "opus", "luna", "terra", "sol", "fable"]
+        .into_iter()
+        .find(|f| served.contains(f))
+        .unwrap_or(served);
+    let source = if c.rework {
+        "rework step"
+    } else if c.model_pin.as_deref() == Some(served) {
+        "pin"
+    } else if let Some(default) = c.profile_default.as_deref() {
+        if served == default { "base" } else { "fallback" }
+    } else {
+        return "? (not recorded)".to_string();
+    };
+    format!("{family} ({source})")
+}
+
 /// Parses a flow file. Errors are one line that names the problem.
 pub fn parse_flow(input: &str) -> Result<Flow, String> {
     let root: Value = serde_json::from_str(input).map_err(|e| format!("not valid JSON ({e})"))?;
@@ -438,6 +466,9 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
             profile: text(c, "profile"),
             served_model: text(c, "served_model"),
             model_source: text(c, "model_source"),
+            model_pin: text(c, "model_pin"),
+            profile_default: text(c, "profile_default"),
+            rework: c.get("rework").and_then(Value::as_bool).unwrap_or(false),
             minutes_in_stage: num(c, "in_stage_minutes").or_else(|| num(c, "minutes_in_stage")),
             state,
             wire_stage: wire,
