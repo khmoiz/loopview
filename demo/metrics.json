@@ -1,0 +1,821 @@
+{
+  "generated": "__GENERATED__",
+  "scope": "live",
+  "spans": 118,
+  "health": {
+    "overall": "red",
+    "metrics": {
+      "pass_at_1": {
+        "value": 0.72,
+        "state": "green"
+      },
+      "escalation_rate": {
+        "value": 0.2,
+        "state": "amber"
+      },
+      "schema_fault_rate": {
+        "value": 0.08,
+        "state": "amber"
+      },
+      "unhooked_actions": {
+        "value": 0,
+        "state": "green"
+      },
+      "done_without_ack": {
+        "value": 2,
+        "state": "red"
+      }
+    }
+  },
+  "system": {
+    "cards": 13,
+    "done": 9,
+    "pass_at_1": 0.72,
+    "escalation_rate": 0.2,
+    "mean_tries_done": 1.3,
+    "unhooked_actions": 0,
+    "done_without_ack": 2,
+    "done_untracked": 0,
+    "runtime_faults": 1,
+    "schema_faults": {"invalid": 3, "entries": 38, "rate": 0.08},
+    "cost_per_done_card": 0.41,
+    "cost_per_successful_card": 0.44,
+    "tokens_per_done_card": 512000.0,
+    "prompt_growth_per_try": 1200.0,
+    "window": {
+      "cards": {
+        "ids": [
+          "t_api01",
+          "t_api02",
+          "t_api03",
+          "t_api04",
+          "t_web01",
+          "t_web02",
+          "t_web03",
+          "t_ops01",
+          "t_ops02",
+          "t_api12",
+          "t_web08",
+          "t_api18",
+          "t_ops04"
+        ]
+      }
+    }
+  },
+  "executors": {
+    "worker-haiku": {
+      "cards": 7,
+      "cards_first_verdict": 5,
+      "first_pass_acceptance": 0.71,
+      "mean_tries_done": 1.2
+    },
+    "worker-sonnet": {
+      "cards": 4,
+      "cards_first_verdict": 2,
+      "first_pass_acceptance": 0.5,
+      "mean_tries_done": 1.5
+    }
+  },
+  "reviewers": {
+    "reviewer-sonnet": {
+      "verdicts": 11,
+      "reject_rate": 0.27,
+      "cards_reviewed": 8
+    },
+    "reviewer-fable": {
+      "verdicts": 3,
+      "reject_rate": 0.33,
+      "cards_reviewed": 2
+    }
+  },
+  "profiles": {
+    "default": {
+      "role": "orchestrator",
+      "configured": "claude-opus-5-5",
+      "seen": "claude-opus-5-5"
+    },
+    "worker-haiku": {
+      "role": "worker",
+      "configured": "claude-haiku-5-5",
+      "seen": "claude-haiku-5-5"
+    },
+    "worker-sonnet": {
+      "role": "worker",
+      "configured": "auto",
+      "seen": "claude-sonnet-5-5"
+    },
+    "reviewer-sonnet": {
+      "role": "reviewer",
+      "configured": "claude-sonnet-5-5",
+      "seen": "claude-sonnet-5-5"
+    },
+    "reviewer-fable": {
+      "role": "reviewer",
+      "configured": "claude-fable-5-2",
+      "seen": "claude-fable-5-2"
+    }
+  },
+  "models": {
+    "claude-haiku-5-5": {
+      "runs": 19,
+      "cards": 7,
+      "profiles": [
+        "worker-haiku"
+      ],
+      "tokens_in": 6200000,
+      "tokens_out": 71000,
+      "fresh_in": 41000,
+      "cache_write": 410000,
+      "cache_read": 5749000,
+      "out": 71000,
+      "reasoning": 0,
+      "cache_hit": 0.927,
+      "tokens_per_run": 326316.0,
+      "est_cost_usd": 0.91,
+      "last_seen": "__GENERATED__",
+      "flags": []
+    },
+    "claude-sonnet-5-5": {
+      "runs": 14,
+      "cards": 8,
+      "profiles": [
+        "worker-sonnet",
+        "reviewer-sonnet"
+      ],
+      "tokens_in": 4800000,
+      "tokens_out": 52000,
+      "fresh_in": 52000,
+      "cache_write": 380000,
+      "cache_read": 4368000,
+      "out": 52000,
+      "reasoning": 0,
+      "cache_hit": 0.91,
+      "tokens_per_run": 342857.0,
+      "est_cost_usd": 3.12,
+      "last_seen": "__GENERATED__",
+      "flags": [
+        "fallback from claude-opus-5-5"
+      ]
+    },
+    "claude-opus-5-5": {
+      "runs": 6,
+      "cards": 3,
+      "profiles": [
+        "default"
+      ],
+      "tokens_in": 1900000,
+      "tokens_out": 24000,
+      "fresh_in": 30000,
+      "cache_write": 120000,
+      "cache_read": 1750000,
+      "out": 24000,
+      "reasoning": 0,
+      "cache_hit": 0.92,
+      "tokens_per_run": 316667.0,
+      "est_cost_usd": 4.6,
+      "last_seen": "__GENERATED__",
+      "flags": []
+    },
+    "claude-fable-5-2": {
+      "runs": 3,
+      "cards": 2,
+      "profiles": [
+        "reviewer-fable"
+      ],
+      "tokens_in": 210000,
+      "tokens_out": 3400,
+      "fresh_in": 210000,
+      "cache_write": 0,
+      "cache_read": 0,
+      "out": 3400,
+      "reasoning": 0,
+      "cache_hit": 0.0,
+      "tokens_per_run": 70000.0,
+      "est_cost_usd": 0.58,
+      "last_seen": "__GENERATED__",
+      "flags": []
+    }
+  },
+  "causes": {
+    "executor": 3,
+    "orchestrator": 2,
+    "spec": 1,
+    "unknown": 0
+  },
+  "cards": [
+    {
+      "card": "t_api01",
+      "code": "API-1",
+      "title": "[dev] add cursor paging to the orders list",
+      "done": true,
+      "tracked": true,
+      "acked": true,
+      "tries": 1,
+      "verdicts": [
+        "pass"
+      ],
+      "reviewers": [
+        "reviewer-sonnet"
+      ],
+      "first_pass": "yes",
+      "executor": "worker-haiku",
+      "escalations": 0,
+      "done_without_ack": false,
+      "tokens_in": 612000,
+      "tokens_out": 7400,
+      "total_tokens": 619400,
+      "tokens_per_run": 619400.0,
+      "heavy": false,
+      "cost_usd": 0.31
+    },
+    {
+      "card": "t_api02",
+      "code": "API-2",
+      "title": "[fix] timezone offset in the invoice export",
+      "done": true,
+      "tracked": true,
+      "acked": true,
+      "tries": 2,
+      "verdicts": [
+        "fail",
+        "pass"
+      ],
+      "reviewers": [
+        "reviewer-sonnet",
+        "reviewer-sonnet"
+      ],
+      "first_pass": "no",
+      "executor": "worker-sonnet",
+      "escalations": 0,
+      "done_without_ack": false,
+      "tokens_in": 1180000,
+      "tokens_out": 14100,
+      "total_tokens": 1194100,
+      "tokens_per_run": 597050.0,
+      "heavy": true,
+      "cost_usd": 0.88
+    },
+    {
+      "card": "t_api03",
+      "code": "API-3",
+      "title": "[dev] retry webhook deliveries with backoff",
+      "done": true,
+      "tracked": true,
+      "acked": true,
+      "tries": 1,
+      "verdicts": [
+        "pass"
+      ],
+      "reviewers": [
+        "reviewer-sonnet"
+      ],
+      "first_pass": "yes",
+      "executor": "worker-haiku",
+      "escalations": 0,
+      "done_without_ack": false,
+      "tokens_in": 540000,
+      "tokens_out": 6100,
+      "total_tokens": 546100,
+      "tokens_per_run": 546100.0,
+      "heavy": false,
+      "cost_usd": 0.27
+    },
+    {
+      "card": "t_api04",
+      "code": "API-4",
+      "title": "[dev] index the audit log by tenant",
+      "done": true,
+      "tracked": true,
+      "acked": false,
+      "tries": 1,
+      "verdicts": [
+        "pass"
+      ],
+      "reviewers": [
+        "reviewer-sonnet"
+      ],
+      "first_pass": "yes",
+      "executor": "worker-haiku",
+      "escalations": 0,
+      "done_without_ack": true,
+      "tokens_in": 498000,
+      "tokens_out": 5200,
+      "total_tokens": 503200,
+      "tokens_per_run": 503200.0,
+      "heavy": false,
+      "cost_usd": 0.25
+    },
+    {
+      "card": "t_web01",
+      "code": "WEB-1",
+      "title": "[dev] empty state for the saved searches",
+      "done": true,
+      "tracked": true,
+      "acked": true,
+      "tries": 1,
+      "verdicts": [
+        "pass"
+      ],
+      "reviewers": [
+        "reviewer-sonnet"
+      ],
+      "first_pass": "yes",
+      "executor": "worker-sonnet",
+      "escalations": 0,
+      "done_without_ack": false,
+      "tokens_in": 720000,
+      "tokens_out": 8800,
+      "total_tokens": 728800,
+      "tokens_per_run": 728800.0,
+      "heavy": false,
+      "cost_usd": 0.52
+    },
+    {
+      "card": "t_web02",
+      "code": "WEB-2",
+      "title": "[dev] pricing toggle keeps the yearly choice",
+      "done": true,
+      "tracked": true,
+      "acked": true,
+      "tries": 1,
+      "verdicts": [
+        "pass"
+      ],
+      "reviewers": [
+        "reviewer-sonnet"
+      ],
+      "first_pass": "yes",
+      "executor": "worker-haiku",
+      "escalations": 0,
+      "done_without_ack": false,
+      "tokens_in": 430000,
+      "tokens_out": 4900,
+      "total_tokens": 434900,
+      "tokens_per_run": 434900.0,
+      "heavy": false,
+      "cost_usd": 0.22
+    },
+    {
+      "card": "t_web03",
+      "code": "WEB-3",
+      "title": "[fix] cart badge counts removed items",
+      "done": true,
+      "tracked": true,
+      "acked": false,
+      "tries": 1,
+      "verdicts": [
+        "pass"
+      ],
+      "reviewers": [
+        "reviewer-sonnet"
+      ],
+      "first_pass": "yes",
+      "executor": "worker-haiku",
+      "escalations": 0,
+      "done_without_ack": true,
+      "tokens_in": 402000,
+      "tokens_out": 4300,
+      "total_tokens": 406300,
+      "tokens_per_run": 406300.0,
+      "heavy": false,
+      "cost_usd": 0.21
+    },
+    {
+      "card": "t_ops01",
+      "code": "OPS-1",
+      "title": "[ops] move the cron jobs to the new runner",
+      "done": true,
+      "tracked": true,
+      "acked": true,
+      "tries": 1,
+      "verdicts": [
+        "pass"
+      ],
+      "reviewers": [
+        "reviewer-fable"
+      ],
+      "first_pass": "yes",
+      "executor": "worker-haiku",
+      "escalations": 0,
+      "done_without_ack": false,
+      "tokens_in": 310000,
+      "tokens_out": 3100,
+      "total_tokens": 313100,
+      "tokens_per_run": 313100.0,
+      "heavy": false,
+      "cost_usd": 0.16
+    },
+    {
+      "card": "t_ops02",
+      "code": "OPS-2",
+      "title": "[ops] pin the base image digest",
+      "done": true,
+      "tracked": true,
+      "acked": true,
+      "tries": 2,
+      "verdicts": [
+        "fail",
+        "pass"
+      ],
+      "reviewers": [
+        "reviewer-fable",
+        "reviewer-fable"
+      ],
+      "first_pass": "no",
+      "executor": "worker-sonnet",
+      "escalations": 0,
+      "done_without_ack": false,
+      "tokens_in": 960000,
+      "tokens_out": 11000,
+      "total_tokens": 971000,
+      "tokens_per_run": 485500.0,
+      "heavy": false,
+      "cost_usd": 0.74
+    },
+    {
+      "card": "t_api12",
+      "code": "API-12",
+      "title": "[dev] rate limit the search endpoint",
+      "done": false,
+      "tracked": true,
+      "acked": false,
+      "tries": 2,
+      "verdicts": [
+        "fail"
+      ],
+      "reviewers": [
+        "reviewer-sonnet"
+      ],
+      "first_pass": "no",
+      "executor": "worker-haiku",
+      "escalations": 0,
+      "done_without_ack": false,
+      "tokens_in": 880000,
+      "tokens_out": 9600,
+      "total_tokens": 889600,
+      "tokens_per_run": 444800.0,
+      "heavy": false,
+      "cost_usd": 0.49
+    },
+    {
+      "card": "t_api18",
+      "code": "API-18",
+      "title": "[fix] pagination cursor drops the last page",
+      "done": false,
+      "tracked": true,
+      "acked": false,
+      "tries": 3,
+      "verdicts": [
+        "fail",
+        "fail",
+        "fail"
+      ],
+      "reviewers": [
+        "reviewer-sonnet"
+      ],
+      "first_pass": "no",
+      "executor": "worker-sonnet",
+      "escalations": 1,
+      "done_without_ack": false,
+      "tokens_in": 1400000,
+      "tokens_out": 16000,
+      "total_tokens": 1416000,
+      "tokens_per_run": 472000.0,
+      "heavy": true,
+      "cost_usd": 1.12
+    },
+    {
+      "card": "t_web08",
+      "code": "WEB-8",
+      "title": "[dev] keyboard focus in the date picker",
+      "done": false,
+      "tracked": true,
+      "acked": false,
+      "tries": 1,
+      "verdicts": [
+        "pass"
+      ],
+      "reviewers": [
+        "reviewer-sonnet"
+      ],
+      "first_pass": "yes",
+      "executor": "worker-sonnet",
+      "escalations": 0,
+      "done_without_ack": false,
+      "tokens_in": 610000,
+      "tokens_out": 7200,
+      "total_tokens": 617200,
+      "tokens_per_run": 617200.0,
+      "heavy": false,
+      "cost_usd": 0.43
+    },
+    {
+      "card": "t_ops04",
+      "code": "OPS-4",
+      "title": "[dev] nightly export timeout",
+      "done": false,
+      "tracked": true,
+      "acked": false,
+      "tries": 1,
+      "verdicts": ["pass"],
+      "reviewers": ["reviewer-sonnet"],
+      "first_pass": "yes",
+      "executor": "worker-haiku",
+      "escalations": 0,
+      "done_without_ack": false,
+      "tokens_in": 220000,
+      "tokens_out": 2100,
+      "total_tokens": 222100,
+      "tokens_per_run": 222100.0,
+      "heavy": false,
+      "cost_usd": 0.12
+    }
+  ],
+  "areas": {
+    "resume": {
+      "claude-sonnet-5-5": {
+        "pass_rate": 0.857,
+        "records": 14,
+        "review_rounds_mean": 1.3
+      },
+      "claude-haiku-5-5": {
+        "pass_rate": 0.625,
+        "records": 8,
+        "review_rounds_mean": 1.9
+      }
+    },
+    "fill": {
+      "platform-x": {
+        "error_rate": 0.22,
+        "errors": 2,
+        "records": 9
+      },
+      "platform-y": {
+        "error_rate": 0.0,
+        "errors": 0,
+        "records": 6
+      }
+    },
+    "apply": {
+      "platform-x": {
+        "applied": 4,
+        "blocked": 1,
+        "pending": 2,
+        "step": 5
+      },
+      "platform-y": {
+        "applied": 3,
+        "blocked": 0,
+        "pending": 1,
+        "step": 4
+      }
+    },
+    "account": {
+      "by_status": {
+        "created": 3,
+        "verified": 2
+      },
+      "records": 5
+    },
+    "mail": {
+      "by_class": {
+        "account": 3,
+        "other": 2,
+        "receipt": 4,
+        "verification_code": 8
+      },
+      "records": 17
+    },
+    "captcha": {
+      "widget-a": {
+        "outcomes": 12,
+        "solve_rate": 0.75,
+        "solved": 9
+      },
+      "widget-b": {
+        "outcomes": 4,
+        "solve_rate": 1.0,
+        "solved": 4
+      }
+    }
+  },
+  "context": {
+    "per_card": {
+      "cost_usd": 0.44,
+      "count": 12,
+      "tokens_in": {
+        "max": 1400000,
+        "mean": 780000.0
+      },
+      "tokens_out": {
+        "max": 16000,
+        "mean": 8400.0
+      }
+    },
+    "per_job": {
+      "cost_usd": 0.09,
+      "count": 3,
+      "tokens_in": {
+        "max": 260000,
+        "mean": 205000.0
+      },
+      "tokens_out": {
+        "max": 3100,
+        "mean": 2400.0
+      }
+    },
+    "per_model": {
+      "claude-haiku-5-5": {
+        "cost_usd": 0.05,
+        "count": 19,
+        "tokens_in": {
+          "max": 410000,
+          "mean": 326000.0
+        },
+        "tokens_out": {
+          "max": 5200,
+          "mean": 3700.0
+        }
+      },
+      "claude-sonnet-5-5": {
+        "cost_usd": 0.22,
+        "count": 14,
+        "tokens_in": {
+          "max": 720000,
+          "mean": 342000.0
+        },
+        "tokens_out": {
+          "max": 8800,
+          "mean": 3700.0
+        }
+      }
+    },
+    "per_role": {
+      "worker": {
+        "cost_usd": 0.38,
+        "count": 11,
+        "tokens_in": {
+          "max": 1400000,
+          "mean": 690000.0
+        },
+        "tokens_out": {
+          "max": 16000,
+          "mean": 7600.0
+        }
+      },
+      "reviewer": {
+        "cost_usd": 0.06,
+        "count": 9,
+        "tokens_in": {
+          "max": 210000,
+          "mean": 88000.0
+        },
+        "tokens_out": {
+          "max": 2000,
+          "mean": 900.0
+        }
+      }
+    },
+    "per_step": {
+      "executor": {
+        "cost_usd": 0.38,
+        "count": 11,
+        "tokens_in": {
+          "max": 1400000,
+          "mean": 690000.0
+        },
+        "tokens_out": {
+          "max": 16000,
+          "mean": 7600.0
+        }
+      },
+      "reviewer": {
+        "cost_usd": 0.06,
+        "count": 9,
+        "tokens_in": {
+          "max": 210000,
+          "mean": 88000.0
+        },
+        "tokens_out": {
+          "max": 2000,
+          "mean": 900.0
+        }
+      }
+    },
+    "per_try": {
+      "1": {
+        "cost_usd": 0.3,
+        "count": 11,
+        "tokens_in": {
+          "max": 720000,
+          "mean": 520000.0
+        },
+        "tokens_out": {
+          "max": 9600,
+          "mean": 6200.0
+        }
+      },
+      "2": {
+        "cost_usd": 0.7,
+        "count": 4,
+        "tokens_in": {
+          "max": 1400000,
+          "mean": 1100000.0
+        },
+        "tokens_out": {
+          "max": 16000,
+          "mean": 12000.0
+        }
+      },
+      "3": {
+        "cost_usd": 1.1,
+        "count": 1,
+        "tokens_in": {
+          "max": 1400000,
+          "mean": 1400000.0
+        },
+        "tokens_out": {
+          "max": 16000,
+          "mean": 16000.0
+        }
+      }
+    },
+    "top_cards": [
+      {
+        "id": "t_api18",
+        "tokens_in": 1400000,
+        "tokens_out": 16000,
+        "code": "API-18",
+        "title": "[fix] pagination cursor drops the last page"
+      },
+      {
+        "id": "t_api02",
+        "tokens_in": 1180000,
+        "tokens_out": 14100,
+        "code": "API-2",
+        "title": "[fix] timezone offset in the invoice export"
+      },
+      {
+        "id": "t_api12",
+        "tokens_in": 880000,
+        "tokens_out": 9600,
+        "code": "API-12",
+        "title": "[dev] rate limit the search endpoint"
+      }
+    ],
+    "top_jobs": [
+      {
+        "id": "job-demo-001",
+        "tokens_in": 260000,
+        "tokens_out": 3100,
+        "company": "Example Labs",
+        "role": "ML Platform Engineer"
+      },
+      {
+        "id": "job-demo-002",
+        "tokens_in": 210000,
+        "tokens_out": 2600,
+        "company": "Northwind",
+        "role": "Data Engineer"
+      },
+      {
+        "id": "job-demo-003",
+        "tokens_in": 150000,
+        "tokens_out": 1500,
+        "company": "Acme Robotics",
+        "role": "Backend Developer"
+      }
+    ]
+  },
+  "durations": {
+    "cards": {
+      "n": 9,
+      "shortest": 12.0,
+      "avg_short_10": 14.5,
+      "average": 38.2,
+      "avg_long_10": 74.0,
+      "longest": 96.0
+    },
+    "profiles": {
+      "worker-haiku": {
+        "n": 6,
+        "shortest": 9.0,
+        "avg_short_10": 11.0,
+        "average": 22.4,
+        "avg_long_10": 41.0,
+        "longest": 52.0
+      },
+      "worker-sonnet": {
+        "n": 3,
+        "shortest": 26.0,
+        "avg_short_10": 30.0,
+        "average": 61.0,
+        "avg_long_10": 88.0,
+        "longest": 96.0
+      }
+    }
+  },
+  "notes": [
+    "Demo data for screenshots: the names and numbers are made up."
+  ]
+}

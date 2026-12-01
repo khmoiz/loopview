@@ -53,11 +53,7 @@ fn metrics_rank_worst_first_then_by_name() {
 #[test]
 fn null_metric_value_is_unknown_state() {
     let m = data::parse(GOOD).unwrap();
-    let schema = m
-        .metrics
-        .iter()
-        .find(|x| x.name == "schema_fault_rate")
-        .unwrap();
+    let schema = m.metrics.iter().find(|x| x.name == "schema_fault_rate").unwrap();
     assert_eq!(schema.value, None);
     assert_eq!(schema.state, State::Unknown);
     assert_eq!(State::Unknown.rank(), State::Amber.rank());
@@ -78,10 +74,7 @@ fn card_state_and_final_action_follow_the_counts() {
 fn card_trail_is_rebuilt_in_order_from_counts() {
     let m = data::parse(GOOD).unwrap();
     let c = m.cards.iter().find(|c| c.id == "t_0a1b2c02").unwrap();
-    assert_eq!(
-        c.trail(),
-        vec!["receipt", "verdict fail", "receipt", "verdict pass"]
-    );
+    assert_eq!(c.trail(), vec!["receipt", "verdict fail", "receipt", "verdict pass"]);
 }
 
 #[test]
@@ -118,10 +111,7 @@ fn cards_and_jobs_carry_names_and_an_unknown_job_keeps_its_id() {
     assert_eq!(c.title.as_deref(), Some("invented sample one"));
     assert_eq!(m.name("t_0a1b2c01"), "LOOP-41 invented sample one");
     assert_eq!(m.name("t_0a1b2c04"), "t_0a1b2c04");
-    assert_eq!(
-        m.name("job-demo-001"),
-        "Example Labs · ML Platform Engineer"
-    );
+    assert_eq!(m.name("job-demo-001"), "Example Labs · ML Platform Engineer");
     assert_eq!(m.name("job-demo-002"), "job-demo-002");
 }
 
@@ -160,10 +150,7 @@ fn flow_file_errors_name_the_problem_on_one_line() {
 
 #[test]
 fn flow_file_is_per_board_and_the_board_name_is_checked() {
-    assert_eq!(
-        data::flow_file("jobhunter"),
-        Path::new("runs/loop/flow/jobhunter.json")
-    );
+    assert_eq!(data::flow_file("jobhunter"), Path::new("runs/loop/flow/jobhunter.json"));
     assert!(data::valid_board("jobhunter-loop_2"));
     assert!(!data::valid_board("../etc"));
     assert!(!data::valid_board("a/b"));
@@ -174,11 +161,7 @@ fn flow_file_is_per_board_and_the_board_name_is_checked() {
 fn models_block_gives_one_row_per_served_model_with_its_flags() {
     let m = data::parse(GOOD).unwrap();
     assert_eq!(m.models.len(), 3);
-    let fallback = m
-        .models
-        .iter()
-        .find(|r| r.name == "claude-sonnet-5-5")
-        .unwrap();
+    let fallback = m.models.iter().find(|r| r.name == "claude-sonnet-5-5").unwrap();
     assert_eq!(fallback.flags, vec!["fallback from claude-haiku-5-5"]);
     assert_eq!(fallback.tokens_in, None, "null tokens stay unknown");
     let fable = m.models.iter().find(|r| r.name == "fable-5-5").unwrap();
@@ -191,7 +174,6 @@ fn a_metrics_file_without_models_has_no_rows() {
     let m = data::parse(NO_AREAS).unwrap();
     assert!(m.models.is_empty());
 }
-
 
 const QUEUE_FIXTURE: &str = include_str!("fixtures/queue_fixture.json");
 
@@ -246,7 +228,10 @@ fn model_label_shows_rework_step_for_a_higher_step_on_rework() {
 
 #[test]
 fn model_label_shows_pin_when_the_served_model_is_the_card_override() {
-    assert_eq!(label_of(&one_card_flow("claude-sonnet-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", false)), "sonnet (pin)");
+    assert_eq!(
+        label_of(&one_card_flow("claude-sonnet-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", false)),
+        "sonnet (pin)"
+    );
 }
 
 #[test]

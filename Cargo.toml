@@ -2,8 +2,11 @@
 name = "loopview"
 version = "0.1.0"
 edition = "2021"
-description = "Read-only terminal viewer for the loop health metrics (python3 -m loop metrics)."
-license = "UNLICENSED"
+description = "Read-only terminal dashboard for a team of coding agents: flow, health, tokens and queues."
+license = "MIT"
+repository = "https://github.com/khmoiz/loopview"
+readme = "README.md"
+rust-version = "1.85"
 publish = false
 
 [dependencies]

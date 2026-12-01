@@ -1,0 +1,40 @@
+loopview · jobhunter · live · flow 15:33:42
+ 1 Flow  2 Health  3 Cards  4 Roles  5 Failures  6 Tokens  7 Resumes  8 Apps  9 Models
+
+ ▶ RUN 3    ! STUCK 2    ■ ON YOU 3    · QUEUED 9    ✓ DONE 22    = 39 cards    ▲ HEALTH amber: schema faults 8% · press 2
+ ENGINE ✓ 15:32 · no errors · last release P2-B5 · 3 queued cards held for parents  │  WATCH ✓ 15:23 · no open alerts
+ MEMORY ✓ 59% free · workers start above 10% · local LLM asleep · 3 agents use 3.1 GB
+
+       queued                     plan          executor                        reviewer                        done
+ LOOP ━[· 1 queued]─────────────────────────────────────────────────────────────────────────────────────────────[✓ 2 done]
+ P2   ━[· 1 queued  ■ P2-F3 paused]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[! P2-RENDER, P2-B5 stuck]──────[✓ 3 done]
+ P3   ━[· 7 queued  ■ 2 paused]━━━━━━━━━━━━━━━━━[▶ P3-GATE, P3-FLOW-DATA2]──────────────────────────────────────[✓ 17 done]
+                                                ↺ advisor detour: ▶ P3-FLOW-DESIGN (Fable, 3m)
+ lanes: LOOP = loop tooling · P2 = resume · P3 = apply      ■ amber = waits on you, shown at the step where it stopped
+ ■ NEEDS YOU  P2-F3 4d 14h · P3-2.9 1d 22h · P3-E2E-3 1d 22h   (paused: resume or archive?)
+
+ STATE     CARD            STAGE     PROFILE          MODEL             IN STATE  WHY, AND WHAT IS NEXT
+▌▶ run     P3-GATE         executor  worker-haiku     claude-haiku-5-5    1h 10m  ▲ slow: over 1h
+ ▶ run     P3-FLOW-DESIGN  advisor   reviewer-fable   claude-fable-5-2        3m
+ ▶ run     P3-FLOW-DATA2   executor  worker-haiku     claude-haiku-5-5        3m
+
+ ! stuck   P2-RENDER       reviewer  worker-haiku     claude-haiku-5-5       12m  needs orchestrator: triage
+ ! stuck   P2-B5           reviewer  reviewer-sonnet  claude-sonnet-5-5       1m  needs orchestrator: commit the reviewed patch
+
+ ■ on you  P2-F3           you       default                              4d 14h  paused: resume or archive? ▲ oldest
+ ■ on you  P3-2.9          you       worker-haiku                         1d 22h  paused: resume or archive?
+ ■ on you  P3-E2E-3        you       worker-haiku                         1d 22h  paused: resume or archive?
+
+ · queued  P3-STATUS                 worker-haiku     claude-haiku-5-5       56m  after P3-GATE
+ · queued  P2-WRITER                 worker-haiku     claude-haiku-5-5       30m  after P2-RENDER
+ · queued  P3-B6                     worker-haiku     claude-haiku-5-5       24m  after P3-FLOW-BUILD
+ · queued  P3-B1                     worker-haiku     claude-haiku-5-5       21m  after P3-GATE, P3-STATUS
+ · queued  P3-B3                     worker-haiku     claude-haiku-5-5       20m  after P3-B1
+ · queued  P3-B4                     worker-haiku     claude-haiku-5-5       19m  after P3-B1, P3-B3
+ · queued  P3-VIEW                   worker-haiku     claude-haiku-5-5       17m  after P3-STATUS, P3-B6, P3-B1
+ · queued  LOOP-FINAL3               reviewer-fable   claude-fable-5-2        2m  after all phase-B cards
+ · queued  P3-FLOW-BUILD             worker-haiku     claude-haiku-5-5        1m  paused by orchestrator · after P3-FLOW-DESIGN +1
+ ✓ 22 done · last P3-B2 14m ago · d: done list
+
+
+ Tab page · ↑↓ select · Enter open card · g lane · d done list · / filter · r reload · ? keys and stage names · q quit

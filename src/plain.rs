@@ -13,10 +13,8 @@ const LANES: [&str; 6] = ["queued", "plan", "worker", "reviewer", "done", "advis
 /// flow file is not loaded.
 pub fn json(app: &App) -> Option<Value> {
     let flow = app.flow.as_ref()?;
-    let counts: BTreeMap<&str, usize> = STATES
-        .iter()
-        .map(|s| (*s, flow.cards.iter().filter(|c| c.state == *s).count()))
-        .collect();
+    let counts: BTreeMap<&str, usize> =
+        STATES.iter().map(|s| (*s, flow.cards.iter().filter(|c| c.state == *s).count())).collect();
     let mut lanes: BTreeMap<&str, Vec<&str>> = LANES.iter().map(|l| (*l, Vec::new())).collect();
     for c in &flow.cards {
         lanes.entry(c.wire_stage.as_str()).or_default().push(c.code.as_str());
@@ -32,12 +30,8 @@ pub fn json(app: &App) -> Option<Value> {
             })
         })
         .collect();
-    let refused: Vec<Value> = flow
-        .engine
-        .refused
-        .iter()
-        .map(|(code, reason)| json!({"code": code, "reason": reason}))
-        .collect();
+    let refused: Vec<Value> =
+        flow.engine.refused.iter().map(|(code, reason)| json!({"code": code, "reason": reason})).collect();
     Some(json!({
         "board": app.board,
         "data_age_s": data::parse_iso(&flow.generated).map(|t| app.now - t),
@@ -56,21 +50,12 @@ pub fn json(app: &App) -> Option<Value> {
 pub fn summary(m: &Metrics, now: i64) -> String {
     let mut out = format!("Overall health: {}.\n", m.overall.word());
     for metric in m.ranked_metrics() {
-        let value = metric
-            .value
-            .map_or("no data".to_string(), |v| v.to_string());
-        out += &format!(
-            "{}: {} ({}; threshold {})\n",
-            metric.name,
-            value,
-            metric.state.word(),
-            threshold(&metric.name)
-        );
+        let value = metric.value.map_or("no data".to_string(), |v| v.to_string());
+        out +=
+            &format!("{}: {} ({}; threshold {})\n", metric.name, value, metric.state.word(), threshold(&metric.name));
     }
     match m.age_hours(now) {
-        Some(h) if h > 24 => {
-            out += &format!("Data age: {h} h (older than 24 h; run python3 -m loop metrics)\n")
-        }
+        Some(h) if h > 24 => out += &format!("Data age: {h} h (older than 24 h; run python3 -m loop metrics)\n"),
         Some(h) => out += &format!("Data age: {h} h\n"),
         None => out += "Data age: no data\n",
     }

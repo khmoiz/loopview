@@ -37,10 +37,7 @@ impl Theme {
 
     pub fn from_env() -> Theme {
         let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
-        let truecolor = matches!(
-            std::env::var("COLORTERM").as_deref(),
-            Ok("truecolor" | "24bit")
-        );
+        let truecolor = matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit"));
         Theme::new(!no_color, truecolor)
     }
 
@@ -109,22 +106,12 @@ impl Theme {
 /// Nearest entry of the xterm 256-colour palette (6x6x6 cube or the grey ramp).
 pub fn nearest_256(c: (u8, u8, u8)) -> u8 {
     const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
-    let level = |v: u8| -> usize {
-        (0..6)
-            .min_by_key(|&i| (i32::from(LEVELS[i]) - i32::from(v)).abs())
-            .unwrap_or(0)
-    };
+    let level = |v: u8| -> usize { (0..6).min_by_key(|&i| (i32::from(LEVELS[i]) - i32::from(v)).abs()).unwrap_or(0) };
     let dist = |a: (u8, u8, u8), b: (i32, i32, i32)| -> i32 {
-        (i32::from(a.0) - b.0).pow(2)
-            + (i32::from(a.1) - b.1).pow(2)
-            + (i32::from(a.2) - b.2).pow(2)
+        (i32::from(a.0) - b.0).pow(2) + (i32::from(a.1) - b.1).pow(2) + (i32::from(a.2) - b.2).pow(2)
     };
     let (ri, gi, bi) = (level(c.0), level(c.1), level(c.2));
-    let cube_rgb = (
-        i32::from(LEVELS[ri]),
-        i32::from(LEVELS[gi]),
-        i32::from(LEVELS[bi]),
-    );
+    let cube_rgb = (i32::from(LEVELS[ri]), i32::from(LEVELS[gi]), i32::from(LEVELS[bi]));
     let cube = 16 + 36 * ri as u8 + 6 * gi as u8 + bi as u8;
     let avg = (i32::from(c.0) + i32::from(c.1) + i32::from(c.2)) / 3;
     let gray_i = ((avg - 8 + 5) / 10).clamp(0, 23);
@@ -164,9 +151,6 @@ mod tests {
     #[test]
     fn unknown_state_is_dim_not_amber() {
         assert_eq!(State::Unknown.symbol(), "·");
-        assert_eq!(
-            Theme::new(true, true).state(State::Unknown).fg,
-            Some(Color::Rgb(DIM.0, DIM.1, DIM.2))
-        );
+        assert_eq!(Theme::new(true, true).state(State::Unknown).fg, Some(Color::Rgb(DIM.0, DIM.1, DIM.2)));
     }
 }

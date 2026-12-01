@@ -15,7 +15,7 @@ const TICK: Duration = Duration::from_millis(250);
 /// How often the metrics and flow files are checked for a new write (the viewer never writes them).
 const AUTO_EVERY: Duration = Duration::from_secs(2);
 
-/// Read-only viewer for the loop: the Flow wire and the health metrics (python3 -m loop metrics).
+/// Read-only terminal dashboard for a team of coding agents. Try: loopview --demo
 #[derive(Parser)]
 #[command(name = "loopview", version, about, long_about = None)]
 struct Cli {
@@ -37,12 +37,37 @@ struct Cli {
     /// Start with the rows narrowed to these terms (any term matches; Backspace or Esc clears).
     #[arg(long, value_name = "TEXT")]
     filter: Option<String>,
+    /// Show the built-in demo board (invented data, board `demo`). Combines with --plain and --json.
+    #[arg(long)]
+    demo: bool,
+}
+
+/// The demo files. Their `generated` time is a placeholder that the write replaces with the current time.
+const DEMO_METRICS: &str = include_str!("../demo/metrics.json");
+const DEMO_FLOW: &str = include_str!("../demo/flow.json");
+const DEMO_QUEUE: &str = include_str!("../demo/queue.json");
+const DEMO_TIME: &str = "__GENERATED__";
+
+/// Writes the demo files under the temp dir and makes that dir the current folder, so the default paths read them.
+fn enter_demo() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join("loopview-demo");
+    let now = data::iso_utc(now_epoch());
+    for (path, body) in [
+        (["runs", "loop", "metrics", "latest.json"], DEMO_METRICS),
+        (["runs", "loop", "flow", "demo.json"], DEMO_FLOW),
+        (["runs", "loop", "live", "queue.json"], DEMO_QUEUE),
+    ] {
+        let file = dir.join(PathBuf::from_iter(path));
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(file, body.replace(DEMO_TIME, &now))?;
+    }
+    std::env::set_current_dir(dir)
 }
 
 fn now_epoch() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
 fn run(terminal: &mut DefaultTerminal, app: &mut App, theme: &Theme) -> std::io::Result<()> {
@@ -78,7 +103,16 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, theme: &Theme) -> std::io:
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    if cli.demo {
+        if let Err(e) = enter_demo() {
+            eprintln!("loopview: cannot write the demo files: {e}");
+            return ExitCode::from(1);
+        }
+        cli.file = Some(PathBuf::from_iter(["runs", "loop", "metrics", "latest.json"]));
+        cli.flow = None;
+        cli.board = "demo".to_string();
+    }
     if !data::valid_board(&cli.board) {
         eprintln!("loopview: --board takes letters, digits, '-' and '_' only: {}", cli.board);
         return ExitCode::from(2);

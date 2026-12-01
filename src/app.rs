@@ -258,9 +258,7 @@ impl App {
     /// The footer's "reloaded HH:MM:SS", in the clock of the flow file (or UTC when there is none).
     fn mark_reloaded(&mut self) {
         let base = self.flow.as_ref().map_or(self.metrics.generated.as_str(), |f| f.generated.as_str());
-        let clock = data::clock_at(base, self.now)
-            .or_else(|| data::clock_at(UTC_BASE, self.now))
-            .unwrap_or_default();
+        let clock = data::clock_at(base, self.now).or_else(|| data::clock_at(UTC_BASE, self.now)).unwrap_or_default();
         self.status = Some(format!("reloaded {clock}"));
         self.reloaded_at = Some(self.now);
     }
@@ -312,13 +310,8 @@ impl App {
             Filter::State(CardState::Green),
             Filter::State(CardState::Open),
         ];
-        let mut names: Vec<String> = self
-            .metrics
-            .executors
-            .iter()
-            .chain(self.metrics.reviewers.iter())
-            .map(|a| a.name.clone())
-            .collect();
+        let mut names: Vec<String> =
+            self.metrics.executors.iter().chain(self.metrics.reviewers.iter()).map(|a| a.name.clone()).collect();
         names.sort();
         names.dedup();
         out.extend(names.into_iter().map(Filter::Actor));
@@ -333,10 +326,7 @@ impl App {
     /// True when no text filter is set, or any of its terms is part of one of `fields` (case-insensitive).
     fn text_hit(&self, fields: &[&str]) -> bool {
         let terms: Vec<String> = self.text.split_whitespace().map(str::to_lowercase).collect();
-        terms.is_empty()
-            || terms
-                .iter()
-                .any(|t| fields.iter().any(|f| f.to_lowercase().contains(t.as_str())))
+        terms.is_empty() || terms.iter().any(|t| fields.iter().any(|f| f.to_lowercase().contains(t.as_str())))
     }
 
     fn card_text(&self, c: &Card) -> bool {
@@ -363,16 +353,9 @@ impl App {
 
     pub fn visible_cards(&self) -> Vec<&Card> {
         let f = self.filter();
-        let mut v: Vec<&Card> = self
-            .metrics
-            .cards
-            .iter()
-            .filter(|c| f.matches(c) && self.card_text(c))
-            .collect();
+        let mut v: Vec<&Card> = self.metrics.cards.iter().filter(|c| f.matches(c) && self.card_text(c)).collect();
         match self.sort {
-            Sort::Worst => {
-                v.sort_by(|a, b| (a.state().rank(), &a.id).cmp(&(b.state().rank(), &b.id)))
-            }
+            Sort::Worst => v.sort_by(|a, b| (a.state().rank(), &a.id).cmp(&(b.state().rank(), &b.id))),
             Sort::Id => v.sort_by(|a, b| a.id.cmp(&b.id)),
         }
         v
@@ -381,11 +364,7 @@ impl App {
     /// Rows that Enter can open on the current page, in display order.
     pub fn selectable(&self) -> Vec<Target> {
         match self.page {
-            Page::Cards => self
-                .visible_cards()
-                .iter()
-                .map(|c| Target::Card(c.id.clone()))
-                .collect(),
+            Page::Cards => self.visible_cards().iter().map(|c| Target::Card(c.id.clone())).collect(),
             Page::Roles => self
                 .metrics
                 .executors
@@ -405,12 +384,7 @@ impl App {
                 .top_rows("top_cards")
                 .into_iter()
                 .map(|(id, _, _)| Target::Card(id))
-                .chain(
-                    self.metrics
-                        .top_rows("top_jobs")
-                        .into_iter()
-                        .map(|(id, _, _)| Target::Job(id)),
-                )
+                .chain(self.metrics.top_rows("top_jobs").into_iter().map(|(id, _, _)| Target::Job(id)))
                 .collect(),
             _ => Vec::new(),
         }
@@ -441,7 +415,7 @@ impl App {
         let lane = self.group();
         f.cards
             .iter()
-            .filter(|c| lane.as_deref().map_or(true, |g| c.group == g))
+            .filter(|c| lane.as_deref().is_none_or(|g| c.group == g))
             .filter(|c| self.flow_done || c.state != "done")
             .filter(|c| self.flow_text(c))
             .count()
@@ -456,21 +430,14 @@ impl App {
     fn open_card(&mut self, id: &str) {
         self.filter_idx = 0;
         self.go(Page::Cards);
-        let pos = self
-            .visible_cards()
-            .iter()
-            .position(|c| c.id == id)
-            .unwrap_or(0);
+        let pos = self.visible_cards().iter().position(|c| c.id == id).unwrap_or(0);
         self.sel[Page::Cards.index()] = pos;
     }
 
     fn open_actor(&mut self, name: &str) {
         self.go(Page::Cards);
         let opts = self.filter_options();
-        self.filter_idx = opts
-            .iter()
-            .position(|f| *f == Filter::Actor(name.to_string()))
-            .unwrap_or(0);
+        self.filter_idx = opts.iter().position(|f| *f == Filter::Actor(name.to_string())).unwrap_or(0);
     }
 
     fn step(&mut self, delta: i32) {
@@ -509,20 +476,10 @@ impl App {
             }
             KeyCode::Char('d') if self.page == Page::Flow => self.flow_done = !self.flow_done,
             KeyCode::Char('s') if self.page == Page::Cards => {
-                self.sort = if self.sort == Sort::Worst {
-                    Sort::Id
-                } else {
-                    Sort::Worst
-                };
+                self.sort = if self.sort == Sort::Worst { Sort::Id } else { Sort::Worst };
                 self.sel[Page::Cards.index()] = 0;
-                self.status = Some(format!(
-                    "sort: {}",
-                    if self.sort == Sort::Worst {
-                        "worst state"
-                    } else {
-                        "card id"
-                    }
-                ));
+                self.status =
+                    Some(format!("sort: {}", if self.sort == Sort::Worst { "worst state" } else { "card id" }));
             }
             KeyCode::Char('f') if self.page == Page::Cards => {
                 self.filter_idx = (self.filter_idx + 1) % self.filter_options().len();

@@ -365,12 +365,8 @@ pub struct System {
 impl Flow {
     /// Distinct groups (LOOP, P2, P3, other) of the cards and of the `groups` section, sorted.
     pub fn groups(&self) -> Vec<String> {
-        let mut g: Vec<String> = self
-            .cards
-            .iter()
-            .map(|c| c.group.clone())
-            .chain(self.listed_groups.iter().cloned())
-            .collect();
+        let mut g: Vec<String> =
+            self.cards.iter().map(|c| c.group.clone()).chain(self.listed_groups.iter().cloned()).collect();
         g.sort();
         g.dedup();
         g
@@ -408,9 +404,7 @@ fn wire_of(state: &str, id: &str, advisor: &[String], stage: &str) -> String {
         "done" => "done",
         "on_you" => "owner",
         _ if advisor.iter().any(|a| a == id) => "advisor",
-        _ if stage.is_empty() || stage.starts_with("blocked") || stage == "running" => {
-            "orchestrator"
-        }
+        _ if stage.is_empty() || stage.starts_with("blocked") || stage == "running" => "orchestrator",
         _ => stage,
     };
     s.to_string()
@@ -431,7 +425,11 @@ pub fn model_label(c: &FlowCard) -> String {
     } else if c.model_pin.as_deref() == Some(served) {
         "pin"
     } else if let Some(default) = c.profile_default.as_deref() {
-        if served == default { "base" } else { "fallback" }
+        if served == default {
+            "base"
+        } else {
+            "fallback"
+        }
     } else {
         return "? (not recorded)".to_string();
     };
@@ -478,7 +476,11 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
             next_stage: text(c, "next_stage").unwrap_or_default(),
             refused: text(c, "refused"),
             parents: strings(c, "parents"),
-            open_parents: if c.get("open_parents").is_some() { strings(c, "open_parents") } else { strings(c, "parents") },
+            open_parents: if c.get("open_parents").is_some() {
+                strings(c, "open_parents")
+            } else {
+                strings(c, "parents")
+            },
             round: uint(c, "round"),
             runs: uint(c, "runs").unwrap_or(0),
             card,
@@ -520,14 +522,9 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
             .get("groups")
             .and_then(Value::as_object)
             .map_or(Vec::new(), |g| g.keys().cloned().collect()),
-        group_names: root
-            .get("group_names")
-            .and_then(Value::as_object)
-            .map_or(BTreeMap::new(), |g| {
-                g.iter()
-                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
-                    .collect()
-            }),
+        group_names: root.get("group_names").and_then(Value::as_object).map_or(BTreeMap::new(), |g| {
+            g.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()
+        }),
         health,
         system: root.get("system").filter(|s| s.is_object()).map(system_of),
     })
@@ -588,11 +585,7 @@ pub fn mtime(path: &Path) -> Option<std::time::SystemTime> {
 
 /// A board name becomes a file name, so only letters, digits, '-' and '_' are allowed.
 pub fn valid_board(board: &str) -> bool {
-    !board.is_empty()
-        && board.len() <= 64
-        && board
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !board.is_empty() && board.len() <= 64 && board.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// Threshold text for the Health page (loop/README.md, Health table).
@@ -624,18 +617,12 @@ fn text(v: &Value, key: &str) -> Option<String> {
 fn strings(v: &Value, key: &str) -> Vec<String> {
     v.get(key)
         .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(str::to_string))
-                .collect()
-        })
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
         .unwrap_or_default()
 }
 
 fn object(v: Option<&Value>) -> impl Iterator<Item = (&String, &Value)> {
-    v.and_then(Value::as_object)
-        .into_iter()
-        .flat_map(|m| m.iter())
+    v.and_then(Value::as_object).into_iter().flat_map(|m| m.iter())
 }
 
 fn group_of(name: &str, g: &Value) -> Group {
@@ -667,9 +654,7 @@ pub fn parse_iso(s: &str) -> Option<i64> {
     let num = |a: usize, z: usize| s.get(a..z)?.parse::<i64>().ok();
     let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
     let (h, mi, se) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
-    let rest = s
-        .get(19..)?
-        .trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    let rest = s.get(19..)?.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
     let offset = match rest {
         "" | "Z" => 0,
         _ => {
@@ -696,6 +681,21 @@ pub fn clock_at(base: &str, t: i64) -> Option<String> {
     Some(format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60))
 }
 
+/// The UTC time of epoch `t` as `YYYY-MM-DDTHH:MM:SSZ`, the form `parse_iso` reads (demo mode writes it).
+pub fn iso_utc(t: i64) -> String {
+    let z = t.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let secs = t.rem_euclid(86_400);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", secs / 3600, secs / 60 % 60, secs % 60)
+}
+
 /// Days since 1970-01-01 (Howard Hinnant's civil-date algorithm).
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -712,9 +712,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
     if !root.is_object() {
         return Err("the top level is not a JSON object".to_string());
     }
-    let health = root
-        .get("health")
-        .ok_or_else(|| "no health section".to_string())?;
+    let health = root.get("health").ok_or_else(|| "no health section".to_string())?;
     let overall = text(health, "overall").ok_or_else(|| "health.overall is missing".to_string())?;
     let metrics = object(health.get("metrics"))
         .map(|(name, m)| Metric {
@@ -724,12 +722,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
         })
         .collect();
     let mut cards = Vec::new();
-    for c in root
-        .get("cards")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+    for c in root.get("cards").and_then(Value::as_array).into_iter().flatten() {
         let id = text(c, "card").ok_or_else(|| "a card has no id".to_string())?;
         cards.push(Card {
             id,
@@ -760,9 +753,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
         .collect();
     let notes = strings(&root, "notes");
     Ok(Metrics {
-        generated: text(&root, "generated")
-            .or_else(|| text(health, "generated"))
-            .unwrap_or_default(),
+        generated: text(&root, "generated").or_else(|| text(health, "generated")).unwrap_or_default(),
         generated_epoch: text(&root, "generated").and_then(|g| parse_iso(&g)),
         scope: text(&root, "scope"),
         overall: State::parse(&overall),
@@ -773,11 +764,8 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
         reviewers: actors(root.get("reviewers")),
         profiles: object(root.get("profiles"))
             .map(|(name, p)| {
-                let profile = Profile {
-                    role: text(p, "role"),
-                    configured: text(p, "configured"),
-                    seen: text(p, "seen"),
-                };
+                let profile =
+                    Profile { role: text(p, "role"), configured: text(p, "configured"), seen: text(p, "seen") };
                 (name.clone(), profile)
             })
             .collect(),
@@ -886,9 +874,7 @@ impl Metrics {
         let Some(map) = self.context.as_ref().and_then(|c| c.get(key)) else {
             return Vec::new();
         };
-        let mut out: Vec<Group> = object(Some(map))
-            .map(|(name, g)| group_of(name, g))
-            .collect();
+        let mut out: Vec<Group> = object(Some(map)).map(|(name, g)| group_of(name, g)).collect();
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out
     }
@@ -906,11 +892,7 @@ impl Metrics {
 
     /// `top_cards` or `top_jobs`: (id, tokens in, tokens out). Null tokens stay None.
     pub fn top_rows(&self, key: &str) -> Vec<(String, Option<u64>, Option<u64>)> {
-        let rows = self
-            .context
-            .as_ref()
-            .and_then(|c| c.get(key))
-            .and_then(Value::as_array);
+        let rows = self.context.as_ref().and_then(|c| c.get(key)).and_then(Value::as_array);
         rows.into_iter()
             .flatten()
             .filter_map(|r| Some((text(r, "id")?, uint(r, "tokens_in"), uint(r, "tokens_out"))))
@@ -938,10 +920,7 @@ impl Metrics {
             .into_iter()
             .flatten()
             .find(|r| r.get("id").and_then(Value::as_str) == Some(id));
-        match (
-            job.and_then(|r| text(r, "company")),
-            job.and_then(|r| text(r, "role")),
-        ) {
+        match (job.and_then(|r| text(r, "company")), job.and_then(|r| text(r, "role"))) {
             (Some(company), Some(role)) => format!("{company} · {role}"),
             (Some(one), None) | (None, Some(one)) => one,
             (None, None) => id.to_string(),
@@ -1031,10 +1010,15 @@ mod tests {
     #[test]
     fn civil_day_zero_is_the_epoch() {
         assert_eq!(days_from_civil(1970, 1, 1), 0);
-        assert_eq!(
-            days_from_civil(1970, 3, 1) - days_from_civil(1970, 2, 28),
-            1
-        );
+        assert_eq!(days_from_civil(1970, 3, 1) - days_from_civil(1970, 2, 28), 1);
+    }
+
+    #[test]
+    fn iso_utc_round_trips_through_parse_iso() {
+        assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
+        for t in [1_764_590_400, 951_782_400 + 86_399, 1_700_000_123] {
+            assert_eq!(parse_iso(&iso_utc(t)), Some(t));
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@ use loopview::ui;
 use ratatui::backend::{Backend, TestBackend};
 use ratatui::buffer::Cell;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::style::{Color, Modifier};
+use ratatui::style::Color;
 use ratatui::Terminal;
 
 const GOOD: &str = include_str!("fixtures/metrics_good.json");
@@ -100,10 +100,7 @@ fn missing_areas_show_the_fix_line() {
     let mut app = app_from(NO_AREAS);
     app.handle_key(key('8'));
     let (text, _) = screen(&app, &Theme::new(true, false), 100, 30);
-    assert!(
-        text.contains("No data. Run python3 -m loop import."),
-        "{text}"
-    );
+    assert!(text.contains("No data. Run python3 -m loop import."), "{text}");
 }
 
 #[test]
@@ -131,9 +128,7 @@ fn flow_json(edit: impl FnOnce(&mut serde_json::Value)) -> String {
 
 #[test]
 fn failures_page_shows_schema_faults_as_invalid_of_entries_with_rate() {
-    let text = with(|v| {
-        v["system"]["schema_faults"] = serde_json::json!({"entries": 10, "invalid": 3, "rate": 0.3})
-    });
+    let text = with(|v| v["system"]["schema_faults"] = serde_json::json!({"entries": 10, "invalid": 3, "rate": 0.3}));
     let mut app = app_from(&text);
     app.handle_key(key('5'));
     let (screen_text, _) = screen(&app, &Theme::new(false, false), 120, 40);
@@ -213,10 +208,7 @@ fn cards_show_code_and_title_and_the_detail_pane_shows_all_three() {
     app.handle_key(key('3'));
     for (w, h) in [(130, 40), (80, 24)] {
         let text = screen_text(&app, w, h);
-        assert!(
-            text.contains("LOOP-41") && text.contains("LOOP-43"),
-            "{w}: {text}"
-        );
+        assert!(text.contains("LOOP-41") && text.contains("LOOP-43"), "{w}: {text}");
     }
     let wide = screen_text(&app, 130, 40);
     assert!(wide.contains("invented sample three"), "{wide}");
@@ -250,18 +242,10 @@ fn per_try_chart_fills_more_than_half_the_width() {
     app.handle_key(key('6'));
     let text = rows(&app, &Theme::new(true, false), 120, 40);
     let lines: Vec<&str> = text.lines().collect();
-    let start = lines
-        .iter()
-        .position(|l| l.contains("Mean tokens in per try"))
-        .expect("chart title");
+    let start = lines.iter().position(|l| l.contains("Mean tokens in per try")).expect("chart title");
     let cols: Vec<usize> = lines[start + 1..]
         .iter()
-        .flat_map(|l| {
-            l.chars()
-                .enumerate()
-                .filter(|(_, c)| "▁▂▃▄▅▆▇█".contains(*c))
-                .map(|(x, _)| x)
-        })
+        .flat_map(|l| l.chars().enumerate().filter(|(_, c)| "▁▂▃▄▅▆▇█".contains(*c)).map(|(x, _)| x))
         .collect();
     let (lo, hi) = (cols.iter().min(), cols.iter().max());
     let span = match (lo, hi) {
@@ -285,10 +269,7 @@ fn seen_model_that_differs_from_the_config_shows_both_and_auto_is_explained() {
     let mut app = app_from(GOOD);
     app.handle_key(key('4'));
     let text = screen_text(&app, 120, 30);
-    assert!(
-        text.contains("worker-alpha · worker · claude-haiku-5-5 (cfg: auto (set per chat))"),
-        "{text}"
-    );
+    assert!(text.contains("worker-alpha · worker · claude-haiku-5-5 (cfg: auto (set per chat))"), "{text}");
 }
 
 #[test]
@@ -312,10 +293,7 @@ fn findings_name_the_worker_of_each_card() {
 #[test]
 fn a_long_model_is_cut_and_the_profile_name_is_kept() {
     let metrics = data::parse(GOOD).unwrap();
-    assert_eq!(
-        ui::profile_label(&metrics, "worker-alpha", 30),
-        "worker-alpha · worker · claud…"
-    );
+    assert_eq!(ui::profile_label(&metrics, "worker-alpha", 30), "worker-alpha · worker · claud…");
 }
 
 #[test]
@@ -330,7 +308,7 @@ fn a_file_without_profiles_shows_no_data_not_a_crash() {
 // ---- Flow tab: strip, wire and table (docs/design/loopview-flow.md) ---------------------
 
 /// The 15:33 state of the spec (section 2): 39 cards, invented titles. Fixture only.
-const FLOW_1533: &str = include_str!("../../runs/loop/t_xxxxxxxx/flow_state_1533.json");
+const FLOW_1533: &str = include_str!("fixtures/flow_state_1533.json");
 
 /// One done card and nothing open.
 const DONE_ONLY: &str = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:00-05:00","cards":[{"card":"t_dn1","code":"P9-D1","title":"[dev] invented done card","group":"P9","state":"done","wire_stage":"done","stage":"done","status":"done","in_stage_minutes":3.0,"served_model":"claude-haiku-5-5"}],"side":{}}"#;
@@ -363,10 +341,7 @@ fn health_with(edit: impl FnOnce(&mut serde_json::Value)) -> App {
 
 /// The page's own text: the screen rows, one per line.
 fn page(app: &App, w: u16, h: u16) -> Vec<String> {
-    rows(app, &Theme::new(true, false), w, h)
-        .lines()
-        .map(str::to_string)
-        .collect()
+    rows(app, &Theme::new(true, false), w, h).lines().map(str::to_string).collect()
 }
 
 /// The first row that holds every part.
@@ -383,7 +358,10 @@ fn relabel_v3b(line: &str) -> String {
         ("claude-fable-5-2", "? (not recorded)"),
         ("claude-sonnet-5-5", "? (not recorded)"),
         ("claude-opus-5-5", "? (not recorded)"),
-        ("■ amber = waits on you, shown at the step where it stopped", "◆ owner queue = waits on you, shown where it stopped"),
+        (
+            "■ amber = waits on you, shown at the step where it stopped",
+            "◆ owner queue = waits on you, shown where it stopped",
+        ),
         ("■ amber = waits on you", "◆ owner queue = waits on you"),
         ("WHY → NEXT", "Why → next"),
         ("WHY, AND WHAT IS NEXT", "Why, and what is next"),
@@ -426,11 +404,11 @@ fn squash(s: &str) -> String {
 /// The owner's pick (V3b) at 130x40. The fixture renders the mock line for line, except the clock, the MEMORY values and the S1/S3 labels.
 #[test]
 fn v3b_mock_matches_the_130x40_render_of_the_fixture() {
-    let mock = include_str!("../../runs/loop/closing/owner-split/owner-v3b.txt");
+    let mock = include_str!("fixtures/owner_split_v3b.txt");
     // The Local model line is retired (owner 2026-11-18). At 40 rows the table gives up the blank line above the keys line.
     let mut want: Vec<String> = mock.lines().map(relabel_v3b).collect();
     want.remove(39); // at 40 rows the table gives up the blank line above the keys line
-    // The selected card's full Why sits under the table (one detail line, the blank row of the mock).
+                     // The selected card's full Why sits under the table (one detail line, the blank row of the mock).
     want[37] = "Why: ▲ slow: over 1h".to_string();
     let mut app = flow_app();
     app.now = data::parse_iso("2026-11-16T15:33:47-05:00").unwrap(); // five seconds after the snapshot: live
@@ -456,14 +434,18 @@ fn v3b_mock_matches_the_130x40_render_of_the_fixture() {
             0 => assert!(got.starts_with("loopview · jobhunter · data 15:33:42 (5s ago)"), "title: {got}"),
             // The tab row has the 0 Queue tab and shorter titles now; the mock predates it.
             1 => assert!(got.starts_with(" 1 Flow  2 Health") && got.ends_with("9 Models  0 Queue"), "tabs: {got}"),
-            _ if got.trim_start().starts_with("Memory") => assert!(exp.trim_start().starts_with("Memory"), "memory: {got}"),
+            _ if got.trim_start().starts_with("Memory") => {
+                assert!(exp.trim_start().starts_with("Memory"), "memory: {got}")
+            }
 
             // The lane label is the full lane name now. The mock cut it to LOOPV.
             _ if got.starts_with(" LOOPVIEW") => assert!(exp.starts_with(" LOOPV"), "lane row {}: {got}", i + 1),
 
             // The lane chips show card codes where they fit (a chip takes the empty columns to its right), so the
             // mock's count chips on the P2 and P3 lanes are not compared line for line.
-            _ if got.starts_with(" P2 ") || got.starts_with(" P3 ") => assert!(got.contains("[✓"), "lane row {}: {got}", i + 1),
+            _ if got.starts_with(" P2 ") || got.starts_with(" P3 ") => {
+                assert!(got.contains("[✓"), "lane row {}: {got}", i + 1)
+            }
             _ => assert_eq!(squash(got), squash(exp), "row {}", i + 1),
         }
     }
@@ -486,7 +468,11 @@ fn strip_lanes_and_done_line_count_the_same_live_cards() {
         assert!(strip.contains(part), "{strip}");
     }
     row_with(&rows, &["✓ 2 done"]);
-    assert!(!rows.iter().any(|r| r.contains("DONE 74") || r.contains("74 done")), "board-wide count shown:\n{}", rows.join("\n"));
+    assert!(
+        !rows.iter().any(|r| r.contains("DONE 74") || r.contains("74 done")),
+        "board-wide count shown:\n{}",
+        rows.join("\n")
+    );
 }
 
 /// The number that follows `label` in a row, e.g. 22 for "✓ Done 22".
@@ -528,7 +514,14 @@ fn queued_card_names_only_its_open_parents() {
 fn strip_counts_each_state_and_the_total_at_130x40() {
     let rows = page(&flow_app(), 130, 40);
     let strip = rows.iter().find(|r| r.contains("= 39 cards")).expect("strip");
-    for part in ["▶ Run 3", "! Stuck 2", "◆ Owner queue 3", "· Queued 9", "✓ Done 22", "▲ Health amber: schema faults 8% · press 2"] {
+    for part in [
+        "▶ Run 3",
+        "! Stuck 2",
+        "◆ Owner queue 3",
+        "· Queued 9",
+        "✓ Done 22",
+        "▲ Health amber: schema faults 8% · press 2",
+    ] {
         assert!(strip.contains(part), "{strip}");
     }
 }
@@ -560,7 +553,13 @@ fn reviewer_run_at_base_is_in_the_reviewer_lane_not_an_advisor_detour() {
 #[test]
 fn engine_and_watch_share_a_row_at_130_columns() {
     let rows = page(&flow_app(), 130, 40);
-    row_with(&rows, &["Engine ✓ 15:32 · no errors · last release P2-B5 · 3 queued cards held for parents", "│  Watch ✓ 15:23 · no open alerts"]);
+    row_with(
+        &rows,
+        &[
+            "Engine ✓ 15:32 · no errors · last release P2-B5 · 3 queued cards held for parents",
+            "│  Watch ✓ 15:23 · no open alerts",
+        ],
+    );
 }
 
 #[test]
@@ -882,7 +881,9 @@ fn a_table_taller_than_the_screen_scrolls_and_the_strip_stays() {
             })
         })
         .collect();
-    let json = serde_json::json!({"board": "jobhunter", "generated": "2026-11-16T10:00:00-05:00", "cards": cards, "side": {}}).to_string();
+    let json =
+        serde_json::json!({"board": "jobhunter", "generated": "2026-11-16T10:00:00-05:00", "cards": cards, "side": {}})
+            .to_string();
     let mut app = app_with_flow(&json);
     // A table row, not the wire chip that names the same card.
     let row_of = |rows: &[String], code: &str| rows.iter().any(|r| r.contains(" run") && r.contains(code));
@@ -922,8 +923,15 @@ fn flow_header_shows_the_data_time_and_its_age_in_amber_and_red() {
 
 #[test]
 fn clock_at_gives_the_local_clock_of_a_flow_time_and_wraps_at_midnight() {
-    assert_eq!(data::clock_at("2026-11-16T15:33:42-05:00", data::parse_iso("2026-11-16T15:33:47-05:00").unwrap()).unwrap(), "15:33:47");
-    assert_eq!(data::clock_at("2026-11-16T23:59:50-05:00", data::parse_iso("2026-11-16T23:59:50-05:00").unwrap() + 20).unwrap(), "00:00:10");
+    assert_eq!(
+        data::clock_at("2026-11-16T15:33:42-05:00", data::parse_iso("2026-11-16T15:33:47-05:00").unwrap()).unwrap(),
+        "15:33:47"
+    );
+    assert_eq!(
+        data::clock_at("2026-11-16T23:59:50-05:00", data::parse_iso("2026-11-16T23:59:50-05:00").unwrap() + 20)
+            .unwrap(),
+        "00:00:10"
+    );
     assert_eq!(data::clock_at("not a time", 0), None);
 }
 
@@ -983,100 +991,6 @@ fn a_flow_file_renders_its_states_from_today_s_fields() {
     row_with(&rows, &["▶ Run 3", "! Stuck 2", "◆ Owner queue 3", "· Queued 9", "= 39 cards"]);
 }
 
-
-#[test]
-#[ignore]
-fn dump_flow_screens() {
-    // Evidence: cargo test --release -- --ignored dump_flow_screens
-    let sizes = [(80u16, 24u16), (100, 30), (130, 40), (160, 48), (200, 50), (240, 60)];
-    let mut fixture = flow_app();
-    fixture.now = data::parse_iso("2026-11-16T15:33:47-05:00").unwrap();
-    let mut live = flow_app();
-    live.flow_path = PathBuf::from("../runs/loop/flow/jobhunter.json");
-    live.reload_flow();
-    for (name, app) in [("fixture", &fixture), ("live", &live)] {
-        for (w, h) in sizes {
-            let text = rows(app, &Theme::new(true, false), w, h);
-            let path = format!("../runs/loop/t_xxxxxxxx/shots/{name}-{w}x{h}.txt");
-            std::fs::write(&path, text).unwrap();
-            // Per cell: symbol, foreground, background (hex or null), bold, reversed. For the PNG.
-            let cells = cells_json(app, w, h);
-            let path = format!("../runs/loop/t_xxxxxxxx/shots/{name}-{w}x{h}.cells.json");
-            std::fs::write(&path, cells.to_string()).unwrap();
-        }
-    }
-}
-
-#[test]
-#[ignore]
-fn dump_live_flow_screens_t106f502d() {
-    // Evidence: cargo test --release -- --ignored dump_live_flow_screens_t106f502d
-    let mut live = flow_app();
-    live.flow_path = PathBuf::from("../runs/loop/flow/jobhunter.json");
-    live.reload_flow();
-    live.now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-    for (w, h) in [(130u16, 40u16), (80, 24)] {
-        let text = rows(&live, &Theme::new(true, false), w, h);
-        std::fs::write(format!("../runs/loop/t_xxxxxxxx/shots/live-2-flow-{w}x{h}.txt"), text).unwrap();
-        let cells = cells_json(&live, w, h);
-        std::fs::write(format!("../runs/loop/t_xxxxxxxx/shots/live-2-flow-{w}x{h}.cells.json"), cells.to_string()).unwrap();
-    }
-}
-
-/// Every cell of the screen with its colours, as JSON rows. Evidence only (the PNG renderer reads it).
-fn cells_json(app: &App, w: u16, h: u16) -> serde_json::Value {
-    let theme = Theme::new(true, true);
-    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
-    term.draw(|f| ui::draw(f, app, &theme)).unwrap();
-    let buf = term.backend().buffer().clone();
-    let hex = |c: Color| match c {
-        Color::Rgb(r, g, b) => serde_json::Value::String(format!("#{r:02x}{g:02x}{b:02x}")),
-        _ => serde_json::Value::Null,
-    };
-    serde_json::Value::Array(
-        buf.content()
-            .chunks(w as usize)
-            .map(|row| {
-                serde_json::Value::Array(
-                    row.iter()
-                        .map(|c| {
-                            serde_json::json!([
-                                c.symbol(),
-                                hex(c.fg),
-                                hex(c.bg),
-                                c.modifier.contains(Modifier::BOLD),
-                                c.modifier.contains(Modifier::REVERSED)
-                            ])
-                        })
-                        .collect(),
-                )
-            })
-            .collect(),
-    )
-}
-
-/// Evidence only: the Models tab of the real-trace metrics written by the card's probe, as cells for the PNG renderer.
-#[test]
-#[ignore]
-fn dump_models_screens() {
-    // Evidence: cargo test --release -- --ignored dump_models_screens
-    let text = std::fs::read_to_string("../runs/loop/t_xxxxxxxx/metrics-real/latest.json").unwrap();
-    let app = App::new(
-        data::parse(&text).unwrap(),
-        PathBuf::from("../runs/loop/t_xxxxxxxx/metrics-real/latest.json"),
-        "jobhunter-loop".into(),
-        NOW,
-    );
-    let mut app = app;
-    app.handle_key(key('9'));
-    for (w, h) in [(130u16, 40u16), (80, 24)] {
-        let text = rows(&app, &Theme::new(true, false), w, h);
-        std::fs::write(format!("../runs/loop/t_xxxxxxxx/shots/models-{w}x{h}.txt"), text).unwrap();
-        let cells = cells_json(&app, w, h);
-        std::fs::write(format!("../runs/loop/t_xxxxxxxx/shots/models-{w}x{h}.cells.json"), cells.to_string()).unwrap();
-    }
-}
-
 #[test]
 fn missing_flow_file_says_what_to_run() {
     let mut app = App::new(
@@ -1130,21 +1044,20 @@ fn models_tab_without_a_models_section_says_how_to_get_it() {
 }
 
 #[test]
-fn models_tab_at_130_columns_shows_every_column_and_the_legend() {  // P3-TOKENS 3
+fn models_tab_at_130_columns_shows_every_column_and_the_legend() {
+    // P3-TOKENS 3
     let mut app = app_from(GOOD);
     app.handle_key(key('9'));
     let text = screen_text(&app, 130, 40);
     for head in ["Fresh", "Cache write", "Cache read", "Out", "Hit %", "Per run", "Est. $"] {
         assert!(text.contains(head), "{head} missing:\n{text}");
     }
-    assert!(
-        text.contains("input = fresh + cache write + cache read; cache read costs ~1/10 of fresh"),
-        "{text}"
-    );
+    assert!(text.contains("input = fresh + cache write + cache read; cache read costs ~1/10 of fresh"), "{text}");
 }
 
 #[test]
-fn models_tab_at_80_columns_drops_cache_write_and_per_run() {  // P3-TOKENS 3
+fn models_tab_at_80_columns_drops_cache_write_and_per_run() {
+    // P3-TOKENS 3
     let mut app = app_from(GOOD);
     app.handle_key(key('9'));
     let text = screen_text(&app, 80, 24);
@@ -1156,7 +1069,8 @@ fn models_tab_at_80_columns_drops_cache_write_and_per_run() {  // P3-TOKENS 3
 }
 
 #[test]
-fn cards_tab_marks_a_heavy_card_with_a_warning_sign() {  // P3-TOKENS 2
+fn cards_tab_marks_a_heavy_card_with_a_warning_sign() {
+    // P3-TOKENS 2
     let mut app = app_from(&with(|v| {
         v["cards"][0]["heavy"] = serde_json::json!(true);
     }));
@@ -1196,10 +1110,7 @@ fn first_pass_after_a_receipt_rework_names_it_and_the_legend_explains_the_counts
     app.handle_key(key('3'));
     let (shown, _) = screen(&app, &Theme::new(false, false), 130, 40);
     assert!(shown.contains("yes (1 receipt rework)"), "{shown}");
-    assert!(
-        shown.contains("First pass counts verdicts. Tries count receipts."),
-        "{shown}"
-    );
+    assert!(shown.contains("First pass counts verdicts. Tries count receipts."), "{shown}");
 }
 
 #[test]
@@ -1227,7 +1138,6 @@ fn esc_clears_a_text_filter_before_it_quits() {
     app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(app.quit);
 }
-
 
 const QUEUE_FIXTURE: &str = include_str!("fixtures/queue_fixture.json");
 
@@ -1301,7 +1211,8 @@ const OTHER_LANE: &str = r#"{"board":"jobhunter","generated":"2026-11-16T10:00:0
 #[test]
 fn lane_labels_stay_whole_at_80x24() {
     let rows = page(&app_with_flow(OTHER_LANE), 80, 24);
-    let lane = rows.iter().find(|r| r.contains(" other")).unwrap_or_else(|| panic!("no other lane:\n{}", rows.join("\n")));
+    let lane =
+        rows.iter().find(|r| r.contains(" other")).unwrap_or_else(|| panic!("no other lane:\n{}", rows.join("\n")));
     assert!(lane.contains("· 2") && lane.contains("◦ 3") && lane.contains("▶ "), "a label is missing: {lane}");
     assert_eq!(lane.matches('[').count(), lane.matches(']').count(), "a chip is cut: {lane}");
     // Every word is a whole label word: a fragment such as "ning" means one label was drawn over another.
@@ -1334,7 +1245,10 @@ fn assert_cuts_on_words(rows: &[String], reason: &str) -> usize {
     for row in rows.iter().filter(|r| r.trim_end().ends_with('…')) {
         let body = row.trim_end().trim_end_matches('…');
         // The longest prefix of the reason that the row ends with.
-        let Some(k) = (1..reason.len()).rev().find(|&k| reason.is_char_boundary(k) && body.ends_with(&reason[..k])) else { continue };
+        let Some(k) = (1..reason.len()).rev().find(|&k| reason.is_char_boundary(k) && body.ends_with(&reason[..k]))
+        else {
+            continue;
+        };
         if k < 4 {
             continue;
         }
@@ -1350,7 +1264,11 @@ fn why_reasons_are_not_cut_mid_word_at_80x24_and_100x30() {
         let rows = page(&app_with_flow(OTHER_LANE), w, h);
         let cut = assert_cuts_on_words(&rows, "orchestrator or owner");
         if w == 100 {
-            assert!(cut >= 1, "the check saw no cut reason (the fixture must be cut at 100 columns):\n{}", rows.join("\n"));
+            assert!(
+                cut >= 1,
+                "the check saw no cut reason (the fixture must be cut at 100 columns):\n{}",
+                rows.join("\n")
+            );
         }
     }
 }
@@ -1368,13 +1286,7 @@ fn strip_is_whole_at_every_width() {
 
 /// The good metrics with a window of the first three invented cards, newest first.
 fn window3_app() -> App {
-    let ids: Vec<String> = data::parse(GOOD)
-        .unwrap()
-        .cards
-        .iter()
-        .take(3)
-        .map(|c| c.id.clone())
-        .collect();
+    let ids: Vec<String> = data::parse(GOOD).unwrap().cards.iter().take(3).map(|c| c.id.clone()).collect();
     let json = with(|v| v["system"]["window"]["cards"]["ids"] = serde_json::json!(ids));
     let mut app = app_from(&json);
     app.handle_key(key('2'));
@@ -1385,7 +1297,8 @@ fn window3_app() -> App {
 fn health_series_draws_bars_with_axis_labels_limit_and_window_count_at_130x40() {
     let app = window3_app();
     let (text, _) = screen(&app, &Theme::new(true, true), 130, 40);
-    for part in ["oldest -> now", "pass@1, last 20", "tokens per card", "limit 1 = one try", "3 cards", "╌ limit 0.6"] {
+    for part in ["oldest -> now", "pass@1, last 20", "tokens per card", "limit 1 = one try", "3 cards", "╌ limit 0.6"]
+    {
         assert!(text.contains(part), "{part:?} missing:\n{text}");
     }
     assert!(text.contains('█'), "no bar drawn:\n{text}");
@@ -1408,7 +1321,6 @@ fn health_at_80_columns_keeps_the_table_and_drops_the_series() {
     assert!(!text.contains("oldest -> now"), "{text}");
     assert!(!text.contains("┃ limit"), "legend for bars that are not drawn:\n{text}");
 }
-
 
 #[test]
 fn wire_row_two_shows_the_time_in_step_under_each_lane_at_130x40() {
@@ -1492,7 +1404,11 @@ fn chart_axis_keeps_its_ticks_and_names_the_limit_only_in_the_footer_at_130x40()
     let rows = page(&window3_app(), 130, 40);
     assert!(rows.iter().any(|r| r.contains("╌ limit 0.6")), "{}", rows.join("\n"));
     assert!(rows.iter().any(|r| r.contains("╌ limit 1 = one try")), "{}", rows.join("\n"));
-    assert!(!rows.iter().any(|r| r.chars().take(5).any(|c| c == '╌')), "a limit label on the axis:\n{}", rows.join("\n"));
+    assert!(
+        !rows.iter().any(|r| r.chars().take(5).any(|c| c == '╌')),
+        "a limit label on the axis:\n{}",
+        rows.join("\n")
+    );
     for tick in ["1.0", "0.5", "0.0"] {
         assert!(rows.iter().any(|r| r.contains(tick)), "tick {tick} missing:\n{}", rows.join("\n"));
     }
@@ -1501,22 +1417,32 @@ fn chart_axis_keeps_its_ticks_and_names_the_limit_only_in_the_footer_at_130x40()
 /// Item 2: counts fill on a log scale, and a count past the cap draws the overflow mark, so 17 and 145 differ.
 #[test]
 fn counts_fill_on_a_log_scale_and_a_count_past_the_cap_draws_the_overflow_mark_at_130x40() {
-    let rows = page(&health_with(|v| {
-        v["health"]["metrics"]["done_without_ack"]["value"] = serde_json::json!(17);
-        v["health"]["metrics"]["unhooked_actions"]["value"] = serde_json::json!(145);
-    }), 130, 40);
+    let rows = page(
+        &health_with(|v| {
+            v["health"]["metrics"]["done_without_ack"]["value"] = serde_json::json!(17);
+            v["health"]["metrics"]["unhooked_actions"]["value"] = serde_json::json!(145);
+        }),
+        130,
+        40,
+    );
     let bar = |name: &str, threshold: &str| {
         let row = &rows[row_with(&rows, &[name, threshold])];
         (row.chars().filter(|c| *c == '█').count(), row.contains('»'))
     };
     assert_eq!(bar("done_without_ack", "green 0"), (5, false), "17 should fill 5 cells:\n{}", rows.join("\n"));
-    assert_eq!(bar("unhooked_actions", "green 0;"), (7, true), "145 should fill 7 cells and mark the cap:\n{}", rows.join("\n"));
+    assert_eq!(
+        bar("unhooked_actions", "green 0;"),
+        (7, true),
+        "145 should fill 7 cells and mark the cap:\n{}",
+        rows.join("\n")
+    );
 }
 
 /// Item 3: a zero value draws its own mark, so it does not read as the limit tick.
 #[test]
 fn zero_value_has_its_own_mark_apart_from_the_limit_tick_at_130x40() {
-    let rows = page(&health_with(|v| v["health"]["metrics"]["escalation_rate"]["value"] = serde_json::json!(0)), 130, 40);
+    let rows =
+        page(&health_with(|v| v["health"]["metrics"]["escalation_rate"]["value"] = serde_json::json!(0)), 130, 40);
     let row = &rows[row_with(&rows, &["escalation_rate", "green 0.1"])];
     assert!(row.contains('◦') && row.contains('┃'), "{row}");
 }
@@ -1540,7 +1466,8 @@ fn selected_row_fills_its_why_cell_and_its_highlight_spans_the_table_at_80x24() 
 /// Item 6: a count of one is singular on the MEMORY line.
 #[test]
 fn one_agent_is_singular_on_the_memory_line_at_130x40() {
-    let json = FLOW_FIXTURE.replace("\"agents\": 3,", "\"agents\": 1,").replace("\"state\": \"run\"", "\"state\": \"queued\"");
+    let json =
+        FLOW_FIXTURE.replace("\"agents\": 3,", "\"agents\": 1,").replace("\"state\": \"run\"", "\"state\": \"queued\"");
     let rows = page(&app_with_flow(&json), 130, 40);
     assert!(rows.iter().any(|r| r.contains("1 agent use")), "{}", rows.join("\n"));
     assert!(!rows.iter().any(|r| r.contains("1 agents")), "{}", rows.join("\n"));
@@ -1575,7 +1502,8 @@ fn tries_axis_shows_every_tick_on_its_true_row_at_130x40() {
 #[test]
 fn health_bar_end_and_limit_tick_share_one_scale_at_100x30() {
     let end_and_tick = |value: f64| {
-        let rows = page(&health_with(|v| v["health"]["metrics"]["pass_at_1"]["value"] = serde_json::json!(value)), 100, 30);
+        let rows =
+            page(&health_with(|v| v["health"]["metrics"]["pass_at_1"]["value"] = serde_json::json!(value)), 100, 30);
         let row: Vec<char> = rows[row_with(&rows, &["pass_at_1", "green 0.6"])].chars().collect();
         let tick = row.iter().position(|c| *c == '┃').expect("no limit tick");
         let last_fill = row.iter().rposition(|c| "█▏▎▍▌▋▊▉".contains(*c));
@@ -1592,7 +1520,11 @@ fn health_bar_end_and_limit_tick_share_one_scale_at_100x30() {
 #[test]
 fn overflow_mark_only_past_the_row_scale_at_100x30() {
     let mark = |value: f64| {
-        let rows = page(&health_with(|v| v["health"]["metrics"]["schema_fault_rate"]["value"] = serde_json::json!(value)), 100, 30);
+        let rows = page(
+            &health_with(|v| v["health"]["metrics"]["schema_fault_rate"]["value"] = serde_json::json!(value)),
+            100,
+            30,
+        );
         rows[row_with(&rows, &["schema_fault_rate", "green 0.05"])].contains('»')
     };
     assert!(!mark(0.12), "0.12 is inside the scale and must not show the overflow mark");
@@ -1606,4 +1538,3 @@ fn shared_legend_has_its_own_row_at_130x40() {
     let leg = rows.iter().find(|r| r.contains("█ value")).expect("no legend row");
     assert!(!leg.contains("oldest") && !leg.contains('╌'), "the legend shares a row with a chart footer:\n{leg}");
 }
-

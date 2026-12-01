@@ -1,0 +1,23 @@
+{
+  "board": "demo",
+  "generated": "__GENERATED__",
+  "stuck_after_seconds": 3600,
+  "owner": ["t_api20"],
+  "queues": {
+    "orchestrator": {"depth": 3, "oldest_min": 90.0, "running": 0},
+    "worker-haiku": {"depth": 2, "oldest_min": 21.0, "running": 2},
+    "worker-sonnet": {"depth": 0, "oldest_min": 0.0, "running": 0},
+    "reviewer-sonnet": {"depth": 1, "oldest_min": 6.0, "running": 1},
+    "reviewer-fable": {"depth": 1, "oldest_min": 3.0, "running": 1}
+  },
+  "tiers": {"base": 5, "higher": 2, "top": 0, "advisor": 1},
+  "cards": [
+    {"id": "t_api20", "code": "API-20", "title": "[dev] webhook signing key rotation", "queue": "orchestrator", "state": "owner", "status": "blocked", "group": "owner", "age_min": 6600.0, "why": "paused: resume or archive?", "stuck": true, "dead": false},
+    {"id": "t_api12", "code": "API-12", "title": "[dev] rate limit the search endpoint", "queue": "worker-haiku", "state": "run", "status": "running", "group": "running", "age_min": 70.0, "why": "", "stuck": false, "dead": false},
+    {"id": "t_web08", "code": "WEB-8", "title": "[dev] keyboard focus in the date picker", "queue": "reviewer-sonnet", "state": "run", "status": "running", "group": "running", "age_min": 6.0, "why": "", "stuck": false, "dead": false},
+    {"id": "t_ops7", "code": "OPS-7", "title": "[ops] trim the build cache", "queue": "worker-haiku", "state": "queued", "status": "ready", "group": "ready", "age_min": 6.0, "why": "", "stuck": false, "dead": false},
+    {"id": "t_web9", "code": "WEB-9", "title": "[dev] focus ring on the tabs", "queue": "worker-haiku", "state": "deps", "status": "todo", "group": "waiting on parent", "age_min": 21.0, "why": "waits for WEB-8", "stuck": false, "dead": false},
+    {"id": "t_ops8", "code": "OPS-8", "title": "[ops] rotate the staging certificates", "queue": "orchestrator", "state": "parked", "status": "blocked", "group": "blocked", "age_min": 90.0, "why": "waits for a free runner slot", "stuck": false, "dead": false},
+    {"id": "t_api22", "code": "API-22", "title": "[dev] migrate the search index", "queue": "orchestrator", "state": "queued", "status": "blocked", "group": "blocked", "age_min": 24.0, "why": "refused: unacked work in api/search.rs", "stuck": false, "dead": false}
+  ]
+}

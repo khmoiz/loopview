@@ -1,142 +1,187 @@
 # loopview
 
-Read-only terminal viewer for the loop health metrics. It shows whether the build loop is effective, where it fails, and whether it is green.
+[![ci](https://github.com/khmoiz/loopview/actions/workflows/ci.yml/badge.svg)](https://github.com/khmoiz/loopview/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-5FAFAF.svg)](LICENSE)
 
-loopview reads two JSON files: the one that `python3 -m loop metrics` writes, and the one that `python3 -m loop flow --board <name>` writes (`runs/loop/flow/<board>.json`, for the Flow tab). It never runs Python, never reads the board database, the traces or `career/`, and never writes a file. It makes no network calls.
+A terminal dashboard for a team of coding agents. It shows which task each agent holds, which tasks are stuck and why, what waits on you, and what the run costs in tokens.
 
-## Owner quick start
+![loopview showing the demo board: three lanes of cards moving from queue to done, then the token and queue pages](docs/demo.gif)
 
-Run these commands from the repository root. Each one exits 0 when its data is complete.
+The recording uses the built-in demo board. Every name and number in it is made up.
 
-```sh
-.venv-career/bin/python -m loop usage --card t_xxxxxxxx   # token spans for one card; repeat per card. Exit 1 lists runs with no session data.
-python3 -m loop metrics                                    # writes runs/loop/metrics/latest.json and a .md report
-python3 -m loop flow --board jobhunter                     # writes runs/loop/flow/jobhunter.json (the Flow tab)
-loopview/target/release/loopview                           # terminal viewer: ? shows the keys, q quits
-loopview/target/release/loopview --plain                   # plain summary, then exit
-loopview/target/release/loopview --json                    # the Flow data as one JSON object, then exit (the orchestrator's read)
-```
+## Try it
 
-`hermes loop view --json` runs the same `--json` command in the repository and returns its output and exit code.
-
-| Metric | Red when | What it means | The one action |
-|---|---|---|---|
-| `pass_at_1` | Below 0.4 | Share of done cards whose first review passed. | Filter Cards to red (page 2), read the causes (page 4), and send each rework through the orchestrator. |
-| `unhooked_actions` | Above 5 | Worker and reviewer actions after hook install that no hook recorded. | Run `hermes -p <profile> hooks doctor` for each worker and reviewer profile. If all are healthy, keep the count as the baseline. |
-| `done_without_ack` | Above 0 | Done cards with a loop record and no ack. | Run `python3 -m loop --board jobhunter next <task id>` for each card in the baseline list, and fix its record. |
-
-`escalation_rate` (green) and `schema_fault_rate` (unknown, no data) need no action now.
-
-Known red baseline (run of 2026-11-16 03:00, overall red):
-- `done_without_ack` is 6. Five legacy cards have no ack: CARD (t_xxxxxxxx), CARD (t_xxxxxxxx), CARD (t_xxxxxxxx), CARD (t_xxxxxxxx) and CARD (t_xxxxxxxx).
-- The sixth, CARD (t_xxxxxxxx), was accepted without a loop ack at 02:25 on 2026-11-16.
-- `unhooked_actions` is 84. It counts all actions since hook install. The owner has not chosen a time filter, so this red stays until then.
-- `pass_at_1` read 0.152 (red) at 02:57 and 0.707 (green) at 03:00. The code in `loop/metrics.py` has uncommitted changes, so the value follows the working tree until they are committed.
-
-## Build and run
-
-Build once from the repository root. If `cargo` is not on `PATH`, run `source ~/.cargo/env` first.
+You need a recent stable Rust toolchain from [rustup.rs](https://rustup.rs). I build with Rust 1.100.
 
 ```sh
-cargo build --release --manifest-path loopview/Cargo.toml
+cargo install --git https://github.com/khmoiz/loopview
+loopview --demo
 ```
 
-Workers and reviewers build into their own target dir, never into `loopview/target/`:
+`--demo` needs no data files. It writes three small JSON files to your temp folder and opens them. Press `?` for the keys and `q` to quit.
+
+To run from a clone instead:
 
 ```sh
-CARGO_TARGET_DIR=runs/loop/<card id>/target cargo build --release --manifest-path loopview/Cargo.toml
-runs/loop/<card id>/target/release/loopview --plain
+git clone https://github.com/khmoiz/loopview
+cd loopview
+cargo run --release -- --demo
 ```
 
-Only the engine builds `loopview/target/release` after it commits a loopview change.
+### By machine
 
-From the repository root, the default path works:
+| Machine | Terminal | Notes |
+|---|---|---|
+| macOS | Terminal, iTerm2, Ghostty, kitty | Works as is. |
+| Linux | any terminal with UTF-8 | `cargo` needs a C linker: `sudo apt install build-essential` on Debian and Ubuntu. |
+| Windows | Windows Terminal | Use Windows Terminal, not the old console: the screen uses box-drawing and symbol characters. Install Rust with `rustup-init.exe`. |
 
-```sh
-loopview/target/release/loopview                          # reads runs/loop/metrics/latest.json
-loopview/target/release/loopview --plain                  # plain summary, then exit
-```
+Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour entry otherwise. Set `NO_COLOR=1` to remove colour; every state also has a symbol and a word, so nothing is lost.
 
-From `loopview/`, pass the file. The default path is relative to the current folder:
+No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits, and `loopview --demo --json` prints the flow data as one JSON object.
 
-```sh
-./target/release/loopview --file ../runs/loop/metrics/latest.json
-./target/release/loopview --file ../runs/loop/metrics/latest.json --plain
-```
+CI builds and tests each commit on Linux, macOS and Windows.
 
-`loopview | cat` prints the plain summary, because stdout is not a terminal.
+## What it is for
 
+I run a build loop where one large model plans the work as cards on a task board, cheaper models write the code, and reviewer models accept or reject each card. The loop runs for hours without me.
 
-Toolchain: Rust 1.100. Crates (exact pins in `Cargo.toml`): ratatui 0.30.2 (crossterm backend), crossterm 0.29.0, clap 4.6.7, serde_json 1.0.154.
+A task board shows me where the cards are. It does not show me the things I need to know when I come back:
+
+- Is a worker running, or did it stop twenty minutes ago and nobody noticed?
+- Which cards wait on a decision from me, and for how long?
+- How often does a first try pass review, and what are the causes when it does not?
+- Which model served each run? Did a profile fall back to another model without telling me?
+- Where did the tokens go?
+
+loopview answers these on one screen. It only reads. It cannot start, stop or change anything in the loop, so it is safe to leave open next to a running system.
+
+## Pages
+
+| Key | Page | Shows |
+|---|---|---|
+| `1` | Flow | One lane per card group, from queued to done. Running, stuck and owner-queue cards are marked on the lane and listed below with the reason and the next step. |
+| `2` | Health | Each health metric with its value, its threshold and its state, worst first. Time to complete per role. |
+| `3` | Cards | Every card with its tries and first-pass result. The selected card shows its trail, models, tokens and cost. |
+| `4` | Roles | Workers and reviewers, and tokens per model. |
+| `5` | Fails | Rejection causes as a bar chart, fault counts, and the list of findings. |
+| `6` | Tokens | The most expensive cards, mean tokens per role and model, and tokens per try. |
+| `7` | CVs | Specific to the project loopview was built for (see Limits). |
+| `8` | Apps | Specific to the project loopview was built for (see Limits). |
+| `9` | Models | One row per model that ran: runs, cache hit rate, estimated cost, and a flag when it was a fallback. |
+| `0` | Queue | The owner queue, the depth and age of each role queue, and every open card. |
+
+![The Flow page](docs/flow.png)
 
 ## Keys
 
 | Key | Action |
 |---|---|
-| `1` to `9` | Jump to a page |
+| `1` to `9`, `0` | Jump to a page |
 | `Tab` / `Shift-Tab` | Next or previous page |
-| `Up` / `Down`, `j` / `k` | Move the selection (on Flow: scroll the page) |
-| `g` (Flow) | Cycle the group: all groups, then each group (LOOP, P2, P3...) |
-| `Enter` | Open the selected row (see below) |
-| `Backspace` | Back to the previous page |
-| `s` (Cards) | Sort: worst state or card id |
+| `Up` / `Down`, `j` / `k` | Move the selection |
+| `Enter` | Open the selected row |
+| `Backspace` | Clear the filter, else go back |
+| `g` (Flow) | Show one lane, then the next, then all |
+| `d` (Flow) | Show or hide the done list |
+| `s` (Cards) | Sort by worst state or by card id |
 | `f` (Cards) | Cycle the filter: all, red, amber, green, open, then each role |
-| `r` | Reload both files |
-| `?` | Show the keys (`?` or `Esc` closes it) |
+| `r` | Reload the files |
+| `?` | Show the keys |
 | `q` or `Esc` | Quit |
 
-Enter rules: a card row opens Cards on that card. A role row opens Cards filtered to that role. A job row opens Resumes.
+## How it works
 
-## Pages
+```mermaid
+flowchart LR
+    subgraph loop["Your agent loop (not part of this repo)"]
+        O[Orchestrator] --> W[Workers] --> R[Reviewers] --> O
+        E[Exporter]
+    end
+    E -- writes --> M[(metrics.json)]
+    E -- writes --> F[(flow/board.json)]
+    E -- writes --> Q[(queue.json)]
+    M --> D
+    F --> D
+    Q --> D
+    subgraph loopview
+        D[data.rs<br/>parse, tolerate gaps] --> A[app.rs<br/>state, keys, reload]
+        A --> U[ui.rs<br/>ratatui pages]
+        A --> P[plain.rs<br/>--plain, --json]
+    end
+    U --> T([Terminal])
+    P --> S([stdout])
+```
 
-1. **Flow**: the loop as a wire of boxes (see below).
-2. **Health**: overall state, then each metric ranked worst first, with value, threshold and state. Data age turns amber after 24 h.
-3. **Cards**: card list, and the selected card's trail (oldest first), tokens and cost. Cost shows `unknown` when the file has no actual cost.
-4. **Roles**: executors and reviewers, and tokens per model.
-5. **Failures**: rejection causes (bar chart), faults and audit counts, and the findings list.
-6. **Tokens**: top 10 cards and jobs, tokens per role, model and job step, and tokens per try (sparkline).
-7. **Resumes**: pass rate and review rounds per writer model, and tokens per job.
-8. **Apps**: fill errors, application status per platform, accounts, mail and captcha solve rates.
-9. **Models**: one row per served model from the metrics `models` section, with runs, cards, tokens and a Flags column. A flag such as `fallback from <model>` means the profile was configured for another model.
+The loop writes JSON files. loopview reads them. That is the whole interface, and it is why the viewer cannot break the thing it watches.
 
-A section with no data shows one line that names the fix.
+- **`data.rs`** parses the three files into plain structs. Every field is optional. A missing section becomes an empty page with one line that says what is missing, not a crash.
+- **`app.rs`** holds the state: the page, the selection, the filter. It checks the files every 2 seconds and reloads when one changes. If a reload fails, it keeps the last good read and says so on screen.
+- **`ui.rs`** draws the pages with [ratatui](https://ratatui.rs). The Flow layout is computed from the terminal width, so it works from 80 columns up.
+- **`plain.rs`** prints the same data as text or JSON for scripts. loopview picks this path by itself when stdout is not a terminal.
+- **`theme.rs`** picks truecolor, 256 colours or no colour from the environment.
 
-## Flow
+Design choices I would defend:
 
-The Flow tab reads `runs/loop/flow/<board>.json` (`--board`, default `jobhunter`; `--flow <path>` reads another file). It reloads the file every 5 seconds and never writes it. The header shows the board.
+- **Read only, no network.** The viewer has no way to change the loop. Its one write is an error log next to the flow file.
+- **Files, not a socket.** The loop already kept its state on disk. Reading files means the viewer works on a finished run as well as a live one, and the tests need no server.
+- **Colour never carries meaning alone.** Each state is a symbol, a word and a colour: `● green`, `▲ amber`, `✕ red`. Missing data is `· unknown` in dim text, never a warning.
+- **Four dependencies, pinned.** ratatui, crossterm, clap, serde_json.
 
-- **The wire**: nine boxes in order: orchestrator, release, worker, receipt, reviewer, verdict, refresh, ack, done. Each box shows its count and its cards, one line per card: `P3-F7 worker-haiku · claude-haiku-5-5 · 4m` (code, profile, served model, time in the stage). Long words break at hyphens and slashes, never inside a word.
-- **Lit**: a box with work has double borders and bold text. The wire is lit up to the furthest lit box.
-- **Pulse**: one bright `●` runs along the lit wire from the orchestrator to the furthest lit box, one cell per 250 ms tick.
-- **Narrow terminals**: at 80 columns the boxes wrap to two rows, joined by a wire down the right side and back along the gap.
-- **Side boxes**, not on the wire: engine (last cycle and last events), watch, advisor (Fable runs) and owner (cards waiting for you). Each lists its cards, or says `no cards`.
-- **Groups**: one wire per group when the file has several. The default shows every group stacked. `g` then shows one group at a time, and a further `g` after the last group returns to all.
-- **Scrolling**: when the page is taller than the screen, `Up`/`Down` scroll it.
-- **Missing file**: one line that names the path and `python3 -m loop flow`. A failed reload keeps the last good read and says so.
+## Use it on your own loop
 
+loopview reads these paths, relative to the folder you start it in:
 
-## Colour
+| File | Flag | Feeds |
+|---|---|---|
+| `runs/loop/metrics/latest.json` | `--file <path>` | Health, Cards, Roles, Fails, Tokens, Models |
+| `runs/loop/flow/<board>.json` | `--board <name>` or `--flow <path>` | Flow |
+| `runs/loop/live/queue.json` | none yet | Queue |
 
-- Dark terminal. Text `#D4D7DC`, labels `#8B929C`, box lines `#3A3F47`.
-- One accent: teal `#5FAFAF` for the selected tab and row.
-- States only: ok `#87AF87`, warn `#D7AF5F`, danger `#E07070`. Colour is on the state symbol and word only.
-- Every state has a symbol and a word: `● green`, `▲ amber`, `✕ red`. Missing data shows `· unknown` in dim text, not as a warning.
-- Truecolor when `COLORTERM` is `truecolor` or `24bit`. Otherwise the nearest 256-colour entry.
-- `NO_COLOR` (set and not empty) removes all colour codes. Symbols, words and reverse video stay.
+The files in [`demo/`](demo) are complete examples of each. Copy them, replace the values, and have your loop write them on each change. In the demo files, `__GENERATED__` stands for an ISO 8601 time such as `2026-12-01T18:30:00Z`.
 
-## Gaps in the metrics file
+A flow card needs only a few fields to appear on a lane:
 
-The viewer shows what the file gives. These are not in the file yet:
+```json
+{
+  "card": "t_api12",
+  "code": "API-12",
+  "group": "API",
+  "title": "[dev] rate limit the search endpoint",
+  "state": "run",
+  "wire_stage": "worker",
+  "in_stage_minutes": 70,
+  "profile": "worker-haiku",
+  "served_model": "claude-haiku-5-5"
+}
+```
 
-- **Newest-activity sort.** The file has no time per card. `s` sorts by worst state or by card id.
-- **Card titles.** The file has card ids only. The Cards list has no title column.
-- **Rejection cause per card.** The file gives causes in total. The trail footer says `no data`.
-- **Board name.** The file does not carry it. The header uses `--board` (default `jobhunter`) as a label.
-- **Trail order.** Receipts and refreshes are rebuilt from counts. Verdict order is exact.
+```sh
+cd your-project
+loopview --board yourboard
+```
 
-Adding a `last_activity` time and a card `title` to `loop/metrics.py` closes the first two gaps. That is a change outside this crate.
+## Limits
 
-## Tests
+loopview was built as the monitor for one system, my own agent loop, and it shows.
+
+- The JSON format is that loop's export format. It has no version number and no written schema; the demo files and `tests/fixtures/` are the reference.
+- The CVs and Apps pages show resume and job-application data, because that is what the loop was building. On any other project they stay empty.
+- The default board name is `jobhunter`. Pass `--board`.
+- When a file is missing, the hint on screen names my loop's export command (`python3 -m loop metrics`), which you do not have.
+- The queue file path has no flag.
+- Some pages leave empty space on a tall terminal.
+- I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.
+
+## Future work
+
+- A written, versioned schema for the three files, and one `--root <dir>` flag in place of three paths.
+- Hide a page when the data has no section for it, so the two project-specific pages leave the tab bar.
+- The rejection cause per card. The metrics file gives causes in total only, so the card detail says `no data`.
+- Prebuilt binaries on the release page, so that nobody needs a Rust toolchain to try it.
+- An adapter for a second task board, to prove the format is not tied to mine.
+
+## Develop
 
 ```sh
 cargo fmt --check
@@ -144,16 +189,14 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-- `tests/data.rs`: parsing (good file, missing section, truncated JSON), ranking, card states, trail, time parsing, the models block, the flow file, and the board name check.
-- `tests/render.rs`: ratatui `TestBackend` renders. Health finds the overall state. Cards sort and filter keys. `NO_COLOR` leaves no colour. Every page renders at 80 columns. Enter and Backspace. Flow: the wire and its boxes, lit boxes, the pulse moving one cell per tick, side boxes, group keys, the 80-column two-row wire, scrolling, the missing-file and failed-reload lines. Models: the fallback row.
-- `src/ui.rs` unit tests: word wrap, the column grid, and the wire at 130 and 80 columns.
-- `tests/cli.rs`: `--plain`, piped output, `--help`, `--version`, and the one-line errors with exit 1.
+148 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells: every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
 
-Fixtures in `tests/fixtures/` use invented numbers and ids only.
+To rebuild the recording, install [VHS](https://github.com/charmbracelet/vhs) and run `cargo build --release && vhs demo.tape`.
 
-## Exit codes
+## How it was built
 
-| Code | Meaning |
-|---|---|
-| 0 | Success |
-| 1 | The file is missing or not a metrics file. One line on stderr names the path and the fix. |
+The agent loop wrote most of this code, the same loop that loopview watches. I set the design, picked between layout options, and reviewed the results; worker models wrote the Rust and reviewer models checked each card against its spec.
+
+## License
+
+[MIT](LICENSE)

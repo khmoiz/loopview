@@ -3,8 +3,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Bar, BarChart, BarGroup, Block, Borders, Cell, Clear, Paragraph, Row, Table, TableState, Tabs,
-    Wrap,
+    Bar, BarChart, BarGroup, Block, Borders, Cell, Clear, Paragraph, Row, Table, TableState, Tabs, Wrap,
 };
 use ratatui::Frame;
 use serde_json::Value;
@@ -18,8 +17,7 @@ use crate::theme::{
 
 const NO_METRICS: &str = "No data. Run python3 -m loop metrics.";
 const NO_AREAS: &str = "No data. Run python3 -m loop import.";
-const KEYS: &str =
-    "Tab page · Enter open · Bksp back · s sort · f filter · r reload · ? keys · q quit";
+const KEYS: &str = "Tab page · Enter open · Bksp back · s sort · f filter · r reload · ? keys · q quit";
 // Below 90 columns the full line does not fit.
 const KEYS_SHORT: &str = "Tab page · Bksp back · s sort · f filter · r reload · ? keys · q quit";
 // The Flow page keys that work. Below 120 columns the short line is used.
@@ -28,20 +26,13 @@ const FLOW_KEYS: &str = " Tab page · ↑↓ select · Enter open card · g lane
 const FLOW_KEYS_SHORT: &str = " Tab page · ↑↓ select · g lane · d done · r reload · ? keys · q quit";
 
 pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
-    let [head, tabs, body, foot] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Min(0),
-        Constraint::Length(1),
-    ])
-    .areas(f.area());
+    let [head, tabs, body, foot] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)])
+            .areas(f.area());
     let mut title = header(app, t);
     if !app.text.is_empty() {
         title.spans.push(Span::styled(" · ", t.dim()));
-        title.spans.push(Span::styled(
-            format!("filter: {} (Backspace clears)", app.text),
-            t.text(),
-        ));
+        title.spans.push(Span::styled(format!("filter: {} (Backspace clears)", app.text), t.text()));
     }
     f.render_widget(Paragraph::new(title), head);
     let titles: Vec<&str> = Page::ALL.iter().map(|p| p.title()).collect();
@@ -66,7 +57,11 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         Page::Queue => queue(f, body, app, t),
     }
     let keys = if app.page == Page::Flow {
-        if f.area().width < 120 { FLOW_KEYS_SHORT } else { FLOW_KEYS }
+        if f.area().width < 120 {
+            FLOW_KEYS_SHORT
+        } else {
+            FLOW_KEYS
+        }
     } else if f.area().width < 90 {
         KEYS_SHORT
     } else {
@@ -82,17 +77,12 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
     }
 }
 
-
 fn header(app: &App, t: &Theme) -> Line<'static> {
     if let (Page::Flow, Some(flow)) = (app.page, app.flow.as_ref()) {
         return flow_header(flow, app, t);
     }
     let g = &app.metrics.generated;
-    let date = if g.len() >= 16 {
-        g[..16].replace('T', " ")
-    } else {
-        "no data".to_string()
-    };
+    let date = if g.len() >= 16 { g[..16].replace('T', " ") } else { "no data".to_string() };
     Line::from(vec![
         Span::styled("loopview", t.text()),
         Span::styled(" · ", t.dim()),
@@ -176,17 +166,8 @@ fn table(
     selected: Option<usize>,
     t: &Theme,
 ) {
-    let head = Row::new(
-        header
-            .iter()
-            .map(|h| Cell::from(h.to_string()))
-            .collect::<Vec<_>>(),
-    )
-    .style(t.dim());
-    let tbl = Table::new(rows, widths)
-        .header(head)
-        .style(t.text())
-        .row_highlight_style(t.selected());
+    let head = Row::new(header.iter().map(|h| Cell::from(h.to_string())).collect::<Vec<_>>()).style(t.dim());
+    let tbl = Table::new(rows, widths).header(head).style(t.text()).row_highlight_style(t.selected());
     let mut state = TableState::default().with_selected(selected);
     f.render_stateful_widget(tbl, area, &mut state);
 }
@@ -222,9 +203,7 @@ fn cost(v: Option<f64>) -> String {
 }
 
 fn num(v: &Value, key: &str) -> String {
-    v.get(key)
-        .and_then(Value::as_u64)
-        .map_or("no data".to_string(), |n| n.to_string())
+    v.get(key).and_then(Value::as_u64).map_or("no data".to_string(), |n| n.to_string())
 }
 
 fn value_text(v: Option<f64>) -> String {
@@ -295,18 +274,12 @@ pub fn profile_label(metrics: &Metrics, name: &str, max: usize) -> String {
 }
 
 fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
-    let [head, body, age] = Layout::vertical([
-        Constraint::Length(2),
-        Constraint::Min(0),
-        Constraint::Length(1),
-    ])
-    .areas(area);
+    let [head, body, age] =
+        Layout::vertical([Constraint::Length(2), Constraint::Min(0), Constraint::Length(1)]).areas(area);
     // The one place the cause shows: the first red metric, else the first amber one.
     let ranked = app.metrics.ranked_metrics();
-    let cause = ranked
-        .iter()
-        .find(|x| x.state == State::Red)
-        .or_else(|| ranked.iter().find(|x| x.state == State::Amber));
+    let cause =
+        ranked.iter().find(|x| x.state == State::Red).or_else(|| ranked.iter().find(|x| x.state == State::Amber));
     let mut spans = vec![Span::styled("Overall  ", t.dim()), state_span(app.metrics.overall, t)];
     if let Some(x) = cause {
         spans.push(Span::styled(format!("  ·  cause: {} {}", x.name, value_text(x.value)), t.state(x.state)));
@@ -336,9 +309,8 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         let n = window_cards(&app.metrics).len();
         let (bw, gap) = bar_geom(n, (body.width as usize).saturating_sub(1 + TABLE_MIN + YAXIS));
         let left_w = (YAXIS + n * bw + n.saturating_sub(1) * gap).max(36) as u16;
-        let [left, right] = Layout::horizontal([Constraint::Length(left_w), Constraint::Fill(1)])
-            .spacing(1)
-            .areas(body);
+        let [left, right] =
+            Layout::horizontal([Constraint::Length(left_w), Constraint::Fill(1)]).spacing(1).areas(body);
         health_series(f, left, &app.metrics, t);
         metric_table(f, right, &app.metrics, t);
     } else {
@@ -421,12 +393,7 @@ fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
     } else {
         (
             vec!["Metric", "Value", "Threshold", "State"],
-            vec![
-                Constraint::Length(19),
-                Constraint::Length(7),
-                Constraint::Min(30),
-                Constraint::Length(9),
-            ],
+            vec![Constraint::Length(19), Constraint::Length(7), Constraint::Min(30), Constraint::Length(9)],
         )
     };
     table(f, area, &head, rows, widths, None, t);
@@ -480,7 +447,6 @@ fn bullet(x: &data::Metric, width: usize, t: &Theme) -> Vec<Span<'static>> {
         })
         .collect()
 }
-
 
 /// The last 20 finished cards, oldest first. metrics.py `_card_window` sorts by last LOOP entry time, oldest first.
 fn window_cards(m: &Metrics) -> Vec<&data::Card> {
@@ -563,18 +529,11 @@ fn bars_panel(f: &mut Frame, area: Rect, b: &Bars, t: &Theme) {
         .iter()
         .zip(&b.cols)
         .map(|(v, c)| {
-            Bar::default()
-                .value((v * scale).round().clamp(0.0, 100.0) as u64)
-                .text_value(String::new())
-                .style(*c)
+            Bar::default().value((v * scale).round().clamp(0.0, 100.0) as u64).text_value(String::new()).style(*c)
         })
         .collect();
     f.render_widget(
-        BarChart::default()
-            .data(BarGroup::default().bars(&bars))
-            .bar_width(bw)
-            .bar_gap(gap)
-            .max(100),
+        BarChart::default().data(BarGroup::default().bars(&bars)).bar_width(bw).bar_gap(gap).max(100),
         chart,
     );
     if let (Some(_), Some(r), true) = (b.limit, lim_row, chart.height > 0) {
@@ -616,7 +575,11 @@ fn health_series(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
                     yes += 1.0;
                 }
             }
-            if known > 0.0 { yes / known } else { 0.0 }
+            if known > 0.0 {
+                yes / known
+            } else {
+                0.0
+            }
         })
         .collect();
     let pass_style = |v: f64| {
@@ -629,7 +592,13 @@ fn health_series(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
         })
     };
     let now = pass.last().copied().unwrap_or(0.0);
-    let now_word = if now >= PASS_LIMIT { "green" } else if now >= 0.4 { "amber" } else { "red" };
+    let now_word = if now >= PASS_LIMIT {
+        "green"
+    } else if now >= 0.4 {
+        "amber"
+    } else {
+        "red"
+    };
     let pass_now = if pass.is_empty() { "no window".to_string() } else { format!("now {now:.3} {now_word}") };
     let pass_title = "pass@1, last 20";
     let [p, k, r] = Layout::vertical([Constraint::Fill(1); 3]).areas(area);
@@ -648,10 +617,7 @@ fn health_series(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
         },
         t,
     );
-    let tokens: Vec<f64> = cards
-        .iter()
-        .map(|c| c.total_tokens.unwrap_or(0) as f64 / 1e6)
-        .collect();
+    let tokens: Vec<f64> = cards.iter().map(|c| c.total_tokens.unwrap_or(0) as f64 / 1e6).collect();
     let ymax_tok = tokens.iter().copied().fold(0.0_f64, f64::max).max(1.0);
     bars_panel(
         f,
@@ -703,8 +669,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     let visible = app.visible_cards();
     let (list, detail) = if area.width >= 120 {
-        let [l, d] = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)])
-            .areas(area);
+        let [l, d] = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(area);
         (l, d)
     } else {
         let [l, d] = Layout::vertical([Constraint::Min(4), Constraint::Length(13)]).areas(area);
@@ -714,12 +679,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         crate::app::Sort::Worst => "worst state",
         crate::app::Sort::Id => "card id",
     };
-    let list_body = section(
-        f,
-        list,
-        &format!("Cards · sort {sort} · filter {}", app.filter().label()),
-        t,
-    );
+    let list_body = section(f, list, &format!("Cards · sort {sort} · filter {}", app.filter().label()), t);
     // The name gets what the other four columns (59 columns with gaps) leave.
     let name_w = (list_body.width as usize).saturating_sub(59).max(12);
     let rows = visible
@@ -727,10 +687,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .map(|c| {
             let s = c.state();
             Row::new(vec![
-                Cell::from(Line::from(Span::styled(
-                    card_state_text(s),
-                    t.card_state(s),
-                ))),
+                Cell::from(Line::from(Span::styled(card_state_text(s), t.card_state(s)))),
                 Cell::from(match (c.heavy, name_w) {
                     (Some(true), w) => format!("⚠ {}", clip(&app.metrics.name(&c.id), w.saturating_sub(2))),
                     (_, w) => clip(&app.metrics.name(&c.id), w),
@@ -741,13 +698,8 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             ])
         })
         .collect();
-    let sel = if visible.is_empty() {
-        None
-    } else {
-        Some(app.selected())
-    };
-    let [table_area, legend_area] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(list_body);
+    let sel = if visible.is_empty() { None } else { Some(app.selected()) };
+    let [table_area, legend_area] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(list_body);
     table(
         f,
         table_area,
@@ -764,42 +716,34 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         t,
     );
     f.render_widget(
-        Paragraph::new(Line::styled(
-            "First pass counts verdicts. Tries count receipts.",
-            t.dim(),
-        )),
+        Paragraph::new(Line::styled("First pass counts verdicts. Tries count receipts.", t.dim())),
         legend_area,
     );
     let detail_body = section(f, detail, "Selected card", t);
     match visible.get(app.selected()) {
-        None => no_data(
-            f,
-            detail_body,
-            "No card matches the filter. Press f to change it.",
-            t,
-        ),
+        None => no_data(f, detail_body, "No card matches the filter. Press f to change it.", t),
         Some(c) => {
             let label_w = (detail_body.width as usize).saturating_sub(8).max(12);
-            let worker = c
-                .executor
-                .as_deref()
-                .map_or("no data".to_string(), |n| profile_label(&app.metrics, n, label_w));
+            let worker =
+                c.executor.as_deref().map_or("no data".to_string(), |n| profile_label(&app.metrics, n, label_w));
             let mut names = c.reviewers.clone();
             names.sort();
             names.dedup();
             let review = if names.is_empty() {
                 "no data".to_string()
             } else {
-                names
-                    .iter()
-                    .map(|n| profile_label(&app.metrics, n, label_w))
-                    .collect::<Vec<_>>()
-                    .join("; ")
+                names.iter().map(|n| profile_label(&app.metrics, n, label_w)).collect::<Vec<_>>().join("; ")
             };
             let trail = c.trail().join(" → ");
             let lines = vec![
-                Line::from(vec![Span::styled("Code    ", t.dim()), Span::styled(c.code.clone().unwrap_or_else(|| "no data".into()), t.text())]),
-                Line::from(vec![Span::styled("Title   ", t.dim()), Span::styled(c.title.clone().unwrap_or_else(|| "no data".into()), t.text())]),
+                Line::from(vec![
+                    Span::styled("Code    ", t.dim()),
+                    Span::styled(c.code.clone().unwrap_or_else(|| "no data".into()), t.text()),
+                ]),
+                Line::from(vec![
+                    Span::styled("Title   ", t.dim()),
+                    Span::styled(c.title.clone().unwrap_or_else(|| "no data".into()), t.text()),
+                ]),
                 Line::from(vec![Span::styled("Card    ", t.dim()), Span::styled(c.id.clone(), t.text())]),
                 Line::from(vec![
                     Span::styled("State   ", t.dim()),
@@ -810,19 +754,10 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 Line::from(vec![Span::styled("Trail   ", t.dim()), Span::styled(trail, t.text())]),
                 Line::from(vec![
                     Span::styled("Tokens  ", t.dim()),
-                    Span::styled(
-                        format!("in {}, out {}", count(c.tokens_in), count(c.tokens_out)),
-                        t.text(),
-                    ),
+                    Span::styled(format!("in {}, out {}", count(c.tokens_in), count(c.tokens_out)), t.text()),
                 ]),
-                Line::from(vec![
-                    Span::styled("Cost    ", t.dim()),
-                    Span::styled(cost(c.cost_usd), t.text()),
-                ]),
-                Line::from(Span::styled(
-                    "Rejection cause: no data (the metrics file does not carry it yet)",
-                    t.dim(),
-                )),
+                Line::from(vec![Span::styled("Cost    ", t.dim()), Span::styled(cost(c.cost_usd), t.text())]),
+                Line::from(Span::styled("Rejection cause: no data (the metrics file does not carry it yet)", t.dim())),
                 Line::from(Span::styled(
                     "Trail is rebuilt from counts and verdict order. Receipts and refreshes are not dated.",
                     t.dim(),
@@ -877,12 +812,7 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         ex_body,
         &["Profile", "Cards", "First pass", "Mean tries"],
         ex_rows,
-        vec![
-            Constraint::Min(12),
-            Constraint::Length(7),
-            Constraint::Length(12),
-            Constraint::Length(11),
-        ],
+        vec![Constraint::Min(12), Constraint::Length(7), Constraint::Length(12), Constraint::Length(11)],
         (sel < n_ex).then_some(sel),
         t,
     );
@@ -907,12 +837,7 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         rv_body,
         &["Profile", "Verdicts", "Reject rate", "Cards"],
         rv_rows,
-        vec![
-            Constraint::Min(12),
-            Constraint::Length(9),
-            Constraint::Length(12),
-            Constraint::Length(7),
-        ],
+        vec![Constraint::Min(12), Constraint::Length(9), Constraint::Length(12), Constraint::Length(7)],
         (sel >= n_ex).then(|| sel - n_ex),
         t,
     );
@@ -982,10 +907,8 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.cards.is_empty() && app.metrics.system.is_null() {
         return no_data(f, area, NO_METRICS, t);
     }
-    let [top, bottom] =
-        Layout::vertical([Constraint::Percentage(45), Constraint::Min(0)]).areas(area);
-    let [left, right] =
-        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
+    let [top, bottom] = Layout::vertical([Constraint::Percentage(45), Constraint::Min(0)]).areas(area);
+    let [left, right] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
     let causes_body = section(f, left, "Rejection causes", t);
     let bars: Vec<Bar> = app
         .metrics
@@ -994,12 +917,7 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .filter_map(|(name, v)| v.map(|n| Bar::default().value(n).label(Line::from(*name))))
         .collect();
     if bars.is_empty() {
-        no_data(
-            f,
-            causes_body,
-            "No data. Causes are not in the metrics file.",
-            t,
-        );
+        no_data(f, causes_body, "No data. Causes are not in the metrics file.", t);
     } else {
         let chart = BarChart::default()
             .data(BarGroup::default().bars(&bars))
@@ -1011,56 +929,26 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     let audit_body = section(f, right, "Faults and audit", t);
     let s = &app.metrics.system;
-    let escalated = app
-        .metrics
-        .cards
-        .iter()
-        .filter(|c| c.escalations > 0)
-        .count();
-    let spec = app
-        .metrics
-        .causes
-        .iter()
-        .find(|(n, _)| *n == "spec")
-        .and_then(|(_, v)| *v);
+    let escalated = app.metrics.cards.iter().filter(|c| c.escalations > 0).count();
+    let spec = app.metrics.causes.iter().find(|(n, _)| *n == "spec").and_then(|(_, v)| *v);
     let mut lines = vec![
         Line::from(format!("Schema faults   {}", schema_faults(s))),
-        Line::from(format!(
-            "Runtime faults  {}",
-            value_text(s.get("runtime_faults").and_then(Value::as_f64))
-        )),
-        Line::from(format!(
-            "Spec causes     {}",
-            spec.map_or("no data".to_string(), |v| v.to_string())
-        )),
+        Line::from(format!("Runtime faults  {}", value_text(s.get("runtime_faults").and_then(Value::as_f64)))),
+        Line::from(format!("Spec causes     {}", spec.map_or("no data".to_string(), |v| v.to_string()))),
         Line::from(format!(
             "Unhooked actions {}",
-            app.metrics
-                .sys_u64("unhooked_actions")
-                .map_or("no data".to_string(), |v| v.to_string())
+            app.metrics.sys_u64("unhooked_actions").map_or("no data".to_string(), |v| v.to_string())
         )),
-        Line::from(format!(
-            "Done without ack {}",
-            value_text(app.metrics.done_without_ack())
-        )),
+        Line::from(format!("Done without ack {}", value_text(app.metrics.done_without_ack()))),
         Line::from(format!("Escalated cards  {escalated}")),
     ];
-    lines.extend(
-        app.metrics
-            .notes
-            .iter()
-            .map(|n| Line::styled(format!("Note: {n}"), t.dim())),
-    );
+    lines.extend(app.metrics.notes.iter().map(|n| Line::styled(format!("Note: {n}"), t.dim())));
     f.render_widget(Paragraph::new(lines).style(t.text()), audit_body);
     let find_body = section(f, bottom, "Findings (Enter opens the card)", t);
     // The worker gets what the State, Card and Finding columns and their gaps (42 + 3) leave.
     let worker_w = (find_body.width as usize).saturating_sub(45).max(12);
-    let findings: Vec<&crate::data::Card> = app
-        .metrics
-        .cards
-        .iter()
-        .filter(|c| c.escalations > 0 || c.done_without_ack == Some(true))
-        .collect();
+    let findings: Vec<&crate::data::Card> =
+        app.metrics.cards.iter().filter(|c| c.escalations > 0 || c.done_without_ack == Some(true)).collect();
     if findings.is_empty() {
         let msg = match app.metrics.done_without_ack() {
             Some(n) if n > 0.0 => {
@@ -1080,16 +968,11 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             };
             let s = c.state();
             Row::new(vec![
-                Cell::from(Line::from(Span::styled(
-                    card_state_text(s),
-                    t.card_state(s),
-                ))),
+                Cell::from(Line::from(Span::styled(card_state_text(s), t.card_state(s)))),
                 Cell::from(c.id.clone()),
                 Cell::from(finding),
                 Cell::from(
-                    c.executor
-                        .as_deref()
-                        .map_or("no data".to_string(), |n| profile_label(&app.metrics, n, worker_w)),
+                    c.executor.as_deref().map_or("no data".to_string(), |n| profile_label(&app.metrics, n, worker_w)),
                 ),
             ])
         })
@@ -1099,12 +982,7 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         find_body,
         &["State", "Card", "Finding", "Worker"],
         rows,
-        vec![
-            Constraint::Length(10),
-            Constraint::Length(12),
-            Constraint::Length(20),
-            Constraint::Min(12),
-        ],
+        vec![Constraint::Length(10), Constraint::Length(12), Constraint::Length(20), Constraint::Min(12)],
         Some(app.selected()),
         t,
     );
@@ -1114,18 +992,10 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.context.is_none() {
         return no_data(f, area, NO_METRICS, t);
     }
-    let [top, mid, bottom] = Layout::vertical([
-        Constraint::Percentage(40),
-        Constraint::Min(0),
-        Constraint::Length(6),
-    ])
-    .areas(area);
-    let [cards_a, _gap, jobs_a] = Layout::horizontal([
-        Constraint::Fill(1),
-        Constraint::Length(1),
-        Constraint::Fill(1),
-    ])
-    .areas(top);
+    let [top, mid, bottom] =
+        Layout::vertical([Constraint::Percentage(40), Constraint::Min(0), Constraint::Length(6)]).areas(area);
+    let [cards_a, _gap, jobs_a] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(1), Constraint::Fill(1)]).areas(top);
     let top_cards = app.metrics.top_rows("top_cards");
     let top_jobs = app.metrics.top_rows("top_jobs");
     let sel = app.selected();
@@ -1133,23 +1003,9 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     // Two 10-column numbers and two gaps leave the rest of the row for the name.
     let to_rows = |rows: &[(String, Option<u64>, Option<u64>)], area: Rect| -> Vec<Row<'static>> {
         let name_w = (area.width as usize).saturating_sub(22);
-        rows.iter()
-            .map(|(id, i, o)| {
-                row(vec![
-                    clip(&app.metrics.name(id), name_w),
-                    count(*i),
-                    count(*o),
-                ])
-            })
-            .collect()
+        rows.iter().map(|(id, i, o)| row(vec![clip(&app.metrics.name(id), name_w), count(*i), count(*o)])).collect()
     };
-    let widths = || {
-        vec![
-            Constraint::Min(14),
-            Constraint::Length(10),
-            Constraint::Length(10),
-        ]
-    };
+    let widths = || vec![Constraint::Min(14), Constraint::Length(10), Constraint::Length(10)];
     let cards_body = section(f, cards_a, "Top 10 cards by tokens (Enter opens Cards)", t);
     table(
         f,
@@ -1161,8 +1017,7 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         t,
     );
     let jobs_body = section(f, jobs_a, "Top 10 jobs by tokens (Enter opens Resumes)", t);
-    let [jobs_table, jobs_detail] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(jobs_body);
+    let [jobs_table, jobs_detail] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(jobs_body);
     table(
         f,
         jobs_table,
@@ -1175,22 +1030,14 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let detail = match sel.checked_sub(n).and_then(|i| top_jobs.get(i)) {
         Some((id, _, _)) => {
             let name = app.metrics.name(id);
-            let line = if name == *id {
-                format!("Job {id}")
-            } else {
-                format!("Job {id} · {name}")
-            };
+            let line = if name == *id { format!("Job {id}") } else { format!("Job {id} · {name}") };
             Line::styled(clip(&line, jobs_body.width as usize), t.text())
         }
         None => Line::default(),
     };
     f.render_widget(Paragraph::new(detail), jobs_detail);
     let mut groups = Vec::new();
-    for (kind, key) in [
-        ("role", "per_role"),
-        ("model", "per_model"),
-        ("step", "per_step"),
-    ] {
+    for (kind, key) in [("role", "per_role"), ("model", "per_model"), ("step", "per_step")] {
         for g in app.metrics.context_groups(key) {
             // The usage items with no span carry role "not_in_span"; name them plainly.
             let label = match (kind, g.name.as_str()) {
@@ -1228,16 +1075,10 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         no_data(f, spark_body, "No data.", t);
     } else {
         // One bar per try, spread over the whole pane (a sparkline would keep one column per try).
-        let bar_w = (spark_body.width / tries.len() as u16)
-            .saturating_sub(1)
-            .max(1);
+        let bar_w = (spark_body.width / tries.len() as u16).saturating_sub(1).max(1);
         let bars: Vec<Bar> = tries
             .iter()
-            .map(|(k, v)| {
-                Bar::default()
-                    .value(v.round() as u64)
-                    .label(Line::from(format!("try {k}")))
-            })
+            .map(|(k, v)| Bar::default().value(v.round() as u64).label(Line::from(format!("try {k}"))))
             .collect();
         let chart = BarChart::default()
             .data(BarGroup::default().bars(&bars))
@@ -1250,8 +1091,7 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 }
 
 fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
-    let [top, bottom] =
-        Layout::vertical([Constraint::Percentage(45), Constraint::Min(0)]).areas(area);
+    let [top, bottom] = Layout::vertical([Constraint::Percentage(45), Constraint::Min(0)]).areas(area);
     let body = section(f, top, "Pass rate and review rounds per writer model", t);
     match app.metrics.area("resume").and_then(Value::as_object) {
         None => no_data(f, body, NO_AREAS, t),
@@ -1272,12 +1112,7 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 body,
                 &["Writer model", "Pass rate", "Records", "Review rounds"],
                 rows,
-                vec![
-                    Constraint::Min(18),
-                    Constraint::Length(11),
-                    Constraint::Length(9),
-                    Constraint::Length(14),
-                ],
+                vec![Constraint::Min(18), Constraint::Length(11), Constraint::Length(9), Constraint::Length(14)],
                 None,
                 t,
             );
@@ -1287,8 +1122,7 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     match app.metrics.context_total("per_job") {
         None => no_data(f, job_body, NO_METRICS, t),
         Some(g) => {
-            let [sum, table_a] =
-                Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(job_body);
+            let [sum, table_a] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(job_body);
             f.render_widget(
                 Paragraph::new(Line::styled(
                     format!(
@@ -1307,11 +1141,7 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .iter()
                 .map(|(id, i, o)| {
                     let name_w = (table_a.width as usize).saturating_sub(22);
-                    row(vec![
-                        clip(&app.metrics.name(id), name_w),
-                        count(*i),
-                        count(*o),
-                    ])
+                    row(vec![clip(&app.metrics.name(id), name_w), count(*i), count(*o)])
                 })
                 .collect();
             table(
@@ -1319,11 +1149,7 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 table_a,
                 &["Job", "In", "Out"],
                 rows,
-                vec![
-                    Constraint::Min(24),
-                    Constraint::Length(10),
-                    Constraint::Length(10),
-                ],
+                vec![Constraint::Min(24), Constraint::Length(10), Constraint::Length(10)],
                 None,
                 t,
             );
@@ -1332,14 +1158,9 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 }
 
 fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
-    let [top, mid, bottom] = Layout::vertical([
-        Constraint::Percentage(40),
-        Constraint::Length(5),
-        Constraint::Min(0),
-    ])
-    .areas(area);
-    let [fill_a, apply_a] =
-        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
+    let [top, mid, bottom] =
+        Layout::vertical([Constraint::Percentage(40), Constraint::Length(5), Constraint::Min(0)]).areas(area);
+    let [fill_a, apply_a] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
     let fill_body = section(f, fill_a, "Fill errors per platform", t);
     match app.metrics.area("fill").and_then(Value::as_object) {
         None => no_data(f, fill_body, NO_AREAS, t),
@@ -1360,12 +1181,7 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 fill_body,
                 &["Platform", "Records", "Errors", "Error rate"],
                 rows,
-                vec![
-                    Constraint::Min(14),
-                    Constraint::Length(9),
-                    Constraint::Length(8),
-                    Constraint::Length(11),
-                ],
+                vec![Constraint::Min(14), Constraint::Length(9), Constraint::Length(8), Constraint::Length(11)],
                 None,
                 t,
             );
@@ -1378,13 +1194,7 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let rows = m
                 .iter()
                 .map(|(p, v)| {
-                    row(vec![
-                        p.clone(),
-                        num(v, "applied"),
-                        num(v, "blocked"),
-                        num(v, "pending"),
-                        num(v, "step"),
-                    ])
+                    row(vec![p.clone(), num(v, "applied"), num(v, "blocked"), num(v, "pending"), num(v, "step")])
                 })
                 .collect();
             table(
@@ -1414,28 +1224,14 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 let parts: Vec<String> = v
                     .get(key)
                     .and_then(Value::as_object)
-                    .map(|m| {
-                        m.iter()
-                            .map(|(k, n)| format!("{k} {}", n.as_u64().unwrap_or(0)))
-                            .collect()
-                    })
+                    .map(|m| m.iter().map(|(k, n)| format!("{k} {}", n.as_u64().unwrap_or(0))).collect())
                     .unwrap_or_default();
-                Line::styled(
-                    format!(
-                        "{label}: {} (records {})",
-                        parts.join(", "),
-                        num(v, "records")
-                    ),
-                    t.text(),
-                )
+                Line::styled(format!("{label}: {} (records {})", parts.join(", "), num(v, "records")), t.text())
             }
         }
     };
     f.render_widget(
-        Paragraph::new(vec![
-            line("Accounts", account, "by_status"),
-            line("Mail", mail, "by_class"),
-        ]),
+        Paragraph::new(vec![line("Accounts", account, "by_status"), line("Mail", mail, "by_class")]),
         mid_body,
     );
     let cap_body = section(f, bottom, "Captcha solve rate per widget", t);
@@ -1458,12 +1254,7 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 cap_body,
                 &["Widget", "Outcomes", "Solved", "Solve rate"],
                 rows,
-                vec![
-                    Constraint::Min(24),
-                    Constraint::Length(10),
-                    Constraint::Length(9),
-                    Constraint::Length(11),
-                ],
+                vec![Constraint::Min(24), Constraint::Length(10), Constraint::Length(9), Constraint::Length(11)],
                 None,
                 t,
             );
@@ -1471,12 +1262,8 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
 }
 
-
 fn note(f: &mut Frame, area: Rect, msg: &str, t: &Theme) {
-    f.render_widget(
-        Paragraph::new(Span::styled(msg.to_string(), t.dim())).wrap(Wrap { trim: true }),
-        area,
-    );
+    f.render_widget(Paragraph::new(Span::styled(msg.to_string(), t.dim())).wrap(Wrap { trim: true }), area);
 }
 
 // ---- Flow page (docs/design/loopview-flow.md sections 2, 3, 4, 8, 11) ------------------------------------
@@ -1523,7 +1310,6 @@ fn col_of(c: &FlowCard) -> Option<Col> {
         _ => Some(Col::Queued),
     }
 }
-
 
 /// The column name. Below 100 columns the names are abbreviated (owner rule: q, pl, exe, rev, ✓).
 fn col_label(c: Col, band: Band) -> &'static str {
@@ -1691,11 +1477,7 @@ fn short_model(c: &FlowCard) -> String {
 /// NEEDS YOU line. Each chip sits in the column of the step where its card is now.
 fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme) -> Vec<Line<'static>> {
     let g = geom(band, w);
-    let groups: Vec<String> = flow
-        .groups()
-        .into_iter()
-        .filter(|grp| cards.iter().any(|c| c.group == *grp))
-        .collect();
+    let groups: Vec<String> = flow.groups().into_iter().filter(|grp| cards.iter().any(|c| c.group == *grp)).collect();
     let mut out = Vec::new();
     let mut names = blank(w);
     for k in 0..5 {
@@ -1704,13 +1486,10 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
     out.push(to_line(names));
     for grp in &groups {
         let mine: Vec<&FlowCard> = cards.iter().filter(|c| c.group == *grp).copied().collect();
-        let cells: Vec<Vec<&FlowCard>> = (0..5)
-            .map(|k| mine.iter().filter(|c| col_of(c) == Some(COLS[k])).copied().collect())
-            .collect();
+        let cells: Vec<Vec<&FlowCard>> =
+            (0..5).map(|k| mine.iter().filter(|c| col_of(c) == Some(COLS[k])).copied().collect()).collect();
         // The wire is lit from the left edge to the last column with a run or stuck card.
-        let lit_upto = (0..5)
-            .filter(|&k| cells[k].iter().any(|c| c.state == "run" || c.state == "stuck"))
-            .max();
+        let lit_upto = (0..5).filter(|&k| cells[k].iter().any(|c| c.state == "run" || c.state == "stuck")).max();
         let lit = |k: usize| k == 0 || lit_upto.is_some_and(|u| k <= u);
         let wire_fill = |l: bool| (if l { '━' } else { '─' }, if l { paint(t, TEXT_C) } else { paint(t, LINE_C) });
         let label = match band {
@@ -1725,7 +1504,9 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
             fill(&mut line, g.x[k], g.span[k], ch, st);
         }
         for k in 0..5 {
-            let room = g.span[k] + (k + 1..5).take_while(|&j| cells[j].is_empty()).map(|j| g.span[j]).sum::<usize>() * usize::from(k < 4);
+            let room = g.span[k]
+                + (k + 1..5).take_while(|&j| cells[j].is_empty()).map(|j| g.span[j]).sum::<usize>()
+                    * usize::from(k < 4);
             if let Some((text, worst)) = chip_text(&cells[k], room) {
                 put(&mut line, g.x[k], &text, state_colour(t, &worst));
             }
@@ -1754,13 +1535,28 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
             out.push(to_line(arc));
         }
         // An advisor detour loops back from the executor or the reviewer: its line sits under that step.
-        for c in mine.iter().filter(|c| c.wire_stage == "advisor" && (c.state == "run" || c.state == "stuck" || c.state == "on_you")) {
+        for c in mine
+            .iter()
+            .filter(|c| c.wire_stage == "advisor" && (c.state == "run" || c.state == "stuck" || c.state == "on_you"))
+        {
             let from = if c.detour_from.as_deref() == Some("reviewer") { 3 } else { 2 };
             let mut d = blank(w);
             let text = if band == Band::Compact {
-                format!("↺ detour: {} {} ({}, {})", state_mark(&c.state), c.code, short_model(c), age_text(c.minutes_in_stage))
+                format!(
+                    "↺ detour: {} {} ({}, {})",
+                    state_mark(&c.state),
+                    c.code,
+                    short_model(c),
+                    age_text(c.minutes_in_stage)
+                )
             } else {
-                format!("↺ advisor detour: {} {} ({}, {})", state_mark(&c.state), c.code, short_model(c), age_text(c.minutes_in_stage))
+                format!(
+                    "↺ advisor detour: {} {} ({}, {})",
+                    state_mark(&c.state),
+                    c.code,
+                    short_model(c),
+                    age_text(c.minutes_in_stage)
+                )
             };
             put(&mut d, g.x[from], &text, t.text());
             out.push(to_line(d));
@@ -1777,7 +1573,8 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
     if band != Band::Compact {
         lg.push(Span::styled("      ", t.dim()));
         lg.push(Span::styled("◆", paint(t, OWNER_C)));
-        let text = if w < 120 { " owner queue = waits on you" } else { " owner queue = waits on you, shown where it stopped" };
+        let text =
+            if w < 120 { " owner queue = waits on you" } else { " owner queue = waits on you, shown where it stopped" };
         lg.push(Span::styled(text, t.dim()));
     }
     out.push(Line::from(lg));
@@ -1822,7 +1619,14 @@ fn header_names(band: Band) -> Vec<&'static str> {
 
 /// One table line: mark, the cells in grid order, then WHY in the rest of the width. A selected line is padded to
 /// the full table width, so the highlight spans the table.
-fn table_row(band: Band, cells: Vec<(String, Style)>, why: (String, Style), sel: bool, w: usize, t: &Theme) -> Line<'static> {
+fn table_row(
+    band: Band,
+    cells: Vec<(String, Style)>,
+    why: (String, Style),
+    sel: bool,
+    w: usize,
+    t: &Theme,
+) -> Line<'static> {
     let g = grid(band);
     let mut spans = vec![Span::styled(if sel { "▌" } else { " " }, t.text())];
     for ((text, style), (width, gap)) in cells.into_iter().zip(g.iter()) {
@@ -1913,11 +1717,7 @@ fn why_cell(c: &FlowCard, width: usize, done: &[&str], oldest: bool) -> (String,
             };
             let action: &str = if c.next_action.is_empty() { action_d } else { &c.next_action };
             let mark = if oldest { " ▲ oldest" } else { "" };
-            let full = if action.is_empty() {
-                format!("{cause}{mark}")
-            } else {
-                format!("{cause}: {action}{mark}")
-            };
+            let full = if action.is_empty() { format!("{cause}{mark}") } else { format!("{cause}: {action}{mark}") };
             if full.chars().count() <= width || action.is_empty() {
                 (full, None)
             } else {
@@ -1966,7 +1766,15 @@ fn why_cell(c: &FlowCard, width: usize, done: &[&str], oldest: bool) -> (String,
 }
 
 /// Rows of one card: its table line, and the action line when the WHY cell cannot hold it.
-fn card_lines(c: &FlowCard, band: Band, w: usize, sel: bool, oldest: bool, done: &[&str], t: &Theme) -> Vec<Line<'static>> {
+fn card_lines(
+    c: &FlowCard,
+    band: Band,
+    w: usize,
+    sel: bool,
+    oldest: bool,
+    done: &[&str],
+    t: &Theme,
+) -> Vec<Line<'static>> {
     let g = grid(band);
     let fixed = 1 + g.iter().map(|(wd, gap)| wd + gap).sum::<usize>();
     let why_w = w.saturating_sub(fixed);
@@ -1981,7 +1789,8 @@ fn card_lines(c: &FlowCard, band: Band, w: usize, sel: bool, oldest: bool, done:
     let emph = |s: Style| if bold { s.add_modifier(Modifier::BOLD) } else { s };
     let (why, action) = why_cell(c, why_w, done, oldest);
     // At 80 columns an empty Why cell on a running card reads as a missing field, so it says so. Wider keeps the mock.
-    let why = if band == Band::Compact && c.state == "run" && why.is_empty() { "no next action".to_string() } else { why };
+    let why =
+        if band == Band::Compact && c.state == "run" && why.is_empty() { "no next action".to_string() } else { why };
     let why = clip_words(&why, why_w);
     let mut cells = vec![
         (format!("{} {}", state_mark(&c.state), state_word(&c.state)), emph(state_colour(t, &c.state))),
@@ -2044,7 +1853,15 @@ const LEVELS: [Level; 3] = [
 
 /// The table body: run, stuck, on you, then queued. Each group is sorted by the longest time.
 /// Returns the lines and the index of the selected card's first line (None when its row is not drawn).
-fn table_body(cards: &[&FlowCard], band: Band, w: usize, lvl: Level, done: &[&str], sel: Option<&str>, t: &Theme) -> (Vec<Line<'static>>, Option<usize>) {
+fn table_body(
+    cards: &[&FlowCard],
+    band: Band,
+    w: usize,
+    lvl: Level,
+    done: &[&str],
+    sel: Option<&str>,
+    t: &Theme,
+) -> (Vec<Line<'static>>, Option<usize>) {
     let groups: Vec<Vec<&FlowCard>> = ["run", "stuck", "on_you", "queued", "parked"]
         .iter()
         .map(|s| {
@@ -2172,7 +1989,17 @@ fn pane_lines(c: &FlowCard, flow: &Flow, done: &[&str], t: &Theme) -> Vec<Line<'
 
 /// The table rows that fit in `room` rows: the first level that fits, else the last level in a
 /// window that keeps the selected row on screen. Returns the rows and the selected row's index.
-fn table_rows(cards: &[&FlowCard], band: Band, w: usize, room: usize, done: &[&str], sel: Option<&str>, app: &App, t: &Theme) -> (Vec<Line<'static>>, Option<usize>) {
+#[allow(clippy::too_many_arguments)]
+fn table_rows(
+    cards: &[&FlowCard],
+    band: Band,
+    w: usize,
+    room: usize,
+    done: &[&str],
+    sel: Option<&str>,
+    app: &App,
+    t: &Theme,
+) -> (Vec<Line<'static>>, Option<usize>) {
     for lvl in LEVELS {
         let (rows, at) = table_body(cards, band, w, lvl, done, sel, t);
         if rows.len() <= room {
@@ -2280,11 +2107,8 @@ fn flow_page(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize, h
             .map(|(i, l)| {
                 let style = l.style;
                 let used = l.width();
-                let mut spans: Vec<Span<'static>> = l
-                    .spans
-                    .into_iter()
-                    .map(|s| Span::styled(s.content, style.patch(s.style)))
-                    .collect();
+                let mut spans: Vec<Span<'static>> =
+                    l.spans.into_iter().map(|s| Span::styled(s.content, style.patch(s.style))).collect();
                 spans.push(Span::styled(" ".repeat(tw.saturating_sub(used)), style));
                 spans.push(Span::styled("│", t.line()));
                 if let Some(pl) = p.get(i) {
@@ -2332,10 +2156,8 @@ fn wrap_words(text: &str, width: usize) -> Vec<String> {
 
 fn flow(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let Some(flow) = app.flow.as_ref() else {
-        let msg = app
-            .flow_error
-            .clone()
-            .unwrap_or_else(|| format!("no flow data: run python3 -m loop flow {}", app.board));
+        let msg =
+            app.flow_error.clone().unwrap_or_else(|| format!("no flow data: run python3 -m loop flow {}", app.board));
         return note(f, area, &msg, t);
     };
     // The page needs 80 columns and 24 rows: the title, the tabs and the keys line take 3 more.
@@ -2346,7 +2168,7 @@ fn flow(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let cards: Vec<&FlowCard> = flow
         .cards
         .iter()
-        .filter(|c| group.as_deref().map_or(true, |g| c.group == g))
+        .filter(|c| group.as_deref().is_none_or(|g| c.group == g))
         .filter(|c| app.flow_text(c))
         .collect();
     let lines = flow_page(flow, &cards, app, t, area.width as usize, area.height as usize);
@@ -2393,11 +2215,7 @@ fn paint(t: &Theme, c: (u8, u8, u8)) -> Style {
     if !t.colour {
         return Style::default();
     }
-    let col = if t.truecolor {
-        Color::Rgb(c.0, c.1, c.2)
-    } else {
-        Color::Indexed(nearest_256(c))
-    };
+    let col = if t.truecolor { Color::Rgb(c.0, c.1, c.2) } else { Color::Indexed(nearest_256(c)) };
     Style::default().fg(col)
 }
 
@@ -2486,10 +2304,7 @@ fn group_name(flow: &Flow, g: &str) -> String {
         "P3" => "apply",
         _ => "",
     };
-    flow.group_names
-        .get(g)
-        .cloned()
-        .unwrap_or_else(|| default.to_string())
+    flow.group_names.get(g).cloned().unwrap_or_else(|| default.to_string())
 }
 
 /// The strip's HEALTH part. The file's `health` wins; else the first metric that is not green.
@@ -2510,11 +2325,7 @@ fn health_spans(flow: &Flow, app: &App, t: &Theme) -> Vec<Span<'static>> {
     match state.as_str() {
         "green" => vec![Span::styled("✓ Health green", t.dim())],
         "amber" | "red" => {
-            let (mark, style) = if state == "amber" {
-                ("▲", paint(t, AMBER_C))
-            } else {
-                ("✕", paint(t, STUCK_C))
-            };
+            let (mark, style) = if state == "amber" { ("▲", paint(t, AMBER_C)) } else { ("✕", paint(t, STUCK_C)) };
             let why = if cause.is_empty() { state.clone() } else { format!("{state}: {cause}") };
             vec![Span::styled(format!("{mark} Health {why} · press 2"), style)]
         }
@@ -2565,15 +2376,16 @@ fn engine_spans(flow: &Flow, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
             format!(" · {} queued {noun} held for parents", flow.held)
         };
     }
-    vec![
-        Span::styled(format!("Engine {mark} {}", clock(time)), style),
-        Span::styled(rest, t.text()),
-    ]
+    vec![Span::styled(format!("Engine {mark} {}", clock(time)), style), Span::styled(rest, t.text())]
 }
 
 /// `1 agent`, `2 agents`.
 fn agent_word(n: u64) -> &'static str {
-    if n == 1 { "agent" } else { "agents" }
+    if n == 1 {
+        "agent"
+    } else {
+        "agents"
+    }
 }
 
 /// The MEMORY line: the gate and the agents. Amber when the memory gate is shut.
@@ -2642,7 +2454,11 @@ fn strip_lines(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize)
     // Too narrow for the total on the count row: the total moves to the health row.
     vec![
         join(vec![count_spans(cards, "  ", false, t)], "", t),
-        join(vec![health_spans(flow, app, t), vec![Span::styled(format!("  = {} cards", cards.len()), t.dim())]], "", t),
+        join(
+            vec![health_spans(flow, app, t), vec![Span::styled(format!("  = {} cards", cards.len()), t.dim())]],
+            "",
+            t,
+        ),
     ]
 }
 
@@ -2656,7 +2472,6 @@ fn join(parts: Vec<Vec<Span<'static>>>, sep: &'static str, t: &Theme) -> Line<'s
     }
     Line::from(spans)
 }
-
 
 // ---- Models: one row per served model ------------------------------------------
 
@@ -2686,16 +2501,10 @@ fn queue(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 
 fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.models.is_empty() {
-        return note(
-            f,
-            area,
-            "No data. Run python3 -m loop metrics (it writes the models section).",
-            t,
-        );
+        return note(f, area, "No data. Run python3 -m loop metrics (it writes the models section).", t);
     }
     let body = section(f, area, "Models served (one row per model that ran; Flags names a fallback)", t);
-    let [table_area, legend_area] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(body);
+    let [table_area, legend_area] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(body);
     // At 80 columns Cache write and Per run are dropped; the other columns stay.
     let wide = body.width >= 110;
     let rows = app
@@ -2703,11 +2512,7 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .models
         .iter()
         .map(|m| {
-            let flags = if m.flags.is_empty() {
-                "none".to_string()
-            } else {
-                m.flags.join(", ")
-            };
+            let flags = if m.flags.is_empty() { "none".to_string() } else { m.flags.join(", ") };
             let mut cells = vec![m.name.clone(), num_opt(m.runs), count(m.fresh_in)];
             if wide {
                 cells.push(count(m.cache_write));
@@ -2724,21 +2529,13 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         })
         .collect();
     let mut head = vec!["Model", "Runs", "Fresh"];
-    let mut widths = vec![
-        Constraint::Length(18),
-        Constraint::Length(5),
-        Constraint::Length(7),
-    ];
+    let mut widths = vec![Constraint::Length(18), Constraint::Length(5), Constraint::Length(7)];
     if wide {
         head.push("Cache write");
         widths.push(Constraint::Length(11));
     }
     head.extend(["Cache read", "Out", "Hit %"]);
-    widths.extend([
-        Constraint::Length(10),
-        Constraint::Length(7),
-        Constraint::Length(7),
-    ]);
+    widths.extend([Constraint::Length(10), Constraint::Length(7), Constraint::Length(7)]);
     if wide {
         head.push("Per run");
         widths.push(Constraint::Length(7));
@@ -2760,7 +2557,7 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 fn help(f: &mut Frame, area: Rect, t: &Theme) {
     let lines = [
         "Tab / Shift-Tab    next or previous page",
-        "1 to 7             jump to a page",
+        "1 to 9, 0          jump to a page",
         "Up / Down, j / k   move the selection",
         "Enter              open the selected row",
         "Backspace          clear filter, else go back",
@@ -2772,17 +2569,10 @@ fn help(f: &mut Frame, area: Rect, t: &Theme) {
     ];
     let w = 56.min(area.width);
     let h = (lines.len() as u16 + 2).min(area.height);
-    let rect = Rect::new(
-        area.x + (area.width.saturating_sub(w)) / 2,
-        area.y + (area.height.saturating_sub(h)) / 2,
-        w,
-        h,
-    );
+    let rect =
+        Rect::new(area.x + (area.width.saturating_sub(w)) / 2, area.y + (area.height.saturating_sub(h)) / 2, w, h);
     f.render_widget(Clear, rect);
-    let body: Vec<Line> = lines
-        .iter()
-        .map(|l| Line::styled(l.to_string(), t.text()))
-        .collect();
+    let body: Vec<Line> = lines.iter().map(|l| Line::styled(l.to_string(), t.text())).collect();
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(t.line())
@@ -2790,4 +2580,3 @@ fn help(f: &mut Frame, area: Rect, t: &Theme) {
         .style(Style::default());
     f.render_widget(Paragraph::new(body).block(block), rect);
 }
-
