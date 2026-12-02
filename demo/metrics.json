@@ -64,13 +64,13 @@
   },
   "executors": {
     "worker-haiku": {
-      "cards": 8,
+      "cards": 7,
       "cards_first_verdict": 5,
       "first_pass_acceptance": 0.71,
       "mean_tries_done": 1.2
     },
     "worker-sonnet": {
-      "cards": 5,
+      "cards": 4,
       "cards_first_verdict": 2,
       "first_pass_acceptance": 0.5,
       "mean_tries_done": 1.5
@@ -80,7 +80,7 @@
     "reviewer-sonnet": {
       "verdicts": 11,
       "reject_rate": 0.27,
-      "cards_reviewed": 11
+      "cards_reviewed": 8
     },
     "reviewer-fable": {
       "verdicts": 3,

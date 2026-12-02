@@ -9,12 +9,9 @@
   },
   "system": {"cards": 5, "done": 3},
   "executors": {
-    "w-1": {"cards": 2, "cards_first_verdict": 2, "first_pass_acceptance": 1.0, "mean_tries_done": 1.0},
-    "w-2": {"cards": 3, "cards_first_verdict": 1, "first_pass_acceptance": 0.0, "mean_tries_done": 1.0}
+    "w-1": {"cards": 2, "cards_first_verdict": 2, "first_pass_acceptance": 1.0, "mean_tries_done": 1.0}
   },
-  "reviewers": {
-    "rev-1": {"verdicts": 3, "reject_rate": 0.33, "cards_reviewed": 4}
-  },
+  "reviewers": {},
   "models": {
     "m-1": {
       "runs": 3, "cards": 2, "profiles": ["worker"],

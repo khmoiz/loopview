@@ -171,7 +171,7 @@ loopview --board yourboard
 error metrics API-1 (total-tokens): total_tokens 111 is not tokens_in 100 + tokens_out 10 = 110
 ```
 
-It exits 1 when there is an error and 0 when there are only warnings. It writes nothing and makes no network call. Run `loopview --demo --check` to see a file set that passes.
+It exits 1 when there is an error and 0 when there are only warnings. It never writes your files and makes no network call. Run `loopview --demo --check` to see a file set that passes. That command writes the demo files to a temp folder and deletes them at exit.
 
 It cannot catch:
 

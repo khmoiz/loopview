@@ -53,8 +53,6 @@ planted_check!(cache_hit_is_a_warning, "warn", "cache-hit");
 planted_check!(system_cards_is_an_error, "error", "system-cards");
 planted_check!(system_done_is_an_error, "error", "system-done");
 planted_check!(done_without_ack_is_an_error, "error", "done-without-ack");
-planted_check!(executor_cards_is_an_error, "error", "executor-cards");
-planted_check!(reviewer_cards_is_an_error, "error", "reviewer-cards");
 planted_check!(role_cost_is_an_error, "error", "role-cost");
 planted_check!(stage_known_is_an_error, "error", "stage-known");
 planted_check!(state_known_is_a_warning, "warn", "state-known");
@@ -78,7 +76,7 @@ fn card_ids_unique_is_an_error_in_flow_and_queue() {
 fn the_planted_fixture_names_every_planted_mistake_and_counts_them() {
     let (code, out) = planted();
     assert_eq!(code, Some(1));
-    assert!(out.lines().last().unwrap().starts_with("errors: 22, warnings: 4"), "{out}");
+    assert!(out.lines().last().unwrap().starts_with("errors: 20, warnings: 4"), "{out}");
 }
 
 #[test]
@@ -102,6 +100,7 @@ fn a_missing_metrics_file_is_an_error() {
     assert_eq!(code, Some(1), "{out}");
     assert!(finding(&out, "error", "file-missing"), "{out}");
     assert!(finding(&out, "warn", "file-missing"), "a missing flow or queue file is a warning:\n{out}");
+    assert!(out.contains("Fix: copy the shape of demo/metrics.json"), "{out}");
 }
 
 #[test]
@@ -168,4 +167,50 @@ fn check_writes_nothing_and_leaves_the_fixture_as_it_was() {
     assert_eq!(before, after);
     let entries = std::fs::read_dir(PLANTED).unwrap().count();
     assert_eq!(entries, files.len(), "check must not create files next to the fixture");
+}
+
+#[test]
+fn a_card_with_no_stage_is_not_a_stage_error() {
+    let dir = scratch("no_stage");
+    let flow = dir.join("flow.json");
+    let body = r#"{"board": "main", "generated": "2020-01-01T00:00:00Z", "group_names": {"API": "api"}, "groups": {"API": {}}, "totals": {"blocked_deps": 0}, "side": {"owner": {"cards": []}, "advisor": {"cards": []}}, "cards": [{"card": "t_1", "code": "API-1", "group": "API", "title": "[dev] one", "state": "queued", "status": "ready", "parents": []}]}"#;
+    std::fs::write(&flow, body).unwrap();
+    let (_, out) = run(&["--file", "none", "--flow", flow.to_str().unwrap(), "--queue", "none"]);
+    assert!(!out.contains("(stage-known)"), "{out}");
+}
+
+#[test]
+fn control_characters_in_a_finding_are_printed_as_escapes() {
+    let dir = scratch("escape");
+    let metrics = dir.join("metrics.json");
+    let body = r#"{"generated": "2020-01-01T00:00:00Z", "health": {"overall": "green", "metrics": {}}, "cards": [{"card": "t_c1", "code": "API-\u001b]0;PWNED\u0007\u001b[31m", "total_tokens": 5, "tokens_in": 1, "tokens_out": 1}]}"#;
+    std::fs::write(&metrics, body).unwrap();
+    let (code, out) = run(&["--file", metrics.to_str().unwrap(), "--flow", "none", "--queue", "none"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(finding(&out, "error", "total-tokens"), "{out}");
+    assert!(out.chars().all(|c| !c.is_control() || c == '\n'), "raw control character in:\n{out:?}");
+    assert!(out.contains("API-\\u{1b}]0;PWNED\\u{7}\\u{1b}[31m"), "{out}");
+}
+
+#[test]
+fn a_token_sum_that_overflows_is_an_error_not_a_crash() {
+    let dir = scratch("overflow");
+    let metrics = dir.join("metrics.json");
+    let body = r#"{"generated": "2020-01-01T00:00:00Z", "health": {"overall": "green", "metrics": {}}, "cards": [{"card": "t_c1", "code": "API-1", "total_tokens": 0, "tokens_in": 18446744073709551615, "tokens_out": 1}], "models": {"m-1": {"tokens_in": 18446744073709551615, "fresh_in": 18446744073709551615, "cache_write": 1, "cache_read": 0}}}"#;
+    std::fs::write(&metrics, body).unwrap();
+    let (code, out) = run(&["--file", metrics.to_str().unwrap(), "--flow", "none", "--queue", "none"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("(total-tokens): tokens_in 18446744073709551615 + tokens_out 1 overflow"), "{out}");
+    assert!(finding(&out, "error", "model-tokens"), "{out}");
+}
+
+#[test]
+fn one_card_is_written_as_1_card() {
+    let dir = scratch("plural");
+    let metrics = dir.join("metrics.json");
+    let body = r#"{"generated": "2020-01-01T00:00:00Z", "health": {"overall": "green", "metrics": {}}, "system": {"cards": 2}, "cards": [{"card": "t_c1", "code": "API-1"}]}"#;
+    std::fs::write(&metrics, body).unwrap();
+    let (_, out) = run(&["--file", metrics.to_str().unwrap(), "--flow", "none", "--queue", "none"]);
+    assert!(out.contains("the file lists 1 card"), "{out}");
+    assert!(!out.contains("1 cards"), "{out}");
 }

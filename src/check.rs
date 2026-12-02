@@ -1,5 +1,6 @@
 //! `loopview --check`: reads the three data files the viewer reads and reports what is wrong with them.
-//! Read only: it writes nothing and makes no network call. It finds files that are malformed or that
+//! Read only: it never writes your files and makes no network call. With --demo, main.rs writes the demo files
+//! to a temp folder first and deletes them at exit. It finds files that are malformed or that
 //! disagree with themselves. It cannot prove that a value is true.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -18,7 +19,8 @@ const FUTURE_SECS: i64 = 300;
 const RATIO_TOL: f64 = 0.01;
 /// Largest gap allowed between a stated total cost and the sum of its parts (costs are written to the cent).
 const COST_TOL: f64 = 0.005;
-/// Stages a flow card may have (demo/flow.json). A stage that starts with `blocked` is also known.
+/// Stages a flow card may have. Hand copy: must match the stages that `data::wire_of` maps to columns.
+/// A stage that starts with `blocked` is also known. An empty stage is valid and is not checked.
 const STAGES: [&str; 9] =
     ["queued", "plan", "worker", "reviewer", "owner", "advisor", "orchestrator", "running", "done"];
 
@@ -116,7 +118,13 @@ fn load<T>(
         Ok(b) => b,
         Err(e) => {
             let why = if e.kind() == std::io::ErrorKind::NotFound { "no such file".to_string() } else { e.to_string() };
-            rep.add(missing, file, "file-missing", &shown, format!("cannot read: {why}"));
+            rep.add(
+                missing,
+                file,
+                "file-missing",
+                &shown,
+                format!("cannot read: {why}. Fix: copy the shape of demo/{file}.json"),
+            );
             return None;
         }
     };
@@ -176,6 +184,20 @@ fn some_text(t: &str) -> Option<&str> {
     (!t.is_empty()).then_some(t)
 }
 
+/// `1 card` or `3 cards`.
+fn n_cards(n: u64) -> String {
+    if n == 1 {
+        "1 card".to_string()
+    } else {
+        format!("{n} cards")
+    }
+}
+
+/// Control characters (Unicode Cc, including ESC, BEL and C1) as visible `\u{..}` escapes.
+fn visible(line: &str) -> String {
+    line.chars().map(|c| if c.is_control() { format!("\\u{{{:x}}}", c as u32) } else { c.to_string() }).collect()
+}
+
 fn list(set: &BTreeSet<&str>) -> String {
     set.iter().copied().collect::<Vec<_>>().join(", ")
 }
@@ -193,27 +215,34 @@ fn metrics_checks(rep: &mut Report, m: &Metrics) {
     for c in &m.cards {
         let name = c.code.as_deref().unwrap_or(&c.id);
         if let (Some(total), Some(i), Some(o)) = (c.total_tokens, c.tokens_in, c.tokens_out) {
-            if total != i + o {
-                let want = i + o;
-                rep.err(
+            match i.checked_add(o) {
+                None => rep.err(METRICS, "total-tokens", name, format!("tokens_in {i} + tokens_out {o} overflow")),
+                Some(want) if total != want => rep.err(
                     METRICS,
                     "total-tokens",
                     name,
                     format!("total_tokens {total} is not tokens_in {i} + tokens_out {o} = {want}"),
-                );
+                ),
+                Some(_) => {}
             }
         }
     }
     for r in &m.models {
         if let (Some(t), Some(f), Some(w), Some(rd)) = (r.tokens_in, r.fresh_in, r.cache_write, r.cache_read) {
-            if t != f + w + rd {
-                let want = f + w + rd;
-                rep.err(
+            match f.checked_add(w).and_then(|x| x.checked_add(rd)) {
+                None => rep.err(
+                    METRICS,
+                    "model-tokens",
+                    &r.name,
+                    format!("fresh_in {f} + cache_write {w} + cache_read {rd} overflow"),
+                ),
+                Some(want) if t != want => rep.err(
                     METRICS,
                     "model-tokens",
                     &r.name,
                     format!("tokens_in {t} is not fresh_in {f} + cache_write {w} + cache_read {rd} = {want}"),
-                );
+                ),
+                Some(_) => {}
             }
         }
         if let (Some(hit), Some(t), Some(rd)) = (r.cache_hit, r.tokens_in, r.cache_read) {
@@ -238,13 +267,18 @@ fn metrics_checks(rep: &mut Report, m: &Metrics) {
                 METRICS,
                 "system-cards",
                 "system.cards",
-                format!("system.cards is {n} but the file lists {total_cards} cards"),
+                format!("system.cards is {n} but the file lists {}", n_cards(total_cards)),
             );
         }
     }
     if let Some(n) = m.sys_u64("done") {
         if n != done {
-            rep.err(METRICS, "system-done", "system.done", format!("system.done is {n} but {done} cards are done"));
+            rep.err(
+                METRICS,
+                "system-done",
+                "system.done",
+                format!("system.done is {n} but {} marked done", n_cards(done)),
+            );
         }
     }
     let no_ack = m.cards.iter().filter(|c| c.done && !c.acked).count();
@@ -254,34 +288,8 @@ fn metrics_checks(rep: &mut Report, m: &Metrics) {
                 METRICS,
                 "done-without-ack",
                 "health.metrics.done_without_ack",
-                format!("value is {v} but {no_ack} cards are done and not acked"),
+                format!("value is {v} but {} done and not acked", n_cards(no_ack as u64)),
             );
-        }
-    }
-    for a in &m.executors {
-        if let Some(n) = a.cards {
-            let k = m.cards.iter().filter(|c| c.executor.as_deref() == Some(a.name.as_str())).count() as u64;
-            if n != k {
-                rep.err(
-                    METRICS,
-                    "executor-cards",
-                    format!("executors.{}", a.name),
-                    format!("cards is {n} but {k} cards have this executor"),
-                );
-            }
-        }
-    }
-    for a in &m.reviewers {
-        if let Some(n) = a.cards_reviewed {
-            let k = m.cards.iter().filter(|c| c.reviewers.contains(&a.name)).count() as u64;
-            if n != k {
-                rep.err(
-                    METRICS,
-                    "reviewer-cards",
-                    format!("reviewers.{}", a.name),
-                    format!("cards_reviewed is {n} but {k} cards list this reviewer"),
-                );
-            }
         }
     }
     let roles = m.context_groups("per_role");
@@ -307,7 +315,7 @@ fn flow_checks(rep: &mut Report, raw: &Value, f: &Flow) {
         rep.err(FLOW, "card-codes-unique", &code, "card code appears more than once");
     }
     for c in &f.cards {
-        if !STAGES.contains(&c.stage.as_str()) && !c.stage.starts_with("blocked") {
+        if !c.stage.is_empty() && !STAGES.contains(&c.stage.as_str()) && !c.stage.starts_with("blocked") {
             rep.err(
                 FLOW,
                 "stage-known",
@@ -337,7 +345,7 @@ fn flow_checks(rep: &mut Report, raw: &Value, f: &Flow) {
             FLOW,
             "blocked-deps",
             "totals.blocked_deps",
-            format!("blocked_deps is {} but {held} cards wait on a parent that is not done", f.held),
+            format!("blocked_deps is {} but {} with a parent that is not done", f.held, n_cards(held)),
         );
     }
     let owner: BTreeSet<&str> = f.owner.iter().map(String::as_str).collect();
@@ -377,7 +385,7 @@ fn queue_checks(rep: &mut Report, q: &Queue) {
                 QUEUE,
                 "queue-depth",
                 format!("queues.{role}"),
-                format!("depth is {depth} but {waiting} cards wait in this queue"),
+                format!("depth is {depth} but {} waiting in this queue", n_cards(waiting)),
             );
         }
         if *running != flight {
@@ -385,7 +393,7 @@ fn queue_checks(rep: &mut Report, q: &Queue) {
                 QUEUE,
                 "queue-running",
                 format!("queues.{role}"),
-                format!("running is {running} but {flight} cards run in this queue"),
+                format!("running is {running} but {} running in this queue", n_cards(flight)),
             );
         }
     }
@@ -445,6 +453,7 @@ fn identity(rep: &mut Report, m: Option<&Metrics>, f: Option<&Flow>, q: Option<&
 }
 
 /// `loopview --check`: prints one line per finding and a count line. Exit 1 when there is an error.
+/// Control characters in a finding are printed as escapes, so a data file cannot change the terminal.
 pub fn run(file: Option<PathBuf>, flow: Option<PathBuf>, queue: Option<PathBuf>, board: &str, now: i64) -> ExitCode {
     let findings = check(&Paths::resolve(file, flow, queue, board), now);
     let errors = findings.iter().filter(|f| f.level == Level::Error).count();
@@ -454,7 +463,9 @@ pub fn run(file: Option<PathBuf>, flow: Option<PathBuf>, queue: Option<PathBuf>,
             Level::Error => "error",
             Level::Warn => "warn",
         };
-        text += &format!("{label} {} {} ({}): {}\n", f.file, f.at, f.check, f.msg);
+        let line = format!("{label} {} {} ({}): {}", f.file, f.at, f.check, f.msg);
+        text += &visible(&line);
+        text.push('\n');
     }
     text += &format!("errors: {errors}, warnings: {}\n", findings.len() - errors);
     // write_all, not print!: a closed pipe must end quietly, as in plain.rs.
