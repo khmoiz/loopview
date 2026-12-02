@@ -104,3 +104,13 @@ fn demo_plain_exits_zero_and_prints_the_summary() {
     let clash = Command::new(BIN).args(["--demo", "--file", "x.json"]).output().unwrap();
     assert_eq!(clash.status.code(), Some(2));
 }
+
+#[test]
+fn demo_deletes_its_temp_folder_at_exit() {
+    let child = Command::new(BIN).args(["--demo", "--plain"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+    let prefix = format!("loopview-demo-{}-", child.id());
+    assert!(child.wait_with_output().unwrap().status.success());
+    let left = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten();
+    let left: Vec<_> = left.filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).collect();
+    assert!(left.is_empty(), "{left:?}");
+}

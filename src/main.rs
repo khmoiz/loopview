@@ -49,9 +49,9 @@ const DEMO_QUEUE: &str = include_str!("../demo/queue.json");
 const DEMO_TIME: &str = "__GENERATED__";
 
 /// Writes the demo files under the temp dir and makes that dir the current folder, so the default paths read them.
-fn enter_demo() -> std::io::Result<()> {
+/// Returns the folder, which main deletes at exit.
+fn enter_demo() -> std::io::Result<PathBuf> {
     // A new folder each run: create_dir fails on a path that exists, so a planted symlink in a shared temp dir is never followed.
-    // shortcut: the folder (about 40 KB) is left behind, delete it at exit if that matters.
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
     let dir = std::env::temp_dir().join(format!("loopview-demo-{}-{nanos}", std::process::id()));
     std::fs::create_dir(&dir)?;
@@ -67,7 +67,8 @@ fn enter_demo() -> std::io::Result<()> {
         }
         std::fs::write(file, body.replace(DEMO_TIME, &now))?;
     }
-    std::env::set_current_dir(dir)
+    std::env::set_current_dir(&dir)?;
+    Ok(dir)
 }
 
 fn now_epoch() -> i64 {
@@ -108,15 +109,29 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, theme: &Theme) -> std::io:
 
 fn main() -> ExitCode {
     let mut cli = Cli::parse();
+    let mut demo_dir = None;
     if cli.demo {
-        if let Err(e) = enter_demo() {
-            eprintln!("loopview: cannot write the demo files: {e}");
-            return ExitCode::from(1);
+        match enter_demo() {
+            Ok(dir) => demo_dir = Some(dir),
+            Err(e) => {
+                eprintln!("loopview: cannot write the demo files: {e}");
+                return ExitCode::from(1);
+            }
         }
         cli.file = Some(PathBuf::from_iter(["runs", "loop", "metrics", "latest.json"]));
         cli.flow = None;
         cli.board = "demo".to_string();
     }
+    let code = view(&cli);
+    if let Some(dir) = demo_dir {
+        // Leave the folder first: Windows cannot delete the current folder.
+        let _ = std::env::set_current_dir(std::env::temp_dir());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    code
+}
+
+fn view(cli: &Cli) -> ExitCode {
     if !data::valid_board(&cli.board) {
         eprintln!("loopview: --board takes letters, digits, '-' and '_' only: {}", cli.board);
         return ExitCode::from(2);

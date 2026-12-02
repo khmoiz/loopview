@@ -18,7 +18,7 @@ cargo install --git https://github.com/khmoiz/loopview
 loopview --demo
 ```
 
-`--demo` needs no data files. It writes three small JSON files to your temp folder and opens them. Press `?` for the keys and `q` to quit.
+`--demo` needs no data files. It writes three small JSON files to a new folder in your temp directory, opens them, and deletes the folder at exit. Press `?` for the keys and `q` to quit.
 
 To run from a clone instead:
 
@@ -189,7 +189,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-148 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells: every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
+149 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells: every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
 
 To rebuild the recording, install [VHS](https://github.com/charmbracelet/vhs) and run `cargo build --release && vhs demo.tape`.
 
