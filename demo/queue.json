@@ -5,10 +5,10 @@
   "owner": ["t_api20"],
   "queues": {
     "orchestrator": {"depth": 3, "oldest_min": 90.0, "running": 0},
-    "worker-haiku": {"depth": 2, "oldest_min": 21.0, "running": 2},
+    "worker-haiku": {"depth": 2, "oldest_min": 21.0, "running": 1},
     "worker-sonnet": {"depth": 0, "oldest_min": 0.0, "running": 0},
-    "reviewer-sonnet": {"depth": 1, "oldest_min": 6.0, "running": 1},
-    "reviewer-fable": {"depth": 1, "oldest_min": 3.0, "running": 1}
+    "reviewer-sonnet": {"depth": 0, "oldest_min": 0.0, "running": 1},
+    "reviewer-fable": {"depth": 0, "oldest_min": 0.0, "running": 0}
   },
   "tiers": {"base": 5, "higher": 2, "top": 0, "advisor": 1},
   "cards": [
