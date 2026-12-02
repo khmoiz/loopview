@@ -1,0 +1,25 @@
+{
+  "board": "main",
+  "generated": "2020-01-01T00:00:00Z",
+  "group_names": {"API": "api service"},
+  "groups": {"API": {}},
+  "totals": {"blocked_deps": 1},
+  "side": {
+    "owner": {"cards": []},
+    "advisor": {"cards": ["t_a6"]}
+  },
+  "cards": [
+    {"card": "t_a1", "code": "API-1", "group": "API", "title": "[dev] alpha",
+     "state": "done", "wire_stage": "done", "stage": "done", "status": "done", "parents": []},
+    {"card": "t_a2", "code": "API-2", "group": "API", "title": "[dev] beta",
+     "state": "on_you", "stage": "owner", "status": "blocked", "parents": []},
+    {"card": "t_a3", "code": "API-3", "group": "API", "title": "[dev] gamma (old title)",
+     "state": "queued", "stage": "worker", "status": "ready", "parents": []},
+    {"card": "t_a4", "code": "API-4", "group": "API", "title": "[dev] delta",
+     "state": "queued", "stage": "sprocket", "status": "ready", "parents": ["API-9"]},
+    {"card": "t_a5", "code": "API-5", "group": "API", "title": "[dev] epsilon",
+     "state": "fly", "stage": "worker", "status": "ready", "parents": ["API-4"]},
+    {"card": "t_a4", "code": "API-6", "group": "API", "title": "[dev] zeta",
+     "state": "queued", "stage": "worker", "status": "ready", "parents": []}
+  ]
+}

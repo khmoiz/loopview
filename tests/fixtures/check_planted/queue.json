@@ -1,0 +1,16 @@
+{
+  "generated": "2099-01-01T00:00:00Z",
+  "queues": {
+    "orchestrator": {"depth": 2, "oldest_min": 30.0, "running": 0},
+    "worker-haiku": {"depth": 2, "oldest_min": 5.0, "running": 1},
+    "reviewer-sonnet": {"depth": 0, "oldest_min": 0.0, "running": 1}
+  },
+  "tiers": {"base": 1, "higher": 0, "top": 0, "advisor": 0},
+  "cards": [
+    {"id": "t_a2", "code": "API-2", "title": "[dev] beta", "queue": "orchestrator", "state": "owner", "group": "owner", "age_min": 30.0, "why": "waits on you"},
+    {"id": "t_a5", "code": "API-5", "title": "[dev] epsilon", "queue": "worker-haiku", "state": "queued", "group": "ready", "age_min": 5.0, "why": ""},
+    {"id": "t_a7", "code": "API-7", "title": "[dev] eta", "queue": "worker-haiku", "state": "run", "group": "running", "age_min": 12.0, "why": ""},
+    {"id": "t_a8", "code": "API-8", "title": "[dev] theta", "queue": "worker-sonnet", "state": "queued", "group": "ready", "age_min": 1.0, "why": ""},
+    {"id": "t_a2", "code": "API-2", "title": "[dev] beta", "queue": "orchestrator", "state": "owner", "group": "owner", "age_min": 30.0, "why": "waits on you"}
+  ]
+}
