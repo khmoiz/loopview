@@ -55,7 +55,7 @@ pub fn summary(m: &Metrics, now: i64) -> String {
             &format!("{}: {} ({}; threshold {})\n", metric.name, value, metric.state.word(), threshold(&metric.name));
     }
     match m.age_hours(now) {
-        Some(h) if h > 24 => out += &format!("Data age: {h} h (older than 24 h; run python3 -m loop metrics)\n"),
+        Some(h) if h > 24 => out += &format!("Data age: {h} h (older than 24 h; rewrite the metrics file)\n"),
         Some(h) => out += &format!("Data age: {h} h\n"),
         None => out += "Data age: no data\n",
     }
@@ -119,6 +119,6 @@ pub fn queue_lines(q: &Queue) -> Vec<String> {
 pub fn queue(q: Result<&Queue, &String>) -> String {
     match q {
         Ok(q) => queue_lines(q).join("\n") + "\n",
-        Err(e) => format!("{e}. Run python3 -m loop queue.\n"),
+        Err(e) => format!("{e}. Write the queue file (see demo/queue.json).\n"),
     }
 }

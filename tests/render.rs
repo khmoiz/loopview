@@ -100,7 +100,7 @@ fn missing_areas_show_the_fix_line() {
     let mut app = app_from(NO_AREAS);
     app.handle_key(key('8'));
     let (text, _) = screen(&app, &Theme::new(true, false), 100, 30);
-    assert!(text.contains("No data. Run python3 -m loop import."), "{text}");
+    assert!(text.contains("No data. Write runs/loop/metrics/latest.json (see demo/metrics.json)."), "{text}");
 }
 
 #[test]
@@ -200,6 +200,19 @@ fn no_span_usage_is_named_on_tokens_and_absent_from_roles() {
 
 fn screen_text(app: &App, w: u16, h: u16) -> String {
     screen(app, &Theme::new(true, false), w, h).0
+}
+
+#[test]
+fn cards_final_action_does_not_run_into_the_detail_pane() {
+    // The demo has a final action longer than its column. Cut, it must not spill into the detail pane.
+    let demo = std::fs::read_to_string("demo/metrics.json").unwrap().replace("__GENERATED__", "2026-12-02T10:00:00Z");
+    let mut app = app_from(&demo);
+    app.handle_key(key('3'));
+    for w in [80, 120, 160] {
+        for row in page(&app, w, 34) {
+            assert!(!row.contains("ackState") && !row.contains("ackWorker"), "{w}: {row}");
+        }
+    }
 }
 
 #[test]
@@ -1003,7 +1016,7 @@ fn missing_flow_file_says_what_to_run() {
     app.reload_flow();
     let text = screen_text(&app, 130, 40);
     assert!(text.contains("no_such_flow.json"), "{text}");
-    assert!(text.contains("python3 -m loop flow"), "{text}");
+    assert!(text.contains("demo/flow.json"), "{text}");
 }
 
 #[test]
@@ -1040,7 +1053,7 @@ fn models_tab_without_a_models_section_says_how_to_get_it() {
     let mut app = app_from(&text);
     app.handle_key(key('9'));
     let shown = screen_text(&app, 100, 20);
-    assert!(shown.contains("python3 -m loop metrics"), "{shown}");
+    assert!(shown.contains("runs/loop/metrics/latest.json"), "{shown}");
 }
 
 #[test]

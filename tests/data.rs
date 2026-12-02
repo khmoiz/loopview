@@ -38,7 +38,7 @@ fn truncated_json_is_one_clear_error() {
 fn load_names_the_path_and_the_fix() {
     let e = data::load(Path::new("tests/fixtures/no_such_file.json")).unwrap_err();
     assert!(e.contains("no_such_file.json"), "{e}");
-    assert!(e.contains("python3 -m loop metrics"), "{e}");
+    assert!(e.contains("demo/metrics.json"), "{e}");
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn flow_file_errors_name_the_problem_on_one_line() {
     let e = data::parse_flow(r#"{"generated": "x", "cards": []}"#).unwrap_err();
     assert!(e.contains("board is missing"), "{e}");
     let e = data::load_flow(Path::new("tests/fixtures/no_flow.json")).unwrap_err();
-    assert!(e.contains("no_flow.json") && e.contains("python3 -m loop flow"), "{e}");
+    assert!(e.contains("no_flow.json") && e.contains("demo/flow.json"), "{e}");
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn queue_file_with_only_a_board_still_loads() {
 #[test]
 fn missing_queue_file_says_so() {
     let e = data::load_queue(std::path::Path::new("tests/fixtures/no_such_queue.json")).unwrap_err();
-    assert_eq!(e, "queue data missing");
+    assert!(e.starts_with("queue data missing") && e.contains("no_such_queue.json"), "{e}");
 }
 
 fn one_card_flow(model: &str, pin: &str, default: &str, rework: bool) -> String {

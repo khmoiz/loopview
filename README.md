@@ -138,7 +138,7 @@ loopview reads these paths, relative to the folder you start it in:
 |---|---|---|
 | `runs/loop/metrics/latest-live.json` if it exists, else `runs/loop/metrics/latest.json` | `--file <path>` | Health, Cards, Roles, Fails, Tokens, Models |
 | `runs/loop/flow/<board>.json` | `--board <name>` or `--flow <path>` | Flow |
-| `runs/loop/live/queue.json` | none yet | Queue |
+| `runs/loop/live/queue.json` | `--queue <path>` | Queue |
 
 The files in [`demo/`](demo) are complete examples of each. Copy them, replace the values, and have your loop write them on each change. In the demo files, `__GENERATED__` stands for an ISO 8601 time such as `2026-12-01T18:30:00Z`.
 
@@ -169,9 +169,6 @@ loopview was built as the monitor for one system, my own agent loop, and it show
 
 - The JSON format is that loop's export format. It has no version number and no written schema; the demo files and `tests/fixtures/` are the reference.
 - The CVs and Apps pages show resume and job-application data, because that is what the loop was building. On any other project they stay empty.
-- The default board name is `jobhunter`. Pass `--board`.
-- When a file is missing, the hint on screen names my loop's export command (`python3 -m loop metrics`), which you do not have.
-- The queue file path has no flag.
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.
 

@@ -25,8 +25,11 @@ struct Cli {
     /// Flow JSON to read (default: runs/loop/flow/<board>.json).
     #[arg(long, value_name = "PATH")]
     flow: Option<PathBuf>,
+    /// Queue JSON to read (default: runs/loop/live/queue.json).
+    #[arg(long, value_name = "PATH")]
+    queue: Option<PathBuf>,
     /// Loop instance (board). Picks runs/loop/flow/<board>.json and is shown in the header.
-    #[arg(long, default_value = "jobhunter", value_name = "NAME")]
+    #[arg(long, default_value = "main", value_name = "NAME")]
     board: String,
     /// Print the plain summary and exit. Also used when stdout is not a terminal.
     #[arg(long)]
@@ -38,7 +41,7 @@ struct Cli {
     #[arg(long, value_name = "TEXT")]
     filter: Option<String>,
     /// Show the built-in demo board (invented data, board `demo`). Combines with --plain and --json.
-    #[arg(long, conflicts_with_all = ["file", "flow", "board"])]
+    #[arg(long, conflicts_with_all = ["file", "flow", "queue", "board"])]
     demo: bool,
 }
 
@@ -131,6 +134,7 @@ fn main() -> ExitCode {
         }
         cli.file = Some(PathBuf::from_iter(["runs", "loop", "metrics", "latest.json"]));
         cli.flow = None;
+        cli.queue = None;
         cli.board = "demo".to_string();
     }
     view(&cli)
@@ -170,7 +174,8 @@ fn view(cli: &Cli) -> ExitCode {
     }
     if cli.plain || !std::io::stdout().is_terminal() {
         // write_all, not print!: a closed pipe (`loopview --plain | head`) must end quietly, and print! panics on it.
-        let text = plain::summary(&metrics, now) + &plain::queue(data::load_queue(&data::queue_file()).as_ref());
+        let queue_path = cli.queue.clone().unwrap_or_else(data::queue_file);
+        let text = plain::summary(&metrics, now) + &plain::queue(data::load_queue(&queue_path).as_ref());
         let _ = std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes());
         return ExitCode::SUCCESS;
     }
@@ -179,6 +184,9 @@ fn view(cli: &Cli) -> ExitCode {
     app.text = cli.filter.clone().unwrap_or_default();
     if let Some(flow) = cli.flow.clone() {
         app.flow_path = flow;
+    }
+    if let Some(queue) = cli.queue.clone() {
+        app.queue_path = queue;
     }
     app.reload_flow();
     app.reload_queue();

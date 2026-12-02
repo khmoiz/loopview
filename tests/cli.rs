@@ -55,7 +55,7 @@ fn json_prints_one_object_whose_counts_equal_the_fixture_states() {
         assert_eq!(v["counts"][state], want, "counts.{state}");
     }
     assert_eq!(v["cards"].as_array().unwrap().len(), cards.len());
-    assert_eq!(v["board"], "jobhunter");
+    assert_eq!(v["board"], "main");
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn json_without_a_flow_file_exits_one_and_names_the_fix() {
         Command::new(BIN).args(["--json", "--file", GOOD, "--flow", "tests/fixtures/none_flow.json"]).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
-    assert!(String::from_utf8(out.stderr).unwrap().contains("python3 -m loop flow"));
+    assert!(String::from_utf8(out.stderr).unwrap().contains("demo/flow.json"));
 }
 
 #[test]
@@ -73,15 +73,15 @@ fn missing_file_is_one_stderr_line_with_the_fix() {
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8(out.stderr).unwrap();
     assert_eq!(err.lines().count(), 1, "{err}");
-    assert!(err.contains("tests/fixtures/none.json") && err.contains("python3 -m loop metrics"), "{err}");
+    assert!(err.contains("tests/fixtures/none.json") && err.contains("demo/metrics.json"), "{err}");
 }
 
 #[test]
-fn board_label_defaults_to_jobhunter_not_the_read_only_history_name() {
+fn board_label_defaults_to_main_not_the_read_only_history_name() {
     // The header draws only on a terminal, so check the parsed default shown by --help.
     let out = Command::new(BIN).arg("--help").output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("[default: jobhunter]"), "{text}");
+    assert!(text.contains("[default: main]"), "{text}");
     assert!(!text.contains("jobhunter-loop"), "{text}");
 }
 
@@ -102,6 +102,19 @@ fn demo_plain_exits_zero_and_prints_the_summary() {
     assert!(text.contains("Data age: 0 h"), "demo data must be fresh\n{text}");
     // --demo picks its own files, so a path flag next to it is an error, not silently ignored.
     let clash = Command::new(BIN).args(["--demo", "--file", "x.json"]).output().unwrap();
+    assert_eq!(clash.status.code(), Some(2));
+}
+
+#[test]
+fn queue_flag_reads_its_file_and_conflicts_with_demo() {
+    let out = Command::new(BIN)
+        .args(["--plain", "--file", GOOD, "--queue", "tests/fixtures/queue_fixture.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("Owner queue (waits on you): 1"), "{text}");
+    let clash = Command::new(BIN).args(["--demo", "--queue", "x.json"]).output().unwrap();
     assert_eq!(clash.status.code(), Some(2));
 }
 

@@ -1,4 +1,4 @@
-//! Reads the metrics file that `python3 -m loop metrics` writes. Read only; never writes.
+//! Reads the metrics file (see demo/metrics.json). Read only; never writes.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -40,7 +40,7 @@ impl State {
         }
     }
 
-    /// Lower ranks first. Unknown ranks as amber (loop/README.md).
+    /// Lower ranks first. Unknown ranks as amber.
     pub fn rank(self) -> u8 {
         match self {
             State::Red => 0,
@@ -266,7 +266,7 @@ pub struct Durations {
     pub profiles: BTreeMap<String, DurStats>,
 }
 
-/// One card on the Flow page (loop/flow.py). `state` and `wire_stage` are read from the file when it
+/// One card on the Flow page. `state` and `wire_stage` are read from the file when it
 /// has them; otherwise they come from today's fields (see `flow_state` and `wire_of`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlowCard {
@@ -310,7 +310,7 @@ pub struct FlowCard {
     pub runs: u64,
 }
 
-/// The engine or the watch cron box (loop/flow.py): when it last ran, and its events and summary.
+/// The engine or the watch cron box: when it last ran, and its events and summary.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Log {
     pub last_run: Option<String>,
@@ -327,7 +327,7 @@ pub struct Log {
     pub alerts: Vec<String>,
 }
 
-/// runs/loop/flow/<board>.json, read only. Stage names and side boxes follow loop/flow.py.
+/// runs/loop/flow/<board>.json, read only. Stage names and side boxes follow demo/flow.json.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flow {
     pub board: String,
@@ -346,11 +346,11 @@ pub struct Flow {
     pub group_names: BTreeMap<String, String>,
     /// Health from the file: (state, cause). None when the file has no `health`.
     pub health: Option<(String, String)>,
-    /// The system block (loop/flow.py read_system). None when the file has none.
+    /// The system block. None when the file has none.
     pub system: Option<System>,
 }
 
-/// The memory gate, the local LLM and the Hermes agents, as loop/flow.py read them. A null field is None.
+/// The memory gate, the local LLM and the agents, as the flow file names them. A null field is None.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct System {
     pub mem_free_pct: Option<f64>,
@@ -545,7 +545,7 @@ fn system_of(v: &Value) -> System {
 
 /// Reads a flow file. Errors name the path and the fix.
 pub fn load_flow(path: &Path) -> Result<Flow, String> {
-    const FIX: &str = "Fix: run python3 -m loop flow";
+    const FIX: &str = "Fix: write this file (see demo/flow.json).";
     let shown = path.display();
     let body = std::fs::read_to_string(path).map_err(|e| {
         let reason = match e.kind() {
@@ -588,7 +588,7 @@ pub fn valid_board(board: &str) -> bool {
     !board.is_empty() && board.len() <= 64 && board.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Threshold text for the Health page (loop/README.md, Health table).
+/// Threshold text for the Health page.
 pub fn threshold(name: &str) -> &'static str {
     match name {
         "pass_at_1" => "green 0.6 or more; amber 0.4 or more",
@@ -821,7 +821,7 @@ pub fn default_file() -> PathBuf {
 
 /// Reads and parses a metrics file. Errors are one line that names the path and the fix.
 pub fn load(path: &Path) -> Result<Metrics, String> {
-    const FIX: &str = "Fix: run python3 -m loop metrics";
+    const FIX: &str = "Fix: write this file (see demo/metrics.json).";
     let shown = path.display();
     let body = std::fs::read_to_string(path).map_err(|e| {
         let reason = match e.kind() {
@@ -928,7 +928,7 @@ impl Metrics {
     }
 }
 
-/// runs/loop/live/queue.json, read only (written by python3 -m loop queue). A missing field stays empty.
+/// runs/loop/live/queue.json, read only (see demo/queue.json). A missing field stays empty.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Queue {
     pub generated: String,
@@ -994,11 +994,11 @@ pub fn parse_queue(input: &str) -> Result<Queue, String> {
 
 /// A missing file gives "queue data missing"; the screen shows it and does not crash.
 pub fn load_queue(path: &Path) -> Result<Queue, String> {
-    let body = std::fs::read_to_string(path).map_err(|_| "queue data missing".to_string())?;
+    let body = std::fs::read_to_string(path).map_err(|_| format!("queue data missing: {}", path.display()))?;
     parse_queue(&body).map_err(|e| format!("queue data unreadable: {e}"))
 }
 
-/// One file for the loop instance: loop.queue writes it, not one per board.
+/// One file for the whole loop, not one per board.
 pub fn queue_file() -> PathBuf {
     PathBuf::from("runs/loop/live/queue.json")
 }

@@ -15,8 +15,8 @@ use crate::theme::{
     FLOW_RUN as RUN_C, FLOW_SEL as SEL_C, FLOW_STUCK as STUCK_C, FLOW_TEXT as TEXT_C,
 };
 
-const NO_METRICS: &str = "No data. Run python3 -m loop metrics.";
-const NO_AREAS: &str = "No data. Run python3 -m loop import.";
+const NO_METRICS: &str = "No data. Write runs/loop/metrics/latest.json (see demo/metrics.json).";
+const NO_AREAS: &str = "No data. Write runs/loop/metrics/latest.json (see demo/metrics.json).";
 const KEYS: &str = "Tab page · Enter open · Bksp back · s sort · f filter · r reload · ? keys · q quit";
 // Below 90 columns the full line does not fit.
 const KEYS_SHORT: &str = "Tab page · Bksp back · s sort · f filter · r reload · ? keys · q quit";
@@ -318,7 +318,7 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     let line = match app.metrics.age_hours(app.now) {
         Some(h) if h > 24 => Line::styled(
-            format!("Data age: {h} h, older than 24 h. Fix: run python3 -m loop metrics"),
+            format!("Data age: {h} h, older than 24 h. Fix: write the metrics file (see demo/metrics.json)"),
             t.state(State::Amber),
         ),
         Some(h) => Line::styled(format!("Data age: {h} h"), t.dim()),
@@ -669,7 +669,8 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     let visible = app.visible_cards();
     let (list, detail) = if area.width >= 120 {
-        let [l, d] = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(area);
+        let [l, d] =
+            Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).spacing(1).areas(area);
         (l, d)
     } else {
         let [l, d] = Layout::vertical([Constraint::Min(4), Constraint::Length(13)]).areas(area);
@@ -680,8 +681,11 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         crate::app::Sort::Id => "card id",
     };
     let list_body = section(f, list, &format!("Cards · sort {sort} · filter {}", app.filter().label()), t);
-    // The name gets what the other four columns (59 columns with gaps) leave.
-    let name_w = (list_body.width as usize).saturating_sub(59).max(12);
+    // The name gets what the other four columns (59 columns with gaps) leave, but at least 12: below that, First pass
+    // gives up width (down to 3, "yes"), because Tries already shows the rework count.
+    let spare = (list_body.width as usize).saturating_sub(59);
+    let name_w = spare.max(12);
+    let pass_w = 23 - (12usize.saturating_sub(spare)).min(20);
     let rows = visible
         .iter()
         .map(|c| {
@@ -693,7 +697,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                     (_, w) => clip(&app.metrics.name(&c.id), w),
                 }),
                 Cell::from(c.tries.to_string()),
-                Cell::from(c.first_pass_text()),
+                Cell::from(clip(&c.first_pass_text(), pass_w)),
                 Cell::from(c.final_action()),
             ])
         })
@@ -709,7 +713,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             Constraint::Length(10),
             Constraint::Length(name_w as u16),
             Constraint::Length(6),
-            Constraint::Length(23),
+            Constraint::Length(pass_w as u16),
             Constraint::Min(16),
         ],
         sel,
@@ -2156,8 +2160,10 @@ fn wrap_words(text: &str, width: usize) -> Vec<String> {
 
 fn flow(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let Some(flow) = app.flow.as_ref() else {
-        let msg =
-            app.flow_error.clone().unwrap_or_else(|| format!("no flow data: run python3 -m loop flow {}", app.board));
+        let msg = app
+            .flow_error
+            .clone()
+            .unwrap_or_else(|| format!("no flow data: write runs/loop/flow/{}.json (see demo/flow.json)", app.board));
         return note(f, area, &msg, t);
     };
     // The page needs 80 columns and 24 rows: the title, the tabs and the keys line take 3 more.
@@ -2479,7 +2485,7 @@ fn join(parts: Vec<Vec<Span<'static>>>, sep: &'static str, t: &Theme) -> Line<'s
 fn queue(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let Some(q) = &app.queue else {
         let why = app.queue_error.as_deref().unwrap_or("queue data missing");
-        return note(f, area, &format!("{why}. Run python3 -m loop queue."), t);
+        return note(f, area, &format!("{why}. Write the queue file (see demo/queue.json)."), t);
     };
     let w = area.width as usize;
     let mut lines: Vec<Line> = crate::plain::queue_lines(q)
@@ -2501,7 +2507,12 @@ fn queue(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 
 fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.models.is_empty() {
-        return note(f, area, "No data. Run python3 -m loop metrics (it writes the models section).", t);
+        return note(
+            f,
+            area,
+            "No data. Write runs/loop/metrics/latest.json with a models section (see demo/metrics.json).",
+            t,
+        );
     }
     let body = section(f, area, "Models served (one row per model that ran; Flags names a fallback)", t);
     let [table_area, legend_area] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(body);
