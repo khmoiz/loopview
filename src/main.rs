@@ -38,7 +38,7 @@ struct Cli {
     #[arg(long, value_name = "TEXT")]
     filter: Option<String>,
     /// Show the built-in demo board (invented data, board `demo`). Combines with --plain and --json.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["file", "flow", "board"])]
     demo: bool,
 }
 
@@ -50,7 +50,11 @@ const DEMO_TIME: &str = "__GENERATED__";
 
 /// Writes the demo files under the temp dir and makes that dir the current folder, so the default paths read them.
 fn enter_demo() -> std::io::Result<()> {
-    let dir = std::env::temp_dir().join("loopview-demo");
+    // A new folder each run: create_dir fails on a path that exists, so a planted symlink in a shared temp dir is never followed.
+    // shortcut: the folder (about 40 KB) is left behind, delete it at exit if that matters.
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    let dir = std::env::temp_dir().join(format!("loopview-demo-{}-{nanos}", std::process::id()));
+    std::fs::create_dir(&dir)?;
     let now = data::iso_utc(now_epoch());
     for (path, body) in [
         (["runs", "loop", "metrics", "latest.json"], DEMO_METRICS),
@@ -145,8 +149,9 @@ fn main() -> ExitCode {
         };
     }
     if cli.plain || !std::io::stdout().is_terminal() {
-        print!("{}", plain::summary(&metrics, now));
-        print!("{}", plain::queue(data::load_queue(&data::queue_file()).as_ref()));
+        // write_all, not print!: a closed pipe (`loopview --plain | head`) must end quietly, and print! panics on it.
+        let text = plain::summary(&metrics, now) + &plain::queue(data::load_queue(&data::queue_file()).as_ref());
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes());
         return ExitCode::SUCCESS;
     }
     let theme = Theme::from_env();

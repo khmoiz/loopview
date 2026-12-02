@@ -100,4 +100,7 @@ fn demo_plain_exits_zero_and_prints_the_summary() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.starts_with("Overall health:"), "{text}");
     assert!(text.contains("Data age: 0 h"), "demo data must be fresh\n{text}");
+    // --demo picks its own files, so a path flag next to it is an error, not silently ignored.
+    let clash = Command::new(BIN).args(["--demo", "--file", "x.json"]).output().unwrap();
+    assert_eq!(clash.status.code(), Some(2));
 }
