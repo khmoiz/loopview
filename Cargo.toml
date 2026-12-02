@@ -6,7 +6,6 @@ description = "Read-only terminal dashboard for a team of coding agents: flow, h
 license = "MIT"
 repository = "https://github.com/khmoiz/loopview"
 readme = "README.md"
-rust-version = "1.85"
 publish = false
 
 [dependencies]

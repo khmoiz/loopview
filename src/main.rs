@@ -49,26 +49,37 @@ const DEMO_QUEUE: &str = include_str!("../demo/queue.json");
 const DEMO_TIME: &str = "__GENERATED__";
 
 /// Writes the demo files under the temp dir and makes that dir the current folder, so the default paths read them.
-/// Returns the folder, which main deletes at exit.
-fn enter_demo() -> std::io::Result<PathBuf> {
+/// The returned guard deletes the folder when it drops: at exit, on a failed write and on a panic.
+fn enter_demo() -> std::io::Result<DemoDir> {
     // A new folder each run: create_dir fails on a path that exists, so a planted symlink in a shared temp dir is never followed.
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
     let dir = std::env::temp_dir().join(format!("loopview-demo-{}-{nanos}", std::process::id()));
     std::fs::create_dir(&dir)?;
+    let dir = DemoDir(dir);
     let now = data::iso_utc(now_epoch());
     for (path, body) in [
         (["runs", "loop", "metrics", "latest.json"], DEMO_METRICS),
         (["runs", "loop", "flow", "demo.json"], DEMO_FLOW),
         (["runs", "loop", "live", "queue.json"], DEMO_QUEUE),
     ] {
-        let file = dir.join(PathBuf::from_iter(path));
+        let file = dir.0.join(PathBuf::from_iter(path));
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(file, body.replace(DEMO_TIME, &now))?;
     }
-    std::env::set_current_dir(&dir)?;
+    std::env::set_current_dir(&dir.0)?;
     Ok(dir)
+}
+
+struct DemoDir(PathBuf);
+
+impl Drop for DemoDir {
+    fn drop(&mut self) {
+        // Leave the folder first: Windows cannot delete the current folder.
+        let _ = std::env::set_current_dir(std::env::temp_dir());
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 fn now_epoch() -> i64 {
@@ -109,10 +120,10 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, theme: &Theme) -> std::io:
 
 fn main() -> ExitCode {
     let mut cli = Cli::parse();
-    let mut demo_dir = None;
+    let mut _demo_dir = None;
     if cli.demo {
         match enter_demo() {
-            Ok(dir) => demo_dir = Some(dir),
+            Ok(dir) => _demo_dir = Some(dir),
             Err(e) => {
                 eprintln!("loopview: cannot write the demo files: {e}");
                 return ExitCode::from(1);
@@ -122,13 +133,7 @@ fn main() -> ExitCode {
         cli.flow = None;
         cli.board = "demo".to_string();
     }
-    let code = view(&cli);
-    if let Some(dir) = demo_dir {
-        // Leave the folder first: Windows cannot delete the current folder.
-        let _ = std::env::set_current_dir(std::env::temp_dir());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-    code
+    view(&cli)
 }
 
 fn view(cli: &Cli) -> ExitCode {

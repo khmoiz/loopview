@@ -134,7 +134,7 @@ loopview reads these paths, relative to the folder you start it in:
 
 | File | Flag | Feeds |
 |---|---|---|
-| `runs/loop/metrics/latest.json` | `--file <path>` | Health, Cards, Roles, Fails, Tokens, Models |
+| `runs/loop/metrics/latest-live.json` if it exists, else `runs/loop/metrics/latest.json` | `--file <path>` | Health, Cards, Roles, Fails, Tokens, Models |
 | `runs/loop/flow/<board>.json` | `--board <name>` or `--flow <path>` | Flow |
 | `runs/loop/live/queue.json` | none yet | Queue |
 
