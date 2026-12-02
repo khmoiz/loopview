@@ -189,12 +189,13 @@ What it does not do at all:
 
 ## Related tools
 
-I ran the first two on the machine where my loop runs, to see what they cover.
+I ran the first three on the machine where my loop runs, and read the source of the fourth. [Use cases](docs/USE-CASES.md) has the detail.
 
-- [agent-top](https://agenttop.dev/) and [agtop](https://github.com/ldegio/agtop) watch agent sessions. They need no setup, read the transcripts Claude Code and Codex already write, price the tokens, and show process and context data. They are the better choice when you run those tools by hand and want to see what each session is doing and spending.
-- [agent-deck](https://github.com/asheshgoplani/agent-deck) starts and manages agent sessions. I have read its docs and not run it.
+- [agent-top](https://github.com/kannandreams/agent-top) and [agtop](https://github.com/ldegio/agtop) watch agent sessions. They need no setup, read the transcripts Claude Code and Codex already write, price the tokens, and show process and context data. They are the better choice when you run those tools by hand and want to see what each session is doing and spending.
+- [agent-deck](https://github.com/asheshgoplani/agent-deck) starts and manages agent sessions, lists the ones waiting for you, and can run a conductor session that supervises the rest.
+- [AgentBoard](https://github.com/ayandexyz/agent-board) is a Kanban board that runs an agent per ticket in its own git worktree.
 
-loopview covers a different question. Those tools show sessions; loopview shows work items going through a review pipeline: first-pass rate, rework, rejection causes, stuck cards with a reason, and what waits on you. On my machine agtop listed 991 past sessions with no task or review data, and agent-top saw none of the loop's workers, because they do not run through the Claude Code or Codex apps. If your agents have no review step, loopview has little to show you.
+loopview covers a different question. It shows work items going through a review pipeline: first-pass rate, rework and its cost, rejection causes, stuck cards with a reason, and what waits on you.
 
 ## Future work
 
