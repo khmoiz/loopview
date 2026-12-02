@@ -1,0 +1,467 @@
+//! `loopview --check`: reads the three data files the viewer reads and reports what is wrong with them.
+//! Read only: it writes nothing and makes no network call. It finds files that are malformed or that
+//! disagree with themselves. It cannot prove that a value is true.
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use serde_json::Value;
+
+use crate::data::{self, Flow, Metrics, Queue, State};
+
+const METRICS: &str = "metrics";
+const FLOW: &str = "flow";
+const QUEUE: &str = "queue";
+/// A `generated` time more than this many seconds ahead of now is an error.
+const FUTURE_SECS: i64 = 300;
+/// Largest gap allowed between a stated cache_hit and cache_read / tokens_in.
+const RATIO_TOL: f64 = 0.01;
+/// Largest gap allowed between a stated total cost and the sum of its parts (costs are written to the cent).
+const COST_TOL: f64 = 0.005;
+/// Stages a flow card may have (demo/flow.json). A stage that starts with `blocked` is also known.
+const STAGES: [&str; 9] =
+    ["queued", "plan", "worker", "reviewer", "owner", "advisor", "orchestrator", "running", "done"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Error,
+    Warn,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finding {
+    pub level: Level,
+    pub file: &'static str,
+    /// The card, role or field the finding is about.
+    pub at: String,
+    /// The name of the check that made the finding.
+    pub check: &'static str,
+    pub msg: String,
+}
+
+/// The three files to check.
+pub struct Paths {
+    pub metrics: PathBuf,
+    pub flow: PathBuf,
+    pub queue: PathBuf,
+}
+
+impl Paths {
+    /// The same defaults as the viewer: --file, --flow and --queue, else the board's flow file and the queue file.
+    pub fn resolve(file: Option<PathBuf>, flow: Option<PathBuf>, queue: Option<PathBuf>, board: &str) -> Paths {
+        Paths {
+            metrics: file.unwrap_or_else(data::default_file),
+            flow: flow.unwrap_or_else(|| data::flow_file(board)),
+            queue: queue.unwrap_or_else(data::queue_file),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Report(Vec<Finding>);
+
+impl Report {
+    fn add(
+        &mut self,
+        level: Level,
+        file: &'static str,
+        check: &'static str,
+        at: impl Into<String>,
+        msg: impl Into<String>,
+    ) {
+        self.0.push(Finding { level, file, at: at.into(), check, msg: msg.into() });
+    }
+
+    fn err(&mut self, file: &'static str, check: &'static str, at: impl Into<String>, msg: impl Into<String>) {
+        self.add(Level::Error, file, check, at, msg);
+    }
+
+    fn warn(&mut self, file: &'static str, check: &'static str, at: impl Into<String>, msg: impl Into<String>) {
+        self.add(Level::Warn, file, check, at, msg);
+    }
+}
+
+/// Runs every check on the three files. A file that cannot be used stops its own checks only.
+pub fn check(paths: &Paths, now: i64) -> Vec<Finding> {
+    let mut rep = Report::default();
+    let metrics = load(&mut rep, METRICS, &paths.metrics, Level::Error, &["health", "cards"], data::parse, now);
+    let flow = load(&mut rep, FLOW, &paths.flow, Level::Warn, &["board", "cards", "side"], data::parse_flow, now);
+    let queue = load(&mut rep, QUEUE, &paths.queue, Level::Warn, &["queues", "cards"], data::parse_queue, now);
+    if let Some((_, m)) = &metrics {
+        metrics_checks(&mut rep, m);
+    }
+    if let Some((raw, f)) = &flow {
+        flow_checks(&mut rep, raw, f);
+    }
+    if let Some((_, q)) = &queue {
+        queue_checks(&mut rep, q);
+    }
+    identity(&mut rep, metrics.as_ref().map(|x| &x.1), flow.as_ref().map(|x| &x.1), queue.as_ref().map(|x| &x.1));
+    rep.0
+}
+
+/// Reads one file and its shape. Returns the raw JSON and the parsed file when the shape is good enough to check.
+/// A missing file is `missing` (an error for metrics, a warning for flow and queue).
+fn load<T>(
+    rep: &mut Report,
+    file: &'static str,
+    path: &Path,
+    missing: Level,
+    need: &[&str],
+    parse: fn(&str) -> Result<T, String>,
+    now: i64,
+) -> Option<(Value, T)> {
+    let shown = path.display().to_string();
+    let body = match std::fs::read_to_string(path) {
+        Ok(b) => b,
+        Err(e) => {
+            let why = if e.kind() == std::io::ErrorKind::NotFound { "no such file".to_string() } else { e.to_string() };
+            rep.add(missing, file, "file-missing", &shown, format!("cannot read: {why}"));
+            return None;
+        }
+    };
+    let raw: Value = match serde_json::from_str(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            rep.err(file, "json-shape", &shown, format!("not valid JSON: {e}"));
+            return None;
+        }
+    };
+    if !raw.is_object() {
+        rep.err(file, "json-shape", &shown, "the top level is not a JSON object");
+        return None;
+    }
+    let absent: Vec<&str> = need.iter().copied().filter(|k| raw.get(*k).is_none()).collect();
+    if !absent.is_empty() {
+        rep.err(file, "sections", &shown, format!("missing section: {}", absent.join(", ")));
+        return None;
+    }
+    generated_time(rep, file, &shown, &raw, now);
+    match parse(&body) {
+        Ok(parsed) => Some((raw, parsed)),
+        Err(e) => {
+            rep.err(file, "json-shape", &shown, format!("does not parse: {e}"));
+            None
+        }
+    }
+}
+
+fn generated_time(rep: &mut Report, file: &'static str, at: &str, raw: &Value, now: i64) {
+    let Some(text) = raw.get("generated").and_then(Value::as_str) else {
+        rep.err(file, "generated", at, "generated is missing or not text");
+        return;
+    };
+    match data::parse_iso(text) {
+        None => rep.err(file, "generated", at, format!("\"{text}\" is not an ISO 8601 time")),
+        Some(t) if t - now > FUTURE_SECS => {
+            rep.err(file, "generated-future", at, format!("{text} is more than 5 minutes ahead of now"));
+        }
+        Some(_) => {}
+    }
+}
+
+/// Each value that appears more than once, once, in order. Empty values are skipped.
+fn duplicates<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut dup = BTreeSet::new();
+    for v in values {
+        if !v.is_empty() && !seen.insert(v) {
+            dup.insert(v.to_string());
+        }
+    }
+    dup.into_iter().collect()
+}
+
+fn some_text(t: &str) -> Option<&str> {
+    (!t.is_empty()).then_some(t)
+}
+
+fn list(set: &BTreeSet<&str>) -> String {
+    set.iter().copied().collect::<Vec<_>>().join(", ")
+}
+
+fn metrics_checks(rep: &mut Report, m: &Metrics) {
+    if m.overall == State::Unknown {
+        rep.warn(METRICS, "overall-state", "health.overall", "not green, amber or red");
+    }
+    for id in duplicates(m.cards.iter().map(|c| c.id.as_str())) {
+        rep.err(METRICS, "card-ids-unique", &id, "card id appears more than once");
+    }
+    for code in duplicates(m.cards.iter().filter_map(|c| c.code.as_deref())) {
+        rep.err(METRICS, "card-codes-unique", &code, "card code appears more than once");
+    }
+    for c in &m.cards {
+        let name = c.code.as_deref().unwrap_or(&c.id);
+        if let (Some(total), Some(i), Some(o)) = (c.total_tokens, c.tokens_in, c.tokens_out) {
+            if total != i + o {
+                let want = i + o;
+                rep.err(
+                    METRICS,
+                    "total-tokens",
+                    name,
+                    format!("total_tokens {total} is not tokens_in {i} + tokens_out {o} = {want}"),
+                );
+            }
+        }
+    }
+    for r in &m.models {
+        if let (Some(t), Some(f), Some(w), Some(rd)) = (r.tokens_in, r.fresh_in, r.cache_write, r.cache_read) {
+            if t != f + w + rd {
+                let want = f + w + rd;
+                rep.err(
+                    METRICS,
+                    "model-tokens",
+                    &r.name,
+                    format!("tokens_in {t} is not fresh_in {f} + cache_write {w} + cache_read {rd} = {want}"),
+                );
+            }
+        }
+        if let (Some(hit), Some(t), Some(rd)) = (r.cache_hit, r.tokens_in, r.cache_read) {
+            if t > 0 {
+                let want = rd as f64 / t as f64;
+                if (hit - want).abs() > RATIO_TOL {
+                    rep.warn(
+                        METRICS,
+                        "cache-hit",
+                        &r.name,
+                        format!("cache_hit {hit} is not cache_read / tokens_in = {want:.3}"),
+                    );
+                }
+            }
+        }
+    }
+    let total_cards = m.cards.len() as u64;
+    let done = m.cards.iter().filter(|c| c.done).count() as u64;
+    if let Some(n) = m.sys_u64("cards") {
+        if n != total_cards {
+            rep.err(
+                METRICS,
+                "system-cards",
+                "system.cards",
+                format!("system.cards is {n} but the file lists {total_cards} cards"),
+            );
+        }
+    }
+    if let Some(n) = m.sys_u64("done") {
+        if n != done {
+            rep.err(METRICS, "system-done", "system.done", format!("system.done is {n} but {done} cards are done"));
+        }
+    }
+    let no_ack = m.cards.iter().filter(|c| c.done && !c.acked).count();
+    if let Some(v) = m.done_without_ack() {
+        if (v - no_ack as f64).abs() > 1e-9 {
+            rep.err(
+                METRICS,
+                "done-without-ack",
+                "health.metrics.done_without_ack",
+                format!("value is {v} but {no_ack} cards are done and not acked"),
+            );
+        }
+    }
+    for a in &m.executors {
+        if let Some(n) = a.cards {
+            let k = m.cards.iter().filter(|c| c.executor.as_deref() == Some(a.name.as_str())).count() as u64;
+            if n != k {
+                rep.err(
+                    METRICS,
+                    "executor-cards",
+                    format!("executors.{}", a.name),
+                    format!("cards is {n} but {k} cards have this executor"),
+                );
+            }
+        }
+    }
+    for a in &m.reviewers {
+        if let Some(n) = a.cards_reviewed {
+            let k = m.cards.iter().filter(|c| c.reviewers.contains(&a.name)).count() as u64;
+            if n != k {
+                rep.err(
+                    METRICS,
+                    "reviewer-cards",
+                    format!("reviewers.{}", a.name),
+                    format!("cards_reviewed is {n} but {k} cards list this reviewer"),
+                );
+            }
+        }
+    }
+    let roles = m.context_groups("per_role");
+    let parts: Option<f64> = roles.iter().map(|g| g.cost_usd).sum();
+    if let (Some(total), Some(parts)) = (m.context_total("per_card").and_then(|g| g.cost_usd), parts) {
+        if !roles.is_empty() && (parts - total).abs() > COST_TOL {
+            rep.err(
+                METRICS,
+                "role-cost",
+                "context.per_role",
+                format!("cost_usd of the roles sums to {parts:.2} but per_card cost_usd is {total:.2}"),
+            );
+        }
+    }
+}
+
+fn flow_checks(rep: &mut Report, raw: &Value, f: &Flow) {
+    let find = |p: &str| f.cards.iter().find(|c| c.code == p || c.card == p);
+    for id in duplicates(f.cards.iter().map(|c| c.card.as_str())) {
+        rep.err(FLOW, "card-ids-unique", &id, "card id appears more than once");
+    }
+    for code in duplicates(f.cards.iter().map(|c| c.code.as_str())) {
+        rep.err(FLOW, "card-codes-unique", &code, "card code appears more than once");
+    }
+    for c in &f.cards {
+        if !STAGES.contains(&c.stage.as_str()) && !c.stage.starts_with("blocked") {
+            rep.err(
+                FLOW,
+                "stage-known",
+                &c.code,
+                format!("stage \"{}\" is not a known stage ({})", c.stage, STAGES.join(", ")),
+            );
+        }
+        for p in &c.parents {
+            if find(p).is_none() {
+                rep.err(FLOW, "parent-exists", &c.code, format!("parent {p} names no card in this file"));
+            }
+        }
+    }
+    for c in raw.get("cards").and_then(Value::as_array).into_iter().flatten() {
+        let (Some(id), Some(state)) = (c.get("card").and_then(Value::as_str), c.get("state").and_then(Value::as_str))
+        else {
+            continue;
+        };
+        if !data::STATES.contains(&state) {
+            rep.warn(FLOW, "state-known", id, format!("state \"{state}\" is not one of {}", data::STATES.join(", ")));
+        }
+    }
+    let held =
+        f.cards.iter().filter(|c| c.parents.iter().any(|p| find(p).is_none_or(|x| x.state != "done"))).count() as u64;
+    if f.held != held {
+        rep.err(
+            FLOW,
+            "blocked-deps",
+            "totals.blocked_deps",
+            format!("blocked_deps is {} but {held} cards wait on a parent that is not done", f.held),
+        );
+    }
+    let owner: BTreeSet<&str> = f.owner.iter().map(String::as_str).collect();
+    let on_you: BTreeSet<&str> = f.cards.iter().filter(|c| c.state == "on_you").map(|c| c.card.as_str()).collect();
+    if owner != on_you {
+        rep.err(
+            FLOW,
+            "owner-box",
+            "side.owner.cards",
+            format!("the owner box lists [{}] but cards on_you are [{}]", list(&owner), list(&on_you)),
+        );
+    }
+    let advisor: BTreeSet<&str> = f.advisor.iter().map(String::as_str).collect();
+    let wired: BTreeSet<&str> = f.cards.iter().filter(|c| c.wire_stage == "advisor").map(|c| c.card.as_str()).collect();
+    if advisor != wired {
+        rep.err(
+            FLOW,
+            "advisor-box",
+            "side.advisor.cards",
+            format!("the advisor box lists [{}] but cards on the advisor stage are [{}]", list(&advisor), list(&wired)),
+        );
+    }
+}
+
+fn queue_checks(rep: &mut Report, q: &Queue) {
+    for id in duplicates(q.cards.iter().map(|c| c.id.as_str())) {
+        rep.err(QUEUE, "card-ids-unique", &id, "card id appears more than once");
+    }
+    for code in duplicates(q.cards.iter().filter_map(|c| c.code.as_deref())) {
+        rep.err(QUEUE, "card-codes-unique", &code, "card code appears more than once");
+    }
+    for (role, depth, _, running) in &q.roles {
+        let waiting = q.cards.iter().filter(|c| c.queue == *role && c.group != "running").count() as u64;
+        let flight = q.cards.iter().filter(|c| c.queue == *role && c.group == "running").count() as u64;
+        if *depth != waiting {
+            rep.err(
+                QUEUE,
+                "queue-depth",
+                format!("queues.{role}"),
+                format!("depth is {depth} but {waiting} cards wait in this queue"),
+            );
+        }
+        if *running != flight {
+            rep.err(
+                QUEUE,
+                "queue-running",
+                format!("queues.{role}"),
+                format!("running is {running} but {flight} cards run in this queue"),
+            );
+        }
+    }
+    for c in &q.cards {
+        if !q.roles.iter().any(|(role, ..)| *role == c.queue) {
+            rep.warn(QUEUE, "queue-role-known", &c.id, format!("queue \"{}\" is not in queues", c.queue));
+        }
+    }
+}
+
+/// One file's view of a card: the file, and its code and title (None when the file gives none).
+type Row<'a> = (&'static str, Option<&'a str>, Option<&'a str>);
+
+/// A card id in two files must have the same code and the same title in both.
+fn identity(rep: &mut Report, m: Option<&Metrics>, f: Option<&Flow>, q: Option<&Queue>) {
+    let mut seen: BTreeMap<&str, Vec<Row>> = BTreeMap::new();
+    if let Some(m) = m {
+        for c in &m.cards {
+            seen.entry(c.id.as_str()).or_default().push((
+                METRICS,
+                c.code.as_deref(),
+                c.title.as_deref().and_then(some_text),
+            ));
+        }
+    }
+    if let Some(f) = f {
+        for c in &f.cards {
+            // The flow parser falls back to the card id for a missing code, so an id as code means no code.
+            let code = (c.code != c.card).then_some(c.code.as_str());
+            seen.entry(c.card.as_str()).or_default().push((FLOW, code, some_text(&c.title)));
+        }
+    }
+    if let Some(q) = q {
+        for c in q.cards.iter().filter(|c| !c.id.is_empty()) {
+            seen.entry(c.id.as_str()).or_default().push((QUEUE, c.code.as_deref(), some_text(&c.title)));
+        }
+    }
+    for (id, rows) in &seen {
+        let first = rows[0];
+        for &(file, code, title) in &rows[1..] {
+            let mut diffs = Vec::new();
+            if let (Some(a), Some(b)) = (first.1, code) {
+                if a != b {
+                    diffs.push(format!("code {b} here, {a} in {}", first.0));
+                }
+            }
+            if let (Some(a), Some(b)) = (first.2, title) {
+                if a != b {
+                    diffs.push(format!("title \"{b}\" here, \"{a}\" in {}", first.0));
+                }
+            }
+            if !diffs.is_empty() {
+                rep.err(file, "card-identity", *id, diffs.join("; "));
+            }
+        }
+    }
+}
+
+/// `loopview --check`: prints one line per finding and a count line. Exit 1 when there is an error.
+pub fn run(file: Option<PathBuf>, flow: Option<PathBuf>, queue: Option<PathBuf>, board: &str, now: i64) -> ExitCode {
+    let findings = check(&Paths::resolve(file, flow, queue, board), now);
+    let errors = findings.iter().filter(|f| f.level == Level::Error).count();
+    let mut text = String::new();
+    for f in &findings {
+        let label = match f.level {
+            Level::Error => "error",
+            Level::Warn => "warn",
+        };
+        text += &format!("{label} {} {} ({}): {}\n", f.file, f.at, f.check, f.msg);
+    }
+    text += &format!("errors: {errors}, warnings: {}\n", findings.len() - errors);
+    // write_all, not print!: a closed pipe must end quietly, as in plain.rs.
+    let _ = std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes());
+    if errors == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
