@@ -56,6 +56,8 @@ A task board shows me where the cards are. It does not show me the things I need
 
 loopview answers these on one screen. It only reads. It cannot start, stop or change anything in the loop, so it is safe to leave open next to a running system.
 
+[Use cases](docs/USE-CASES.md) has an example of each answer, and an honest comparison with four related tools: what they do better, and what only loopview shows.
+
 ## Pages
 
 | Key | Page | Shows |
@@ -173,8 +175,33 @@ loopview was built as the monitor for one system, my own agent loop, and it show
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.
 
+What it does not do at all:
+
+- **It does not find your agents by itself.** It reads no Claude Code or Codex transcripts. If your loop does not write the three files, loopview shows nothing.
+- **It cannot act.** You can see that a card is stuck and what the next step is, but you retry or stop it in another terminal.
+- **No chat.** You cannot talk to an agent or the orchestrator from it.
+- **No process data.** No CPU, memory, child processes or leftover MCP servers.
+- **No context window view.** It does not show how full an agent's context is.
+- **No price table.** Cost is the number your loop wrote into the file. loopview does not price tokens.
+- **No history.** It shows the latest export, not a trend over days.
+- **No alerts.** It tells you nothing while it is closed.
+- **One machine.** It reads local files only.
+
+## Related tools
+
+I ran the first two on the machine where my loop runs, to see what they cover.
+
+- [agent-top](https://agenttop.dev/) and [agtop](https://github.com/ldegio/agtop) watch agent sessions. They need no setup, read the transcripts Claude Code and Codex already write, price the tokens, and show process and context data. They are the better choice when you run those tools by hand and want to see what each session is doing and spending.
+- [agent-deck](https://github.com/asheshgoplani/agent-deck) starts and manages agent sessions. I have read its docs and not run it.
+
+loopview covers a different question. Those tools show sessions; loopview shows work items going through a review pipeline: first-pass rate, rework, rejection causes, stuck cards with a reason, and what waits on you. On my machine agtop listed 991 past sessions with no task or review data, and agent-top saw none of the loop's workers, because they do not run through the Claude Code or Codex apps. If your agents have no review step, loopview has little to show you.
+
 ## Future work
 
+- Actions on a stuck card (retry, nudge, stop), each one running a command you set in your own config file. An action with no command set does not appear.
+- Stop signals from Claude Code and Codex hooks, shown when the hook is installed.
+- Reading Claude Code and Codex transcripts directly, with a price table and context window use.
+- Chat with an agent or the orchestrator is out of scope for now.
 - A written, versioned schema for the three files, and one `--root <dir>` flag in place of three paths.
 - Hide a page when the data has no section for it, so the two project-specific pages leave the tab bar.
 - The rejection cause per card. The metrics file gives causes in total only, so the card detail says `no data`.
