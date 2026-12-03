@@ -4,7 +4,7 @@ loopview is for one situation: you run several coding agents as a pipeline, with
 
 In my setup a large model plans the work as cards on a task board. Cheaper models take one card each and write the code. Reviewer models accept or reject each card, and a rejected card goes back for rework. This runs for hours.
 
-When I come back, the board tells me where the cards are. It does not tell me whether the pipeline is working. loopview does, on one screen, and it cannot change anything while it does.
+When I come back, the board tells me where the cards are. It does not tell me whether the pipeline is working. loopview does, on one screen. It cannot change anything.
 
 Every example below is from the built-in demo board. Run `loopview --demo` to see the same screen. The names and numbers are made up.
 
@@ -32,7 +32,7 @@ The owner queue is the list of cards that cannot move until I decide something, 
 ◆ Owner queue  API-20 4d 14h · WEB-14 1d 22h · OPS-6 1d 22h   (paused: resume or archive?)
 ```
 
-A card that has waited four days for a yes or no is the most expensive thing on the board. It is also the easiest to miss, because nothing is failing.
+A card that waits four days for a yes or no is the costliest item on the board. Nothing is failing, so it is easy to miss.
 
 ### "Is review catching things, or is everything rework?"
 
@@ -74,7 +74,7 @@ The Tokens page shows mean input tokens per try. On the demo board the first try
 
 ## What other tools do well
 
-I ran three of these on my own machine and read the source of the fourth. I also searched the code of each for the features below, so this list is from use and from the code, not from their home pages.
+I ran three of these on my machine and read the source of the fourth. I also searched each one's code for the features below, so this list comes from use and source, not from home pages.
 
 If your agents are not a pipeline with a review step, one of these is the better tool.
 
@@ -90,7 +90,7 @@ An htop for Claude Code and Codex sessions. It needs no setup at all: `npx @ldeg
 
 [github.com/kannandreams/agent-top](https://github.com/kannandreams/agent-top) · Rust · MIT
 
-Observability for five agent harnesses plus anything that sends OpenTelemetry spans. `agent-top report` gave me a month of cost by harness from the transcripts already on disk. It was honest about its gaps: it told me how many tokens ran on models it had no price for, instead of guessing.
+Observability for five agent harnesses plus anything that sends OpenTelemetry spans. `agent-top report` gave me a month of cost by harness from the transcripts already on disk. It reported where its data ran out: how many tokens ran on models it had no price for, instead of a guess.
 
 The part I did not expect: it found two orphaned MCP server processes on my machine, one of them 26 days old, that no agent owned any more.
 

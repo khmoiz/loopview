@@ -63,9 +63,9 @@ A task board shows me where the cards are. It does not show me the things I need
 - Which model served each run? Did a profile fall back to another model without telling me?
 - Where did the tokens go?
 
-loopview answers these on one screen. It only reads. It cannot start, stop or change anything in the loop, so it is safe to leave open next to a running system.
+loopview answers these on one screen. It only reads: it cannot start, stop or change anything in the loop, so you can leave it open beside a running system.
 
-[Use cases](docs/USE-CASES.md) has an example of each answer, and an honest comparison with four related tools: what they do better, and what only loopview shows.
+[Use cases](docs/USE-CASES.md) has an example of each answer, and a comparison with four related tools: what they do better and what only loopview shows.
 
 ## Pages
 
@@ -119,7 +119,7 @@ Click a screen for full size.
 
 Click the diagram for full size.
 
-The loop writes JSON files. loopview reads them. That is the whole interface, and it is why the viewer cannot break the thing it watches.
+The loop writes JSON files and loopview reads them. That is the whole interface, so the viewer cannot break what it watches.
 
 - **`data.rs`** parses the three files into plain structs. Every field is optional. A missing section becomes an empty page with one line that says what is missing, not a crash.
 - **`app.rs`** holds the state: the page, the selection, the filter. It checks the files every 2 seconds and reloads when one changes. If a reload fails, it keeps the last good read and says so on screen.
@@ -129,10 +129,10 @@ The loop writes JSON files. loopview reads them. That is the whole interface, an
 - **`banner.rs`** holds the logo banner for `--help`, `--version` and the one-second splash.
 - **`theme.rs`** picks truecolor, 256 colours or no colour from the environment.
 
-Design choices I would defend:
+Design choices:
 
 - **Read only, no network.** The viewer has no way to change the loop. Its one write is an error log next to the flow file.
-- **Files, not a socket.** The loop already kept its state on disk. Reading files means the viewer works on a finished run as well as a live one, and the tests need no server.
+- **Files, not a socket.** The loop already kept its state on disk. Reading files lets the viewer work on a finished run as well as a live one, and the tests need no server.
 - **Colour never carries meaning alone.** Each state is a symbol, a word and a colour: `● green`, `▲ amber`, `✕ red`. Missing data is `· unknown` in dim text, never a warning.
 - **Four dependencies, pinned.** ratatui, crossterm, clap, serde_json.
 
@@ -203,18 +203,18 @@ It cannot catch:
 - Wrong model names or wrong prices. loopview has no price table.
 - Stale data, unless the `generated` time is in the future.
 
-The major next step is to recount tokens from the Claude Code and Codex transcripts as a second source, and compare the two.
+Next, recount tokens from the Claude Code and Codex transcripts as a second source, and compare the two.
 
 ## Limits
 
-loopview was built as the monitor for one system, my own agent loop, and it shows.
+It was built as the monitor for one system: my own agent loop.
 
 - The JSON format is that loop's export format. It has no version number and no written schema; the demo files and `tests/fixtures/` are the reference.
 - The CVs and Apps pages show resume and job-application data, because that is what the loop was building. On any other project they stay empty.
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.
 
-What it does not do at all:
+What it does not do:
 
 - **It does not find your agents by itself.** It reads no Claude Code or Codex transcripts. If your loop does not write the three files, loopview shows nothing.
 - **It cannot act.** You can see that a card is stuck and what the next step is, but you retry or stop it in another terminal.
