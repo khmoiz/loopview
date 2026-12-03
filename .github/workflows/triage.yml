@@ -1,9 +1,10 @@
 name: triage
 
 # Sets one sev:S0..sev:S4 label from the PR's changed paths.
-# Trust: the job checks out the PR's BASE sha, so scripts/triage.py, scripts/pr_report.py
-# and .github/review-rules.toml come from the base branch, never from the PR. The PR's
-# file list (and each file's previous_filename on renames) comes from the GitHub API.
+# Caller copy for a repo that uses khmoiz/agent-review-gate. Copy to .github/workflows/triage.yml.
+# Trust: the job checks out the PR's BASE sha, so .github/review-rules.toml comes from the base branch,
+# never from the PR. The gate scripts come from the pinned tag below. The PR's file list (and each
+# file's previous_filename on renames) comes from the GitHub API.
 # pull_request only: no pull_request_target, no code from the PR is run.
 
 on:
@@ -27,6 +28,12 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: khmoiz/agent-review-gate
+          ref: b23b24fbf66b542d2b9b3809418dd76a5a1b61d9  # v0.1.0
+          path: gate
+          persist-credentials: false
       - name: Set severity label
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,9 +49,9 @@ jobs:
             echo "Fork PR from $HEAD_REPO. GITHUB_TOKEN cannot write here. Skipping the sev label."
             exit 0
           fi
-          # Bootstrap: the PR that adds triage.py has a base without it.
-          if [ ! -f scripts/triage.py ]; then
-            echo "The base branch has no scripts/triage.py yet. Skipping the sev label."
+          # Bootstrap: the base branch has no rules file yet.
+          if [ ! -f .github/review-rules.toml ]; then
+            echo "The base branch has no .github/review-rules.toml yet. Skipping the sev label."
             exit 0
           fi
-          python3 scripts/triage.py "$PR_NUMBER" --repo "$REPO" --label
+          python3 gate/scripts/triage.py "$PR_NUMBER" --repo "$REPO" --rules .github/review-rules.toml --label
