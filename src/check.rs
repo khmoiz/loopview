@@ -10,6 +10,9 @@ use serde_json::Value;
 
 use crate::data::{self, Flow, Metrics, Queue, State};
 
+/// The finding text for a stage name the viewer does not read (past the first MAX_STAGES names).
+const PAST_MSG: &str = "is past the first 16 stages, which the viewer does not read";
+
 const METRICS: &str = "metrics";
 const FLOW: &str = "flow";
 const QUEUE: &str = "queue";
@@ -180,6 +183,15 @@ fn duplicates<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     dup.into_iter().collect()
 }
 
+/// At most 60 characters; a longer value is cut and ends with `…`.
+fn short(t: &str) -> String {
+    if t.chars().count() > 60 {
+        format!("{}…", t.chars().take(59).collect::<String>())
+    } else {
+        t.to_string()
+    }
+}
+
 fn some_text(t: &str) -> Option<&str> {
     (!t.is_empty()).then_some(t)
 }
@@ -314,14 +326,95 @@ fn flow_checks(rep: &mut Report, raw: &Value, f: &Flow) {
     for code in duplicates(f.cards.iter().map(|c| c.code.as_str())) {
         rep.err(FLOW, "card-codes-unique", &code, "card code appears more than once");
     }
-    for c in &f.cards {
-        if !c.stage.is_empty() && !STAGES.contains(&c.stage.as_str()) && !c.stage.starts_with("blocked") {
-            rep.err(
+    let known: Vec<String> = f.stages.clone().unwrap_or_else(|| STAGES.iter().map(|s| s.to_string()).collect());
+    if f.format > 2 {
+        rep.warn(
+            FLOW,
+            "format-known",
+            "format",
+            format!("format {} is newer than this check reads (1 and 2)", f.format),
+        );
+    }
+    if let Some(v) = raw.get("format").filter(|v| !v.is_null()) {
+        if v.as_u64().is_none_or(|n| n == 0) {
+            rep.warn(FLOW, "format-shape", "format", "format must be a positive integer; it is read as 1");
+        }
+    }
+    // Shape checks read the raw file: the parser drops what it cannot use, and these say so.
+    if let Some(v) = raw.get("stages").filter(|v| !v.is_null()) {
+        match v.as_array() {
+            None => rep.warn(
                 FLOW,
-                "stage-known",
-                &c.code,
-                format!("stage \"{}\" is not a known stage ({})", c.stage, STAGES.join(", ")),
+                "stages-shape",
+                "stages",
+                "stages must be a list of stage names; it is not a list, so the default columns are used",
+            ),
+            Some(a) => {
+                if a.len() > data::MAX_STAGES {
+                    rep.warn(
+                        FLOW,
+                        "stages-too-many",
+                        "stages",
+                        format!("stages lists {} names; loopview reads the first {}", a.len(), data::MAX_STAGES),
+                    );
+                }
+                if a.iter().any(|s| !s.as_str().is_some_and(|s| s.chars().any(|c| !c.is_control()))) {
+                    rep.warn(
+                        FLOW,
+                        "stages-shape",
+                        "stages",
+                        "stages must be a list of non-empty strings; other entries are ignored",
+                    );
+                }
+            }
+        }
+    }
+    if let Some(list) = &f.stages {
+        for s in duplicates(list.iter().map(String::as_str)) {
+            let s = short(&s);
+            rep.warn(
+                FLOW,
+                "stages-unique",
+                &s,
+                format!("stage \"{s}\" appears more than once in stages; only its first column gets cards"),
             );
+        }
+    }
+    // `f.stages` is already cut to the first MAX_STAGES names, so a name past that cut is read from the file.
+    let raw_stages: Vec<String> = raw
+        .get("stages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(|s| s.chars().filter(|c| !c.is_control()).collect::<String>()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let past_viewer = |stage: &str| raw_stages.iter().position(|s| s == stage).is_some_and(|i| i >= data::MAX_STAGES);
+    for c in &f.cards {
+        if !c.stage.is_empty() && !c.stage.starts_with("blocked") {
+            if past_viewer(&c.stage) {
+                rep.err(FLOW, "stage-known", &c.code, format!("stage \"{}\" {PAST_MSG}", short(&c.stage)));
+            } else if !known.contains(&c.stage) {
+                let msg = match &f.stages {
+                    Some(_) => format!("stage \"{}\" is not in stages", short(&c.stage)),
+                    None => format!("stage \"{}\" is not a known stage ({})", short(&c.stage), known.join(", ")),
+                };
+                rep.err(FLOW, "stage-known", &c.code, msg);
+            }
+        }
+        if let Some(list) = &f.stages {
+            // The advisor is a side box, and done and queued cards go to their own columns: none need a stage in the list.
+            let exempt = c.wire_stage == "advisor" || matches!(c.state.as_str(), "done" | "queued");
+            if !exempt && past_viewer(&c.wire_stage) {
+                rep.warn(FLOW, "wire-known", &c.code, format!("wire stage \"{}\" {PAST_MSG}", short(&c.wire_stage)));
+            } else if !exempt && data::stage_index(list, &c.wire_stage).is_none() {
+                rep.warn(
+                    FLOW,
+                    "wire-known",
+                    &c.code,
+                    format!("wire stage \"{}\" is not in stages; shown in the first column", short(&c.wire_stage)),
+                );
+            }
         }
         for p in &c.parents {
             if find(p).is_none() {
