@@ -1,0 +1,88 @@
+# Example actions for loopview. Copy to ~/.config/loopview/actions.toml.
+# Or set LOOPVIEW_ACTIONS_CONFIG to another file.
+#
+# loopview runs nothing until this file names an action. Each action is one
+# key: n = nudge, N = nudge_full, R = retry, X = stop. Each action needs one
+# `command`. It is an argv list, and it runs with no shell.
+#
+# Placeholders in `command`: {card} (card id), {code} (card code), {board}.
+# Any other {name} is refused. Values must be letters, digits, '-' or '_'.
+#
+# Keys per action: command (required), cost (text shown on the confirm line),
+# confirm ("type the card code", or left out), timeout_s (1 to 600, default
+# 30), states (flow states the action shows in, default stuck and blocked).
+# stop defaults to run and stuck, and it always needs the card code typed.
+#
+# Pick one agent CLI. Uncomment its block for nudge and nudge_full, and the
+# loop block for retry and stop. Uncomment only one CLI block at a time.
+# Each action name can appear once in the file.
+#
+# For nudge_full to work, start each card's session with the card code as its
+# name, such as `claude -n {code}`. The resume commands below use the card code
+# as the session name.
+
+# BLOCK claude
+# [actions.nudge]
+# cost = "one new Claude Code session with no tools, at your model rate"
+# timeout_s = 120
+# command = ["claude", "-p", "--tools", "", "Card {code} on board {board} is stuck. In three short lines, say what blocks it and what you need from me."]
+#
+# [actions.nudge_full]
+# cost = "resumes the card's session with tools, can run for minutes"
+# timeout_s = 600
+# command = ["claude", "--resume", "{code}", "-p", "Card {code} is stuck. Find the block, fix it, and say what you changed."]
+# END claude
+
+# Codex: `codex exec` runs once and exits. `codex exec resume <id> <prompt>`
+# resumes a session by id or thread name.
+# BLOCK codex
+# [actions.nudge]
+# cost = "one new Codex run in a read-only sandbox, at your model rate"
+# timeout_s = 120
+# command = ["codex", "exec", "--ephemeral", "-s", "read-only", "Card {code} on board {board} is stuck. In three short lines, say what blocks it and what you need from me."]
+#
+# [actions.nudge_full]
+# cost = "resumes the card's Codex session, can run for minutes"
+# timeout_s = 600
+# command = ["codex", "exec", "resume", "{code}", "Card {code} is stuck. Find the block, fix it, and say what you changed."]
+# END codex
+
+# Gemini CLI is not installed on the machine where this file was written.
+# Every line of this block is untested.
+# BLOCK gemini
+# [actions.nudge]
+# cost = "one new Gemini CLI run, at your model rate"  # untested
+# timeout_s = 120  # untested
+# command = ["gemini", "-p", "Card {code} on board {board} is stuck. In three short lines, say what blocks it and what you need from me."]  # untested
+#
+# [actions.nudge_full]
+# cost = "resumes the card's Gemini session, can run for minutes"  # untested
+# timeout_s = 600  # untested
+# command = ["gemini", "--resume", "{code}", "-p", "Card {code} is stuck. Find the block, fix it, and say what you changed."]  # untested
+# END gemini
+
+# Hermes: `hermes -z` runs one prompt and prints only the reply. The resume
+# form matches `hermes --help` only. It has not been run.
+# BLOCK hermes
+# [actions.nudge]
+# cost = "one new Hermes run, at your model rate"
+# timeout_s = 120
+# command = ["hermes", "-z", "Card {code} on board {board} is stuck. In three short lines, say what blocks it and what you need from me."]
+#
+# [actions.nudge_full]
+# cost = "resumes the card's Hermes session, can run for minutes"
+# timeout_s = 600
+# command = ["hermes", "--resume", "{code}", "-z", "Card {code} is stuck. Find the block, fix it, and say what you changed."]
+# END hermes
+
+# Retry and stop depend on your loop. The commands below are examples only.
+# Replace them with the commands your loop uses to retry or stop a card.
+# BLOCK loop
+# [actions.retry]
+# cost = "your loop re-queues the card"
+# command = ["python3", "-m", "loop", "dispatch", "retry", "{card}"]
+#
+# [actions.stop]
+# cost = "your loop stops the card's worker"
+# command = ["python3", "-m", "loop", "dispatch", "stop", "{card}"]
+# END loop
