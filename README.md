@@ -109,6 +109,7 @@ Click a screen for full size.
 | `r` | Reload the files |
 | `?` | Show the keys |
 | `q` or `Esc` | Quit |
+| `Ctrl-C` | Quit from any page |
 
 ## How it works
 

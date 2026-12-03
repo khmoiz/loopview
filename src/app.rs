@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::data::{self, Card, CardState, Flow, FlowCard, Metrics, Queue};
 
@@ -449,10 +449,11 @@ impl App {
         self.sel[self.page.index()] = (cur + delta).clamp(0, len as i32 - 1) as usize;
     }
 
-    /// The key that ends the splash. It is consumed: only a quit key reaches the app (q, or Esc when nothing is open).
+    /// The key that ends the splash. It is consumed: only a quit key reaches the app (q, Ctrl-C, or Esc when nothing is open).
     pub fn splash_key(&mut self, key: KeyEvent) {
         let quits = match key.code {
             KeyCode::Char('q') => true,
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => true,
             KeyCode::Esc => !self.show_help && self.text.is_empty(),
             _ => false,
         };
@@ -464,6 +465,7 @@ impl App {
     pub fn handle_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
             KeyCode::Esc if self.show_help => self.show_help = false,
             KeyCode::Esc if !self.text.is_empty() => self.text.clear(),
             KeyCode::Esc => self.quit = true,
