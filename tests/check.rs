@@ -11,6 +11,7 @@ const NO_ACTIONS_CONFIG: &str = "tests/fixtures/no_such_actions.toml";
 fn bin() -> Command {
     let mut cmd = Command::new(BIN);
     cmd.env("LOOPVIEW_ACTIONS_CONFIG", NO_ACTIONS_CONFIG);
+    cmd.env("LOOPVIEW_ACTIONS_LOG", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-actions.log"));
     cmd
 }
 const PLANTED: &str = "tests/fixtures/check_planted";
