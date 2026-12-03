@@ -214,3 +214,147 @@ fn one_card_is_written_as_1_card() {
     assert!(out.contains("the file lists 1 card"), "{out}");
     assert!(!out.contains("1 cards"), "{out}");
 }
+
+// ---- the stages and format rules, on the six-stage fixture with one edit each ----------------
+
+const SIX: &str = "tests/fixtures/flow_six_stages.json";
+const SIX_LIST: &str = "\"stages\": [\"queued\", \"plan\", \"build\", \"test\", \"review\", \"done\"]";
+
+/// `--check` on the six-stage flow file after one edit, with no metrics or queue file.
+fn six_edited(name: &str, edit: impl FnOnce(String) -> String) -> String {
+    let body = std::fs::read_to_string(SIX).unwrap();
+    let edited = edit(body.clone());
+    assert_ne!(edited, body, "the edit changed nothing");
+    let dir = scratch(name);
+    let flow = dir.join("flow.json");
+    std::fs::write(&flow, edited).unwrap();
+    run(&["--file", "none", "--flow", flow.to_str().unwrap(), "--queue", "none"]).1
+}
+
+fn count(out: &str, check: &str) -> usize {
+    out.lines().filter(|l| l.contains(&format!("({check}):"))).count()
+}
+
+#[test]
+fn six_stages_fixture_has_no_stage_rule_findings() {
+    let (_, out) = run(&["--file", "none", "--flow", SIX, "--queue", "none"]);
+    for check in ["stages-shape", "stages-too-many", "stages-unique", "wire-known", "format-shape", "format-known"] {
+        assert_eq!(count(&out, check), 0, "{out}");
+    }
+}
+
+#[test]
+fn wire_known_warns_once_for_a_wire_stage_the_list_does_not_name() {
+    let out = six_edited("wire_known", |b| b.replace("\"wire_stage\": \"test\"", "\"wire_stage\": \"deploy\""));
+    assert_eq!(count(&out, "wire-known"), 1, "{out}");
+    assert!(finding(&out, "warn", "wire-known"), "{out}");
+    assert_eq!(count(&out, "stage-known"), 0, "stage \"test\" is in the list: {out}");
+}
+
+#[test]
+fn wire_known_does_not_warn_for_an_advisor_wire_stage_the_list_does_not_name() {
+    let out =
+        six_edited("wire_known_advisor", |b| b.replace("\"wire_stage\": \"test\"", "\"wire_stage\": \"advisor\""));
+    assert_eq!(count(&out, "wire-known"), 0, "advisor is a side box, not a column: {out}");
+}
+
+#[test]
+fn wire_known_exempts_done_and_queued_cards() {
+    let out = six_edited("wire_known_exempt", |b| {
+        b.replace("\"wire_stage\": \"done\"", "\"wire_stage\": \"nowhere\"")
+            .replace("\"wire_stage\": \"queued\"", "\"wire_stage\": \"nowhere\"")
+    });
+    assert_eq!(count(&out, "wire-known"), 0, "done and queued cards go to their own columns: {out}");
+}
+
+#[test]
+fn wire_known_matches_worker_exactly_with_no_alias() {
+    let out = six_edited("wire_known_worker", |b| {
+        b.replace(SIX_LIST, "\"stages\": [\"queued\", \"plan\", \"worker\", \"test\", \"review\", \"done\"]").replace(
+            "\"wire_stage\": \"build\", \"stage\": \"build\"",
+            "\"wire_stage\": \"worker\", \"stage\": \"worker\"",
+        )
+    });
+    assert_eq!(count(&out, "wire-known"), 0, "worker is named in the list: {out}");
+    assert_eq!(count(&out, "stage-known"), 0, "{out}");
+    let out = six_edited("wire_known_no_alias", |b| {
+        b.replace(SIX_LIST, "\"stages\": [\"queued\", \"plan\", \"executor\", \"test\", \"review\", \"done\"]")
+            .replace("\"wire_stage\": \"build\"", "\"wire_stage\": \"worker\"")
+    });
+    assert_eq!(count(&out, "wire-known"), 1, "worker must not match executor: {out}");
+}
+
+#[test]
+fn stages_unique_warns_once_and_names_the_repeated_stage() {
+    let out = six_edited("stages_unique", |b| b.replace("\"plan\", \"build\"", "\"plan\", \"build\", \"build\""));
+    assert_eq!(count(&out, "stages-unique"), 1, "{out}");
+    assert!(finding(&out, "warn", "stages-unique"), "{out}");
+    assert!(out.contains("\"build\" appears more than once"), "{out}");
+}
+
+#[test]
+fn stages_shape_warns_when_stages_is_not_a_list() {
+    let out =
+        six_edited("stages_not_list", |b| b.replace(SIX_LIST, "\"stages\": \"queued,plan,build,test,review,done\""));
+    assert!(finding(&out, "warn", "stages-shape"), "{out}");
+}
+
+#[test]
+fn stages_shape_warns_for_a_non_string_entry() {
+    let out = six_edited("stages_entry", |b| b.replace("\"plan\", \"build\"", "\"plan\", 5, \"build\""));
+    assert_eq!(count(&out, "stages-shape"), 1, "{out}");
+    assert!(finding(&out, "warn", "stages-shape"), "{out}");
+}
+
+#[test]
+fn stages_shape_warns_for_an_empty_or_control_only_name() {
+    let out =
+        six_edited("stages_empty", |b| b.replace("\"plan\", \"build\"", "\"plan\", \"\", \"\\u0007\", \"build\""));
+    assert_eq!(count(&out, "stages-shape"), 1, "{out}");
+    assert!(!out.contains('\u{7}'), "a control character reached the output: {out}");
+}
+
+#[test]
+fn stages_too_many_is_a_warning_and_the_output_stays_small() {
+    let names: Vec<String> = (0..20_000).map(|i| format!("s{i}")).collect();
+    let list = serde_json::to_string(&names).unwrap();
+    let start = std::time::Instant::now();
+    let out = six_edited("stages_too_many", |b| b.replace(SIX_LIST, &format!("\"stages\": {list}")));
+    assert!(start.elapsed().as_secs() < 1, "too slow");
+    assert!(finding(&out, "warn", "stages-too-many"), "{out}");
+    assert_eq!(count(&out, "stages-too-many"), 1, "{out}");
+    assert!(out.len() < 2_000, "the output grew with the stage list ({} bytes)", out.len());
+}
+
+#[test]
+fn long_stage_name_is_cut_to_60_characters() {
+    let long = "x".repeat(100);
+    let out =
+        six_edited("stages_long", |b| b.replace("\"plan\", \"build\"", &format!("\"plan\", \"{long}\", \"{long}\"")));
+    assert!(out.contains(&format!("{}…", "x".repeat(59))), "{out}");
+    assert!(!out.contains(&"x".repeat(60)), "{out}");
+}
+
+#[test]
+fn format_shape_warns_when_format_is_not_a_positive_integer() {
+    let out = six_edited("format_shape", |b| b.replace("\"format\": 2", "\"format\": \"3\""));
+    assert_eq!(count(&out, "format-shape"), 1, "{out}");
+    assert!(finding(&out, "warn", "format-shape"), "{out}");
+    assert_eq!(count(&out, "format-known"), 0, "a string format is not a newer format: {out}");
+}
+
+#[test]
+fn format_known_warns_once_for_a_format_above_2() {
+    let out = six_edited("format_known", |b| b.replace("\"format\": 2", "\"format\": 3"));
+    assert_eq!(count(&out, "format-known"), 1, "{out}");
+    assert!(finding(&out, "warn", "format-known"), "{out}");
+}
+
+#[test]
+fn stage_known_errors_for_a_card_stage_the_file_does_not_name_and_skips_the_list() {
+    let out = six_edited("stage_known", |b| b.replace("\"stage\": \"build\"", "\"stage\": \"nope\""));
+    assert!(finding(&out, "error", "stage-known"), "{out}");
+    assert!(out.contains("is not in stages"), "{out}");
+    assert!(!out.contains("queued, plan"), "the stage list must not be printed in a finding:\n{out}");
+    assert_eq!(count(&out, "stage-known"), 1, "{out}");
+}

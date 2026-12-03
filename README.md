@@ -176,6 +176,15 @@ Optional `format` integer: 1 or 2 is normal. Above 2, the Flow page shows one wa
 error metrics API-1 (total-tokens): total_tokens 111 is not tokens_in 100 + tokens_out 10 = 110
 ```
 
+The stage and format rules are warnings, except `stage-known`:
+
+- `stages-shape`: `stages` is not a list of non-empty strings.
+- `stages-too-many`: `stages` lists more than 16 names; loopview reads the first 16.
+- `stages-unique`: a stage name repeats.
+- `wire-known`: a card's `wire_stage` is not in `stages` (done, queued and advisor cards are exempt).
+- `format-shape`: `format` is not a positive integer.
+- `format-known`: `format` is above 2.
+
 It exits 1 when there is an error and 0 when there are only warnings. It never writes your files and makes no network call. Run `loopview --demo --check` to see a file set that passes. That command writes the demo files to a temp folder and deletes them at exit.
 
 It cannot catch:
