@@ -42,4 +42,9 @@ jobs:
             echo "Fork PR from $HEAD_REPO. GITHUB_TOKEN cannot write here. Skipping the sev label."
             exit 0
           fi
+          # Bootstrap: the PR that adds triage.py has a base without it.
+          if [ ! -f scripts/triage.py ]; then
+            echo "The base branch has no scripts/triage.py yet. Skipping the sev label."
+            exit 0
+          fi
           python3 scripts/triage.py "$PR_NUMBER" --repo "$REPO" --label
