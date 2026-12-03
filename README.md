@@ -163,6 +163,10 @@ cd your-project
 loopview --board yourboard
 ```
 
+Optional top-level `stages`: an ordered list of stage names (at most 16 are read). Each name is one Flow column, and a card goes to the column whose name equals its `wire_stage` exactly.
+Without `stages`, the five default columns are drawn, and `worker` reads as `executor`.
+Optional `format` integer: 1 or 2 is normal. Above 2, the Flow page shows one warning line and still draws the cards.
+
 ## Check the files
 
 `loopview --check` reads the same three files, with the same flags, and prints one line per problem:

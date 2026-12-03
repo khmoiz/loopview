@@ -1,0 +1,23 @@
+{
+  "format": 2,
+  "board": "forge",
+  "generated": "2026-11-16T10:00:00-05:00",
+  "stages": ["queued", "plan", "build", "test", "review", "deploy", "done"],
+  "group_names": {"ALPHA": "invented lane one", "BETA": "invented lane two"},
+  "groups": {"ALPHA": {}, "BETA": {}},
+  "totals": {"blocked_deps": 1},
+  "cards": [
+    {"card": "t_a1", "code": "ALPHA-1", "group": "ALPHA", "title": "[dev] invented task one", "state": "done", "wire_stage": "done", "stage": "done", "status": "done", "in_stage_minutes": 9, "parents": [], "profile": "worker-haiku", "served_model": "claude-haiku-5-5"},
+    {"card": "t_a2", "code": "ALPHA-2", "group": "ALPHA", "title": "[dev] invented task two", "state": "run", "wire_stage": "plan", "stage": "plan", "status": "running", "in_stage_minutes": 4, "round": 1, "parents": [], "profile": "worker-haiku", "served_model": "claude-haiku-5-5"},
+    {"card": "t_a3", "code": "ALPHA-3", "group": "ALPHA", "title": "[dev] invented task three", "state": "run", "wire_stage": "build", "stage": "build", "status": "running", "in_stage_minutes": 22, "parents": [], "profile": "worker-haiku", "served_model": "claude-haiku-5-5"},
+    {"card": "t_a4", "code": "ALPHA-4", "group": "ALPHA", "title": "[dev] invented task four", "state": "stuck", "wire_stage": "test", "stage": "test", "status": "triage", "in_stage_minutes": 75, "parents": [], "cause": "invented test failure", "next_action": "invented next step", "profile": "worker-haiku", "served_model": "claude-haiku-5-5"},
+    {"card": "t_b1", "code": "BETA-1", "group": "BETA", "title": "[dev] invented task five", "state": "on_you", "wire_stage": "review", "stage": "review", "status": "running", "in_stage_minutes": 130, "parents": [], "profile": "worker-haiku", "served_model": "claude-haiku-5-5"},
+    {"card": "t_b2", "code": "BETA-2", "group": "BETA", "title": "[dev] invented task six", "state": "queued", "wire_stage": "queued", "stage": "", "status": "queued", "in_stage_minutes": 3, "parents": ["t_a4"], "open_parents": ["t_a4"], "profile": "worker-haiku", "served_model": "claude-haiku-5-5"}
+  ],
+  "side": {
+    "owner": {"cards": ["t_b1"]},
+    "advisor": {"cards": []},
+    "engine": {"last_run": "2026-11-16T09:58:00-05:00", "last_events": ["invented event"], "summary": {"last_cycle": "2026-11-16T09:59:00-05:00", "errors": 0, "status": "ok"}},
+    "watch": {"last_run": "2026-11-16T09:59:00-05:00", "alerts": []}
+  }
+}
