@@ -1,4 +1,4 @@
-# Severity levels read by scripts/triage.py (tomllib). Keep plain tables only.
+# Severity levels read by triage.py from khmoiz/software-factory (agent-review-gate), pinned in the workflows. Keep plain tables only.
 # Each changed file takes the highest level whose paths match it; unmatched files take `default`.
 # A PR into a `release_base` glob (release/*) takes the top level.
 # `models` maps every role in `reviewers` to one model.
