@@ -1,13 +1,16 @@
-![loopview logo: a silver loop with four stages, plan, run, review, rework, around the word loopview](docs/brand/logo.png)
+<h1 align="center"><img src="docs/brand/logo.png" width="720" alt="loopview"></h1>
 
-# loopview
+<p align="center">
+A terminal dashboard for a team of coding agents: which task each agent holds,
+what is stuck and why, what waits on you, and what the run costs in tokens.
+</p>
 
-[![ci](https://github.com/khmoiz/loopview/actions/workflows/ci.yml/badge.svg)](https://github.com/khmoiz/loopview/actions/workflows/ci.yml)
-[![license: MIT](https://img.shields.io/badge/license-MIT-5FAFAF.svg)](LICENSE)
+<p align="center">
+<a href="https://github.com/khmoiz/loopview/actions/workflows/ci.yml"><img src="https://github.com/khmoiz/loopview/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5FAFAF.svg" alt="license: MIT"></a>
+</p>
 
-A terminal dashboard for a team of coding agents. It shows which task each agent holds, which tasks are stuck and why, what waits on you, and what the run costs in tokens.
-
-![loopview showing the demo board: three lanes of cards moving from queue to done, then the token and queue pages](docs/demo.gif)
+![loopview on the demo board: the start banner, then the Flow page with three lanes of cards, then the Cards, Fails and Tokens pages](docs/demo.gif)
 
 The recording uses the built-in demo board. Every name and number in it is made up.
 
@@ -77,7 +80,18 @@ loopview answers these on one screen. It only reads. It cannot start, stop or ch
 | `9` | Models | One row per model that ran: runs, cache hit rate, estimated cost, and a flag when it was a fallback. |
 | `0` | Queue | The owner queue, the depth and age of each role queue, and every open card. |
 
-![The Flow page](docs/flow.png)
+<table>
+<tr>
+<td width="50%"><a href="docs/screens/flow.png"><img src="docs/screens/flow.png" alt="Flow page: one lane per card group, stuck and owner-queue cards marked, with the reason and next step below"></a><br><b>Flow</b>: where each card is, and why the stuck ones are stuck</td>
+<td width="50%"><a href="docs/screens/cards.png"><img src="docs/screens/cards.png" alt="Cards page: every card worst first, with the selected card's trail, models, tokens and cost"></a><br><b>Cards</b>: tries, first-pass result and cost per card</td>
+</tr>
+<tr>
+<td width="50%"><a href="docs/screens/fails.png"><img src="docs/screens/fails.png" alt="Fails page: rejection causes as a bar chart, fault counts and findings"></a><br><b>Fails</b>: why reviews reject work</td>
+<td width="50%"><a href="docs/screens/tokens.png"><img src="docs/screens/tokens.png" alt="Tokens page: the most expensive cards, mean tokens per role and model, and tokens per try"></a><br><b>Tokens</b>: where the spend goes</td>
+</tr>
+</table>
+
+Click a screen for full size.
 
 ## Keys
 
@@ -98,33 +112,18 @@ loopview answers these on one screen. It only reads. It cannot start, stop or ch
 
 ## How it works
 
-```mermaid
-flowchart LR
-    subgraph loop["Your agent loop (not part of this repo)"]
-        O[Orchestrator] --> W[Workers] --> R[Reviewers] --> O
-        E[Exporter]
-    end
-    E -- writes --> M[(metrics.json)]
-    E -- writes --> F[(flow/board.json)]
-    E -- writes --> Q[(queue.json)]
-    M --> D
-    F --> D
-    Q --> D
-    subgraph loopview
-        D[data.rs<br/>parse, tolerate gaps] --> A[app.rs<br/>state, keys, reload]
-        A --> U[ui.rs<br/>ratatui pages]
-        A --> P[plain.rs<br/>--plain, --json]
-    end
-    U --> T([Terminal])
-    P --> S([stdout])
-```
+[![Architecture: the agent loop's exporter writes three JSON files; loopview's Rust modules read them and draw the terminal pages or print text and JSON; the orchestrator reads that JSON back](docs/architecture.png)](docs/architecture.png)
+
+Click the diagram for full size.
 
 The loop writes JSON files. loopview reads them. That is the whole interface, and it is why the viewer cannot break the thing it watches.
 
 - **`data.rs`** parses the three files into plain structs. Every field is optional. A missing section becomes an empty page with one line that says what is missing, not a crash.
 - **`app.rs`** holds the state: the page, the selection, the filter. It checks the files every 2 seconds and reloads when one changes. If a reload fails, it keeps the last good read and says so on screen.
 - **`ui.rs`** draws the pages with [ratatui](https://ratatui.rs). The Flow layout is computed from the terminal width, so it works from 80 columns up.
-- **`plain.rs`** prints the same data as text or JSON for scripts. loopview picks this path by itself when stdout is not a terminal.
+- **`plain.rs`** prints the same data as text or JSON for scripts. loopview picks this path by itself when stdout is not a terminal. The orchestrator in my loop reads `loopview --json` this way.
+- **`check.rs`** validates the three files for `--check`, one line per problem.
+- **`banner.rs`** holds the logo banner for `--help`, `--version` and the one-second splash.
 - **`theme.rs`** picks truecolor, 256 colours or no colour from the environment.
 
 Design choices I would defend:
@@ -244,6 +243,16 @@ To rebuild the recording, install [VHS](https://github.com/charmbracelet/vhs) an
 ## How it was built
 
 The agent loop wrote most of this code, the same loop that loopview watches. I set the design, picked between layout options, and reviewed the results; worker models wrote the Rust and reviewer models checked each card against its spec.
+
+Since the split into its own repo, each change follows one path:
+
+1. A GitHub issue with the goal, the scope and the acceptance checks.
+2. A worker model builds it on its own branch and opens a pull request with the real check output.
+3. CI runs format, lint and tests on Linux, macOS and Windows.
+4. Five reviewer models read the pull request, one role each: security, UI, AI-written-code smells, software design, and fit to the issue. Each posts one comment that ends in PASS or CHANGES.
+5. It merges only when CI and all five say PASS. A CHANGES verdict goes back to the worker on the same branch.
+
+The pull requests and their review comments are on the repo.
 
 ## License
 
