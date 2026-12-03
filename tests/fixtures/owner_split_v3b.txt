@@ -1,7 +1,7 @@
 loopview · jobhunter · live · flow 15:33:42
  1 Flow  2 Health  3 Cards  4 Roles  5 Failures  6 Tokens  7 Resumes  8 Apps  9 Models
 
- ▶ RUN 3    ! STUCK 2    ■ ON YOU 3    · QUEUED 9    ✓ DONE 22    = 39 cards    ▲ HEALTH amber: schema faults 8% · press 2
+ ▶ RUN 3    ! STUCK 2    ■ ON YOU 3    · QUEUED 9    ✓ DONE 22    = 39 cards    ✕ HEALTH red: done without ack 1 · press 2
  ENGINE ✓ 15:32 · no errors · last release P2-B5 · 3 queued cards held for parents  │  WATCH ✓ 15:23 · no open alerts
  MEMORY ✓ 59% free · workers start above 10% · local LLM asleep · 3 agents use 3.1 GB
 

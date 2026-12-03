@@ -13,6 +13,7 @@ const LANES: [&str; 6] = ["queued", "plan", "worker", "reviewer", "done", "advis
 /// `loopview --json`: the Flow data as one object, read from the same App the Flow page draws. None when the
 /// flow file is not loaded.
 pub fn json(app: &App) -> Option<Value> {
+    let m = &app.metrics;
     let flow = app.flow.as_ref()?;
     let counts: BTreeMap<&str, usize> =
         STATES.iter().map(|s| (*s, flow.cards.iter().filter(|c| c.state == *s).count())).collect();
@@ -43,7 +44,10 @@ pub fn json(app: &App) -> Option<Value> {
             "engine_errors": flow.engine.errors,
             "refused_releases": refused,
             "watch_alerts": flow.watch.alerts,
-            "health": flow.health.as_ref().map(|(colour, cause)| json!({"colour": colour, "cause": cause})),
+            "health": flow.health.as_ref().map(|_| {
+                let (colour, cause) = data::worst_health(flow.health.as_ref(), m);
+                json!({"colour": colour, "cause": cause})
+            }),
         },
     }))
 }

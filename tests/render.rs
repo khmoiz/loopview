@@ -557,7 +557,7 @@ fn strip_counts_each_state_and_the_total_at_130x40() {
         "◆ Owner queue 3",
         "· Queued 9",
         "✓ Done 22",
-        "▲ Health amber: schema faults 8% · press 2",
+        "✕ Health red: done without ack 1 · press 2",
     ] {
         assert!(strip.contains(part), "{strip}");
     }
@@ -844,7 +844,7 @@ fn compact_band_at_80x24_fits_the_page_and_abbreviates_the_stages() {
     assert_eq!(rows.len(), 24, "{rows:?}");
     row_with(&rows, &["▶ Run 3"]);
     row_with(&rows, &["= 39 cards"]);
-    row_with(&rows, &["▲ Health amber: schema faults 8%"]);
+    row_with(&rows, &["✕ Health red: done without ack 1"]);
     row_with(&rows, &["Engine ✓ 15:32 · no errors"]);
     row_with(&rows, &["Watch ✓ 15:23 · no open alerts"]);
     row_with(&rows, &["exe", "rev"]);

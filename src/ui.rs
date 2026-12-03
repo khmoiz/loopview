@@ -2408,19 +2408,7 @@ fn group_name(flow: &Flow, g: &str) -> String {
 
 /// The strip's HEALTH part. The file's `health` wins; else the first metric that is not green.
 fn health_spans(flow: &Flow, app: &App, t: &Theme) -> Vec<Span<'static>> {
-    let (state, cause) = match &flow.health {
-        Some((s, c)) => (s.clone(), c.clone()),
-        None => {
-            let cause = app
-                .metrics
-                .metrics
-                .iter()
-                .find(|m| m.state != State::Green)
-                .map(|m| format!("{} {}", m.name.replace('_', " "), m.value.map_or(String::new(), |v| v.to_string())))
-                .unwrap_or_default();
-            (app.metrics.overall.word().to_string(), cause.trim().to_string())
-        }
-    };
+    let (state, cause) = data::worst_health(flow.health.as_ref(), &app.metrics);
     match state.as_str() {
         "green" => vec![Span::styled("✓ Health green", t.dim())],
         "amber" | "red" => {
