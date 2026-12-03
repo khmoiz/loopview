@@ -31,9 +31,13 @@ states = ["stuck"]
 "#;
 
 /// A scratch folder unique to this test: the log name plus the process id. Parallel tests never share one.
-fn scratch(log: &str) -> PathBuf {
+fn scratch_dir(log: &str) -> PathBuf {
     let stem = log.trim_end_matches(".log");
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("actions-ui-{stem}-{}", std::process::id()));
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("actions-ui-{stem}-{}", std::process::id()))
+}
+
+fn scratch(log: &str) -> PathBuf {
+    let dir = scratch_dir(log);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -314,4 +318,93 @@ fn footer_shows_run_running_and_result_at_80x24() {
     assert_eq!(foot(&app), "running nudge… · r reload · q quit");
     wait_for_run(&mut app);
     assert_eq!(foot(&app), "nudge exit 0 · r reload · q quit");
+}
+
+/// The stop action with no `confirm` line. The engine must still ask for the card code.
+/// Its command touches a marker file in the scratch folder, so a run is visible on disk.
+fn stop_config(marker: &Path) -> String {
+    format!("[actions.stop]\ncommand = [\"touch\", \"{}\"]\n", marker.display())
+}
+
+/// The marker path inside the scratch folder that `flow_app(_, log)` uses.
+fn marker_for(log: &str) -> PathBuf {
+    scratch_dir(log).join("stop-ran")
+}
+
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        app.handle_key(key(c));
+    }
+}
+
+#[test]
+fn x_stop_asks_for_the_card_code_even_without_confirm_in_config() {
+    let log = "stop-ask.log";
+    let mut app = flow_app(loaded(&stop_config(&marker_for(log))), log);
+    select_code(&mut app, "P3-GATE");
+    app.handle_key(key('X'));
+    let pending = app.pending.as_ref().expect("confirm open");
+    assert!(pending.action.typed, "stop is typed by rule, not by config");
+    assert!(pending.confirm_line().contains("Type P3-GATE and press Enter"), "{}", pending.confirm_line());
+    assert!(screen(&app, 80, 24).contains("Type P3-GATE"), "{}", screen(&app, 80, 24));
+}
+
+#[test]
+fn x_stop_never_runs_without_the_exact_code() {
+    let log = "stop-refuse.log";
+    let marker = marker_for(log);
+    let mut app = flow_app(loaded(&stop_config(&marker)), log);
+    select_code(&mut app, "P3-GATE");
+
+    // Empty Enter: the overlay stays open and nothing starts.
+    app.handle_key(key('X'));
+    app.handle_key(enter());
+    assert!(app.pending.is_some(), "empty Enter must not run");
+    assert!(app.job.is_none());
+
+    // Wrong code, then Enter: still nothing starts.
+    type_text(&mut app, "P3-GAT");
+    app.handle_key(enter());
+    assert!(app.pending.is_some(), "wrong code must not run");
+    assert!(app.job.is_none());
+
+    // Esc: the overlay closes and nothing starts.
+    app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(app.pending.is_none());
+    assert!(app.job.is_none());
+    assert!(app.runs.is_empty());
+    assert!(!marker.exists(), "no stop command ran");
+    assert!(!app.actions_log.exists(), "no run means no log line");
+}
+
+#[test]
+fn x_stop_runs_once_the_exact_code_is_typed() {
+    let log = "stop-run.log";
+    let marker = marker_for(log);
+    let mut app = flow_app(loaded(&stop_config(&marker)), log);
+    select_code(&mut app, "P3-GATE");
+    app.handle_key(key('X'));
+    type_text(&mut app, "P3-GATE");
+    assert!(screen(&app, 80, 24).contains("typed: P3-GATE"));
+    app.handle_key(enter());
+    assert!(app.pending.is_none());
+    wait_for_run(&mut app);
+    assert!(marker.exists(), "the stop command ran");
+    let id = app.selected_flow_card().unwrap().card.clone();
+    assert_eq!(app.runs.get(&id).map(String::as_str), Some("stop exit 0"));
+    let log_text = std::fs::read_to_string(&app.actions_log).unwrap();
+    assert!(log_text.contains("t_v3b_01\tstop\t"), "{log_text}");
+}
+
+#[test]
+fn x_stop_on_a_card_outside_the_configured_states_is_refused() {
+    let log = "stop-state.log";
+    let marker = marker_for(log);
+    let narrowed = format!("{}states = [\"stuck\"]\n", stop_config(&marker));
+    let mut app = flow_app(loaded(&narrowed), log);
+    select_code(&mut app, "P3-GATE");
+    app.handle_key(key('X'));
+    assert!(app.pending.is_none());
+    assert!(app.status.as_deref().unwrap_or("").contains("not allowed"), "{:?}", app.status);
+    assert!(!marker.exists());
 }
