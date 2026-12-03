@@ -23,11 +23,13 @@ branches:
         required_approving_review_count: 0
         dismiss_stale_reviews: true
       # Check names are "<caller job id> / <job id in the reusable workflow>", as GitHub reports them.
-      # Add the repo's own build check here too, e.g. "build / build".
+      # Build check: the ci.yml matrix job "build" reports one name per OS; PRs to main run ubuntu only.
       # An empty list means no check blocks the merge.
       required_status_checks:
         strict: true
         contexts:
+          - "build (ubuntu-latest)"
+          - "cargo-deny"
           - "secrets / gitleaks"
           - "secrets / trufflehog"
           - "drift / drift"
