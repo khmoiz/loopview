@@ -200,7 +200,9 @@ Each action table takes these keys:
 
 Before a run, loopview shows the exact argv and the cost. Enter runs the action. Any other key cancels. If the action needs a typed card code, the code must match before Enter runs.
 
-The command gets no input, and its output is not shown. Each run adds one line to `~/.local/state/loopview/actions.log` (or `LOOPVIEW_ACTIONS_LOG`): the time, the card, the action, the argv and the result. The log never holds command output.
+The command gets no input, and its output is not shown. Each run adds one line to the actions log (path order below): the time, the card, the action, the argv and the result. The log never holds command output.
+
+Log path order: `LOOPVIEW_ACTIONS_LOG` (a full file path), else `$XDG_STATE_HOME/loopview/actions.log` when `XDG_STATE_HOME` is set and absolute, else `~/.local/state/loopview/actions.log`.
 
 A config that does not parse turns all actions off, and the screen shows the reason. A missing file means no actions.
 
@@ -297,7 +299,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-190 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells. They cover every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
+The tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells. They cover every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
 
 To rebuild the recording, install [VHS](https://github.com/charmbracelet/vhs) and run `cargo build --release && vhs demo.tape`.
 

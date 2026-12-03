@@ -95,9 +95,15 @@ pub fn config_path() -> PathBuf {
     std::env::var_os(ENV_CONFIG).map(PathBuf::from).unwrap_or_else(|| home().join(".config/loopview/actions.toml"))
 }
 
-/// `$ENV_LOG`, else `~/.local/state/loopview/actions.log`.
+/// `$ENV_LOG`, else `$XDG_STATE_HOME/loopview/actions.log` when that is absolute, else `~/.local/state/loopview/actions.log`.
 pub fn log_path() -> PathBuf {
-    std::env::var_os(ENV_LOG).map(PathBuf::from).unwrap_or_else(|| home().join(".local/state/loopview/actions.log"))
+    if let Some(path) = std::env::var_os(ENV_LOG) {
+        return PathBuf::from(path);
+    }
+    match std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
+        Some(state) => state.join("loopview/actions.log"),
+        None => home().join(".local/state/loopview/actions.log"),
+    }
 }
 
 fn home() -> PathBuf {

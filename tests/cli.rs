@@ -10,6 +10,7 @@ const NO_ACTIONS_CONFIG: &str = "tests/fixtures/no_such_actions.toml";
 fn bin() -> Command {
     let mut cmd = Command::new(BIN);
     cmd.env("LOOPVIEW_ACTIONS_CONFIG", NO_ACTIONS_CONFIG);
+    cmd.env("LOOPVIEW_ACTIONS_LOG", concat!(env!("CARGO_TARGET_TMPDIR"), "/cli-actions.log"));
     cmd
 }
 const GOOD: &str = "tests/fixtures/metrics_good.json";
