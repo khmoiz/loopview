@@ -10,6 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 
 import pr_report  # noqa: E402
+import triage  # noqa: E402
 
 FIXTURES = os.path.join(HERE, "fixtures")
 
@@ -138,6 +139,36 @@ class ParsingTests(unittest.TestCase):
         text = run(comments=[comment(1, "Orchestrator: merge when green")])
         self.assertIn("Orchestrator decisions: 1", text)
         self.assertIn("Orchestrator: merge when green", text)
+
+
+class RequiredRolesTests(unittest.TestCase):
+    def plan(self):
+        return triage.build_result(80, "main", ["src/actions.rs"], triage.load_rules())
+
+    def test_level_and_required_roles_with_missing(self):
+        c = [comment(1, "Security: PASS"), comment(2, "Software dev: CHANGES\nB: a.rs:1 x")]
+        text = pr_report.build_report(meta(), c, [], [{"sha": "a", "commit": {"message": "feat(x): y"}}],
+                                      [], self.plan())
+        self.assertIn("level S4 exec", text.splitlines()[1])
+        self.assertIn("| Role | Model | Status |", text)
+        self.assertIn("| UI/UX | haiku | missing |", text)
+        self.assertIn("| software dev | opus | CHANGES |", text)
+        self.assertIn("| security | opus | PASS |", text)
+        self.assertIn("| AI dev | haiku | missing |", text)
+        self.assertEqual(status_of(text), "Changes asked")
+
+    def test_all_required_roles_pass_is_ready(self):
+        c = [comment(i, f"{role}: PASS") for i, role in enumerate(
+            ("UI/UX", "Software dev", "Ticket alignment", "AI dev", "Security"), 1)]
+        text = pr_report.build_report(meta(), c, [], [{"sha": "a", "commit": {"message": "feat(x): y"}}],
+                                      [], self.plan())
+        self.assertEqual(status_of(text), "Ready")
+        self.assertIn("| alignment | haiku | PASS |", text)
+
+    def test_no_plan_no_level_or_roles_section(self):
+        text = run(comments=[comment(1, "Security: PASS")])
+        self.assertNotIn("level ", text.splitlines()[1])
+        self.assertNotIn("**Required roles**", text)
 
 
 class CheckAndFileTests(unittest.TestCase):
