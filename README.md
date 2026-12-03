@@ -49,7 +49,7 @@ Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, 
 
 No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits, and `loopview --demo --json` prints the flow data as one JSON object.
 
-CI builds and tests each change on Linux, macOS and Windows for PRs into `main` and pushes to `main`, and on Linux only for PRs into `dev`.
+CI builds and tests each change on Linux, macOS and Windows for PRs into `main` and pushes to `main`, and on Linux only for PRs into and pushes to `dev`.
 
 ## What it is for
 
@@ -268,7 +268,7 @@ Since the split into its own repo, each change follows one path:
 
 1. A GitHub issue with the goal, the scope and the acceptance checks.
 2. A worker model builds it on its own branch and opens a pull request with the real check output.
-3. CI runs format, lint and tests on Linux, macOS and Windows for release PRs, and on Linux only for PRs into `dev`.
+3. CI runs format, lint and tests on Linux, macOS and Windows for release PRs, and on Linux only for PRs into and pushes to `dev`.
 4. Five reviewer models read the pull request, one role each: security, UI, AI-written-code smells, software design, and fit to the issue. Each posts one comment that ends in PASS or CHANGES.
 5. It merges only when CI and all five say PASS. A CHANGES verdict goes back to the worker on the same branch.
 
