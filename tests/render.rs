@@ -1688,3 +1688,51 @@ fn a_stage_list_longer_than_16_is_cut_and_the_page_renders_fast() {
     assert!(started.elapsed().as_secs() < 5, "the Flow page took {:?}", started.elapsed());
     row_with(&rows, &["ALPHA-3"]);
 }
+
+// ---- Round-1 blockers on PR #9: unmatched stages, advisor with a list, six stages at two sizes ----
+
+/// A flow file with the given `stages` JSON and card objects (invented data).
+fn stages_flow(stages: &str, cards: &str) -> String {
+    format!(
+        r#"{{"format":2,"board":"forge","generated":"2026-11-16T10:00:00-05:00","stages":{stages},"cards":[{cards}],"side":{{}}}}"#
+    )
+}
+
+const DONE_CARD_NO_DONE_STAGE: &str = r#"{"card":"t_d1","code":"ALPHA-9","group":"ALPHA","title":"[dev] invented done card","state":"done","wire_stage":"done","stage":"done","status":"done","in_stage_minutes":3,"parents":[],"profile":"worker-haiku","served_model":"claude-haiku-5-5"}"#;
+
+#[test]
+fn done_card_whose_list_has_no_done_goes_to_the_first_column_with_a_mark() {
+    let app = app_with_flow(&stages_flow(r#"["queued","plan","build","review"]"#, DONE_CARD_NO_DONE_STAGE));
+    let rows = page(&app, 130, 40);
+    let names = rows[row_with(&rows, &["queued", "plan", "build", "review"])].clone();
+    let lane = rows[row_with(&rows, &["ALPHA", "[✓ 1 done]"])].clone();
+    let chip = at(&lane, "[✓ 1 done]");
+    assert!(chip < at(&names, "plan"), "done card must sit in the first column\n{names}\n{lane}");
+}
+
+#[test]
+fn advisor_card_with_a_stages_list_has_no_column_and_its_detour_is_drawn() {
+    let advisor = r#"{"card":"t_v1","code":"P3-FLOW-DESIGN","group":"P3","title":"[dev] invented advisor run","state":"run","wire_stage":"advisor","stage":"advisor","status":"running","detour_from":"executor","in_stage_minutes":3,"parents":[],"profile":"reviewer-fable","served_model":"claude-fable-5-2"}"#;
+    let app = app_with_flow(&stages_flow(r#"["queued","plan","executor","reviewer","done"]"#, advisor));
+    let rows = page(&app, 130, 40);
+    let names = rows[row_with(&rows, &["queued", "plan", "executor", "reviewer", "done"])].clone();
+    let detour = rows[row_with(&rows, &["↺ advisor detour: ▶ P3-FLOW-DESIGN"])].clone();
+    assert_eq!(detour.find('↺').map(|b| detour[..b].chars().count()), Some(at(&names, "executor")), "{detour}");
+    let wire_rows: Vec<&String> = rows.iter().filter(|r| r.starts_with(" P3 ")).collect();
+    assert!(
+        !wire_rows.iter().any(|r| r.contains("P3-FLOW-DESIGN") && !r.contains("↺")),
+        "advisor card must not sit in a column\n{}",
+        rows.join("\n")
+    );
+}
+
+#[test]
+fn six_stage_file_draws_its_own_columns_at_80x24_and_130x40() {
+    for (w, h) in [(80u16, 24u16), (130, 40)] {
+        let rows = page(&app_with_flow(SIX_STAGE), w, h);
+        let names = &rows[row_with(&rows, &["queued", "plan", "build", "test", "review", "done"])];
+        assert!(!names.contains("executor") && !names.contains("reviewer"), "{w}x{h}\n{names}");
+        assert!(at(names, "queued") < at(names, "plan") && at(names, "plan") < at(names, "build"), "{names}");
+        assert!(at(names, "build") < at(names, "test") && at(names, "test") < at(names, "review"), "{names}");
+    }
+}

@@ -1295,7 +1295,8 @@ fn stage_names(flow: &Flow) -> Vec<String> {
 
 /// Where a card's chip sits, as an index into the columns. Queued cards (and cards paused in the queue) are always
 /// in queued, so a running chip never holds them. A running card sits at its real stage. An owner pause sits where
-/// it stopped. A wire stage the list does not name falls back to the first column. Advisor cards are detours, so
+/// it stopped. A wire stage the list does not name falls back to the first column, and so does a done card when the
+/// list has no `done`. Advisor cards are detours, so
 /// they have no column (None). `worker` reads as `executor` only when the file has no `stages`.
 fn col_of(c: &FlowCard, names: &[String], custom: bool) -> Option<usize> {
     let wire = match c.wire_stage.as_str() {
@@ -1303,7 +1304,7 @@ fn col_of(c: &FlowCard, names: &[String], custom: bool) -> Option<usize> {
         other => other,
     };
     match (c.state.as_str(), wire) {
-        ("done", _) | (_, "done") => Some(data::stage_index(names, "done").unwrap_or(names.len() - 1)),
+        ("done", _) | (_, "done") => Some(data::stage_index(names, "done").unwrap_or(0)),
         ("queued", _) => Some(data::stage_index(names, "queued").unwrap_or(0)),
         (_, "advisor") => None,
         (_, wire) => Some(data::stage_index(names, wire).unwrap_or(0)),
