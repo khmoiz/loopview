@@ -87,7 +87,12 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
     } else {
         keys.clone()
     };
-    let foot_text = footer_text(app.status.as_deref(), &hinted, &keys, foot.width as usize);
+    // A run's own status (running or its result) keeps its full text and the core keys. Cutting it made `nudge…`.
+    let run_status = app.status.as_deref().filter(|s| app.runs.values().any(|v| v == s));
+    let foot_text = match run_status {
+        Some(s) if format!("{s} · {CORE_KEYS}").chars().count() <= foot.width as usize => format!("{s} · {CORE_KEYS}"),
+        _ => footer_text(app.status.as_deref(), &hinted, &keys, foot.width as usize),
+    };
     f.render_widget(Paragraph::new(Span::styled(foot_text, t.dim())), foot);
     if let Some(pending) = &app.pending {
         confirm(f, body, pending, t);
