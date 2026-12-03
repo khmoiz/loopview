@@ -278,9 +278,9 @@ pub fn profile_label(metrics: &Metrics, name: &str, max: usize) -> String {
     }
     let fixed = name.chars().count() + role.chars().count() + 6; // two " · " separators
     if max > fixed {
-        format!("{name} · {role} · {}", clip(&model, max - fixed))
+        format!("{name} · {role} · {}", clip_words(&model, max - fixed))
     } else {
-        clip(&format!("{name} · {role}"), max)
+        clip_words(&format!("{name} · {role}"), max)
     }
 }
 
@@ -918,6 +918,24 @@ fn schema_faults(s: &Value) -> String {
     }
 }
 
+/// A cause name under its bar: the whole name when it fits, else a short form, else a word-cut.
+/// A single word is never cut mid-word (`execut…`): `executor` shows as `exec`.
+fn cause_label(name: &str, w: usize) -> String {
+    if name.chars().count() <= w {
+        return name.to_string();
+    }
+    let short = match name {
+        "executor" => "exec",
+        "orchestrator" => "orch",
+        other => other,
+    };
+    if short.chars().count() <= w {
+        short.to_string()
+    } else {
+        clip_words(name, w)
+    }
+}
+
 fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.cards.is_empty() && app.metrics.system.is_null() {
         return no_data(f, area, NO_METRICS, t);
@@ -932,7 +950,7 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .metrics
         .causes
         .iter()
-        .filter_map(|(name, v)| v.map(|n| Bar::default().value(n).label(Line::from(clip(name, bar_w)))))
+        .filter_map(|(name, v)| v.map(|n| Bar::default().value(n).label(Line::from(cause_label(name, bar_w)))))
         .collect();
     if bars.is_empty() {
         no_data(f, causes_body, "No data. Causes are not in the metrics file.", t);
@@ -1607,13 +1625,17 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
             name => format!("{grp} = {name}"),
         })
         .collect();
-    let mut lg = vec![Span::styled(format!(" lanes: {}", legend.join(" · ")), t.dim())];
+    let lanes = format!(" lanes: {}", legend.join(" · "));
+    let mut lg = vec![Span::styled(lanes.clone(), t.dim())];
     if band != Band::Compact {
+        // The owner key takes "      " and "◆" first. The long form only when it fits whole, else the short one, cut at a word.
+        let used = lanes.chars().count() + 7;
+        let long = " owner queue = waits on you, shown where it stopped";
+        let short = " owner queue = waits on you";
+        let text = if used + long.chars().count() <= w { long } else { short };
         lg.push(Span::styled("      ", t.dim()));
         lg.push(Span::styled("◆", paint(t, OWNER_C)));
-        let text =
-            if w < 120 { " owner queue = waits on you" } else { " owner queue = waits on you, shown where it stopped" };
-        lg.push(Span::styled(text, t.dim()));
+        lg.push(Span::styled(clip_words(text, w.saturating_sub(used)), t.dim()));
     }
     out.push(Line::from(lg));
     out.push(needs_line(cards, band == Band::Compact, t));

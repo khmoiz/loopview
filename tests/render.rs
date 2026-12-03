@@ -1828,13 +1828,35 @@ fn failures_chart_labels_are_whole_at_120_columns() {
 }
 
 #[test]
-fn failures_chart_labels_end_in_an_ellipsis_at_80_columns() {
+fn failures_chart_labels_are_whole_or_short_at_80_columns() {
     let mut app = flow_app();
     app.handle_key(key('5'));
     let rows = page(&app, 80, 24);
-    let r = &rows[row_with(&rows, &["…", "unknown"])];
-    assert!(!r.contains("orchestrat "), "{r}");
-    assert!(!r.contains("orchestrat\u{0}"), "{r}");
+    let r = &rows[row_with(&rows, &["exec", "orch", "unknown"])];
+    assert!(!r.contains("execut") && !r.contains("orches"), "{r}");
+}
+
+#[test]
+fn roles_cfg_suffix_is_cut_at_a_word_at_80_and_whole_at_120() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('4'));
+    let narrow = page(&app, 80, 24);
+    let r = &narrow[row_with(&narrow, &["worker-alpha"])];
+    assert!(r.contains("worker-alpha · worker · claude-haiku-5-5"), "{r}");
+    assert!(!r.contains("(cf…"), "{r}");
+    let wide = page(&app, 120, 34);
+    row_with(&wide, &["worker-alpha · worker · claude-haiku-5-5 (cfg: auto (set per chat))"]);
+}
+
+#[test]
+fn owner_queue_legend_is_whole_at_80_and_120_columns() {
+    let app = flow_app();
+    let narrow = page(&app, 80, 24);
+    let r = &narrow[row_with(&narrow, &["owner queue"])];
+    assert!(!r.contains("…") || r.contains("waits on you…"), "{r}");
+    let wide = page(&app, 120, 34);
+    let r = &wide[row_with(&wide, &["owner queue"])];
+    assert!(r.contains("waits on you") && !r.ends_with("…") && !r.contains("sto…"), "{r}");
 }
 
 #[test]
