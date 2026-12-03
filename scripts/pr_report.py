@@ -17,6 +17,8 @@ Parsing rules (heuristics, documented so reviewers can check them):
   contains `fixed in`, or that names the blocker's `file:line` and contains
   `fixed in`. A later PASS from the same role clears all of its blockers.
 - Round = number of verdicts by one role; the cap is ROUND_CAP.
+- Required roles and the level come from triage.py for the PR's files. A required
+  role with no verdict is `missing`, and the status stays `Waiting on review`.
 """
 
 import argparse
@@ -140,8 +142,18 @@ def open_blockers(blockers, later_lines):
     return still_open
 
 
-def summarise(meta, comments, files, commits, checks):
-    """Turn raw API data into a plain dict the renderer uses."""
+def required_rows(plan, roles):
+    """One row per required role: the model, and PASS / CHANGES / missing from its latest verdict."""
+    rows = []
+    for role in plan["reviewers"]:
+        found = next((r for r in roles if role.casefold() in r["role"].casefold()), None)
+        rows.append({"role": role, "model": plan["models"][role],
+                     "status": found["verdict"] if found else "missing"})
+    return rows
+
+
+def summarise(meta, comments, files, commits, checks, plan=None):
+    """Turn raw API data into a plain dict the renderer uses. `plan` is a triage result."""
     humans = [c for c in comments if not is_bot(c) and MARKER not in (c.get("body") or "")]
 
     verdicts = {}       # role -> list of verdict dicts, oldest first
@@ -210,6 +222,8 @@ def summarise(meta, comments, files, commits, checks):
     max_round = max((r["round"] for r in roles), default=0)
     failed = [c for c in check_rows if c["state"] in FAILED_CONCLUSIONS]
     pending = [c for c in check_rows if c["state"] == "pending"]
+    required = required_rows(plan, roles) if plan else []
+    missing = [r for r in required if r["status"] == "missing"]
 
     if max_round > ROUND_CAP:
         status = "Round cap reached"
@@ -217,7 +231,7 @@ def summarise(meta, comments, files, commits, checks):
         status = "Changes asked"
     elif pending:
         status = "Waiting on CI"
-    elif not roles:
+    elif not roles or missing:
         status = "Waiting on review"
     elif any(r["changes_asked"] for r in roles):
         status = "Waiting on re-review"
@@ -230,6 +244,9 @@ def summarise(meta, comments, files, commits, checks):
         "base": meta["base"]["ref"],
         "head": meta["head"]["sha"][:7],
         "closes": closes.group(1) if closes else None,
+        "level": plan["level"] if plan else None,
+        "level_name": plan["name"] if plan else None,
+        "required": required,
         "status": status,
         "max_round": max_round,
         "roles": roles,
@@ -251,11 +268,17 @@ def render(s):
         extra.append(f"closes #{s['closes']}")
     extra.append(f"base `{s['base']}`")
     extra.append(f"head `{s['head']}`")
+    if s["level"]:
+        extra.insert(0, f"level {s['level']} {s['level_name']}")
     out.append(f"**Status: {s['status']}** (PR #{s['number']}, {', '.join(extra)})")
     if s["bad_titles"]:
         out.append("")
         out.append(f"Commit titles not Conventional: {len(s['bad_titles'])}")
         out.extend(f"- {quote(t)}" for t in s["bad_titles"])
+
+    if s["required"]:
+        out += ["", "**Required roles**", "", "| Role | Model | Status |", "|---|---|---|"]
+        out += [f"| {quote(r['role'])} | {r['model']} | {r['status']} |" for r in s["required"]]
 
     out += ["", "**Reviewers**", "", "| Role | Latest | Round | Comment |", "|---|---|---|---|"]
     if s["roles"]:
@@ -300,8 +323,8 @@ def render(s):
     return body
 
 
-def build_report(meta, comments, files, commits, checks):
-    return render(summarise(meta, comments, files, commits, checks))
+def build_report(meta, comments, files, commits, checks, plan=None):
+    return render(summarise(meta, comments, files, commits, checks, plan))
 
 
 # ---------- posting ----------
@@ -346,8 +369,11 @@ def main(argv=None):
         ap.error("--repo must be OWNER/NAME")
     try:
         data = fetch(args.repo, args.pr)
+        import triage  # lazy: triage imports this module
+        plan = triage.build_result(args.pr, data["meta"]["base"]["ref"],
+                                   triage.changed_paths(data["files"]), triage.load_rules())
         body = build_report(data["meta"], data["comments"], data["files"],
-                            data["commits"], data["checks"])
+                            data["commits"], data["checks"], plan)
         print(body)
         if args.post:
             action = post(args.repo, args.pr, body, data["comments"])
