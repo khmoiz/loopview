@@ -1315,9 +1315,10 @@ fn col_of(c: &FlowCard, names: &[String], custom: bool) -> Option<usize> {
 /// A file's own names are shown in full; the wire cuts them to the column.
 fn col_label(name: &str, custom: bool, band: Band) -> String {
     let short = match (name, custom || band != Band::Compact) {
+        ("plan", true) if !custom => "▼ plan",
         (_, true) => name,
         ("queued", false) => "q",
-        ("plan", false) => "pl",
+        ("plan", false) => "▼ pl",
         ("executor", false) => "exe",
         ("reviewer", false) => "rev",
         ("done", false) => "✓",

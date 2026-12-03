@@ -166,6 +166,19 @@ fn q_and_esc_quit_and_question_mark_shows_keys() {
     assert!(app.quit);
 }
 
+#[test]
+fn a_key_that_ends_the_splash_changes_no_state_unless_it_quits() {
+    let mut app = app_from(GOOD);
+    let (page, sel, text, help) = (app.page, app.selected(), app.text.clone(), app.show_help);
+    app.splash_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.splash_key(key('2'));
+    app.splash_key(key('?'));
+    assert!(!app.quit);
+    assert_eq!((app.page, app.selected(), app.text.clone(), app.show_help), (page, sel, text, help));
+    app.splash_key(key('q'));
+    assert!(app.quit, "q quits at once");
+}
+
 fn rows(app: &App, theme: &Theme, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
     term.draw(|f| ui::draw(f, app, theme)).unwrap();
@@ -1762,4 +1775,12 @@ fn unmatched_wire_keeps_the_question_mark_after_a_cut_name() {
     let (r80, r130) = (table(&w80), table(&w130));
     assert!(r80.contains("triage ?"), "80x24 must cut the name and keep the mark\n{r80}");
     assert!(r130.contains("triage ?"), "130x40 must cut the name and keep the mark\n{r130}");
+}
+
+#[test]
+fn flow_plan_header_reads_down_arrow_plan_at_80_columns() {
+    let rows = page(&flow_app(), 80, 40);
+    row_with(&rows, &["▼ pl"]);
+    let marks: usize = rows.iter().map(|r| r.matches('▼').count()).sum();
+    assert_eq!(marks, 1, "▼ is only the plan mark:\n{}", rows.join("\n"));
 }
