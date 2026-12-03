@@ -148,6 +148,8 @@ fn no_data(f: &mut Frame, area: Rect, msg: &str, t: &Theme) {
 
 /// A section: a rule with a title, then the body. Returns the body area.
 fn section(f: &mut Frame, area: Rect, title: &str, t: &Theme) -> Rect {
+    // The title keeps the two spaces around it; a long title ends in `…` after a whole word.
+    let title = clip_words(title, (area.width as usize).saturating_sub(2));
     let block = Block::default()
         .borders(Borders::TOP)
         .border_style(t.line())
@@ -978,7 +980,9 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Line::from(format!("Done without ack {}", value_text(app.metrics.done_without_ack()))),
         Line::from(format!("Escalated cards  {escalated}")),
     ];
-    lines.extend(app.metrics.notes.iter().map(|n| Line::styled(format!("Note: {n}"), t.dim())));
+    // A note wider than the panel ends in `…` after a whole word, not cut mid-word.
+    let note_w = audit_body.width as usize;
+    lines.extend(app.metrics.notes.iter().map(|n| Line::styled(clip_words(&format!("Note: {n}"), note_w), t.dim())));
     f.render_widget(Paragraph::new(lines).style(t.text()), audit_body);
     let find_body = section(f, bottom, "Findings (Enter opens the card)", t);
     // The worker gets what the State, Card and Finding columns and their gaps (42 + 3) leave.
@@ -1217,7 +1221,8 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 fill_body,
                 &["Platform", "Records", "Errors", "Error rate"],
                 rows,
-                vec![Constraint::Min(14), Constraint::Length(9), Constraint::Length(8), Constraint::Length(11)],
+                // 36 columns with the gaps: fits a half-width panel at 80 columns.
+                vec![Constraint::Min(10), Constraint::Length(7), Constraint::Length(6), Constraint::Length(10)],
                 None,
                 t,
             );
@@ -1238,12 +1243,13 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 apply_body,
                 &["Platform", "Applied", "Blocked", "Pending", "Steps"],
                 rows,
+                // 40 columns with the gaps: fits a half-width panel at 80 columns.
                 vec![
-                    Constraint::Min(14),
-                    Constraint::Length(9),
-                    Constraint::Length(9),
-                    Constraint::Length(9),
+                    Constraint::Min(10),
                     Constraint::Length(7),
+                    Constraint::Length(7),
+                    Constraint::Length(7),
+                    Constraint::Length(5),
                 ],
                 None,
                 t,
@@ -2611,6 +2617,25 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let [table_area, legend_area] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(body);
     // At 80 columns Cache write and Per run are dropped; the other columns stay.
     let wide = body.width >= 110;
+    let mut head = vec!["Model", "Runs", "Fresh"];
+    let mut widths = vec![Constraint::Length(18), Constraint::Length(5), Constraint::Length(7)];
+    if wide {
+        head.push("Cache write");
+        widths.push(Constraint::Length(11));
+    }
+    head.extend(["Cache read", "Out", "Hit %"]);
+    widths.extend([Constraint::Length(10), Constraint::Length(7), Constraint::Length(7)]);
+    if wide {
+        head.push("Per run");
+        widths.push(Constraint::Length(7));
+    }
+    head.push("Est. $");
+    widths.push(Constraint::Length(7));
+    head.push("Flags");
+    widths.push(Constraint::Min(10));
+    // The Flags column gets what the fixed columns and their gaps leave; a flag list cut there ends in `…`.
+    let fixed: usize = widths.iter().map(|c| if let Constraint::Length(n) = c { usize::from(*n) } else { 0 }).sum();
+    let flags_w = (table_area.width as usize).saturating_sub(fixed + widths.len() - 1).max(1);
     let rows = app
         .metrics
         .models
@@ -2628,26 +2653,10 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 cells.push(tokens_mean(m.tokens_per_run));
             }
             cells.push(cost(m.est_cost_usd));
-            cells.push(flags);
+            cells.push(clip_words(&flags, flags_w));
             row(cells)
         })
         .collect();
-    let mut head = vec!["Model", "Runs", "Fresh"];
-    let mut widths = vec![Constraint::Length(18), Constraint::Length(5), Constraint::Length(7)];
-    if wide {
-        head.push("Cache write");
-        widths.push(Constraint::Length(11));
-    }
-    head.extend(["Cache read", "Out", "Hit %"]);
-    widths.extend([Constraint::Length(10), Constraint::Length(7), Constraint::Length(7)]);
-    if wide {
-        head.push("Per run");
-        widths.push(Constraint::Length(7));
-    }
-    head.push("Est. $");
-    widths.push(Constraint::Length(7));
-    head.push("Flags");
-    widths.push(Constraint::Min(10));
     table(f, table_area, &head, rows, widths, None, t);
     f.render_widget(
         Paragraph::new(Line::styled(
@@ -2683,4 +2692,52 @@ fn help(f: &mut Frame, area: Rect, t: &Theme) {
         .title(Line::styled(" Keys ", t.dim()))
         .style(Style::default());
     f.render_widget(Paragraph::new(body).block(block), rect);
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+    use crate::app::Page;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn screen(page: Page, w: u16, h: u16) -> Vec<String> {
+        let metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
+        app.page = page;
+        let mut term = Terminal::new(TestBackend::new(w, h)).expect("terminal");
+        let theme = Theme::new(false, false);
+        term.draw(|f| draw(f, &app, &theme)).expect("draw");
+        let buf = term.backend().buffer().clone();
+        (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect()
+    }
+
+    #[test]
+    fn fails_note_is_clipped_with_ellipsis_at_80x24() {
+        let rows = screen(Page::Failures, 80, 24);
+        let note = rows.iter().find(|r| r.contains("Note:")).expect("note row shown");
+        assert!(note.trim_end().ends_with('…'), "note cut without ellipsis: {note:?}");
+        assert!(!note.contains("made up."), "full note should not fit at 80 columns: {note:?}");
+    }
+
+    #[test]
+    fn tokens_titles_and_fill_headers_are_not_cut_mid_word_at_80x24() {
+        let tokens = screen(Page::Tokens, 80, 24);
+        for title in ["Top 10 cards by tokens", "Top 10 jobs by tokens"] {
+            let row = tokens.iter().find(|r| r.contains(title)).expect("title row");
+            assert!(row.trim_end().contains('…'), "title cut without ellipsis: {row:?}");
+        }
+        let apps = screen(Page::Applications, 80, 24);
+        assert!(apps.iter().any(|r| r.contains("Error rate")), "Error rate header whole");
+        assert!(apps.iter().any(|r| r.contains("Pending")), "Pending header whole");
+        assert!(!apps.iter().any(|r| r.contains("Error ra ") || r.contains("Pendin ")), "header cut");
+    }
+
+    #[test]
+    fn model_flags_are_clipped_with_ellipsis_at_80x24() {
+        let rows = screen(Page::Models, 80, 24);
+        let line = rows.iter().find(|r| r.contains("claude-sonnet-5-5")).expect("model row");
+        assert!(line.trim_end().ends_with('…'), "flags cut without ellipsis: {line:?}");
+        assert!(!line.contains("fallback fro "), "flags cut mid-word: {line:?}");
+    }
 }
