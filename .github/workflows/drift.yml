@@ -1,0 +1,18 @@
+# Caller of the software-factory baseline, pinned to v0.3.1.
+name: drift
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    permissions:
+      contents: read
+    uses: khmoiz/software-factory/.github/workflows/reusable-drift.yml@edc2cb8ef28ef0d5724fac7e3607f29eac844b86  # v0.3.1
+    with:
+      check_settings: true  # adopt.py sets false for private repos: the free plan has no branch protection there
