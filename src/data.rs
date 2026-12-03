@@ -40,6 +40,15 @@ impl State {
         }
     }
 
+    /// How bad a state is for overall health: red 2, amber 1, otherwise 0.
+    pub fn severity(self) -> u8 {
+        match self {
+            State::Red => 2,
+            State::Amber => 1,
+            State::Green | State::Unknown => 0,
+        }
+    }
+
     /// Lower ranks first. Unknown ranks as amber.
     pub fn rank(self) -> u8 {
         match self {
@@ -790,6 +799,25 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// The Flow header's health: the flow file's `health` when it is at least as bad as the metrics overall, else
+/// the metrics overall with the cause of its first metric in that state. Returns (state word, cause).
+pub fn worst_health(file: Option<&(String, String)>, m: &Metrics) -> (String, String) {
+    let worst = m.overall;
+    if let Some((s, c)) = file {
+        if State::parse(s).severity() >= worst.severity() {
+            return (s.clone(), c.clone());
+        }
+    }
+    let cause = m
+        .metrics
+        .iter()
+        .find(|x| x.state == worst)
+        .or_else(|| m.metrics.iter().find(|x| x.state != State::Green))
+        .map(|x| format!("{} {}", x.name.replace('_', " "), x.value.map_or(String::new(), |v| v.to_string())))
+        .unwrap_or_default();
+    (worst.word().to_string(), cause.trim().to_string())
+}
+
 pub fn parse(input: &str) -> Result<Metrics, String> {
     let root: Value = serde_json::from_str(input).map_err(|e| format!("not valid JSON ({e})"))?;
     if !root.is_object() {
@@ -834,6 +862,13 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
             heavy: c.get("heavy").and_then(Value::as_bool),
         });
     }
+    // Overall is the worst of the file's value and every metric state, so a red metric is never hidden.
+    let mut overall_state = State::parse(&overall);
+    for m in &metrics {
+        if m.state.severity() > overall_state.severity() {
+            overall_state = m.state;
+        }
+    }
     let causes_obj = root.get("causes");
     let causes = ["executor", "orchestrator", "spec", "unknown"]
         .into_iter()
@@ -844,7 +879,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
         generated: text(&root, "generated").or_else(|| text(health, "generated")).unwrap_or_default(),
         generated_epoch: text(&root, "generated").and_then(|g| parse_iso(&g)),
         scope: text(&root, "scope"),
-        overall: State::parse(&overall),
+        overall: overall_state,
         metrics,
         thresholds,
         system: root.get("system").cloned().unwrap_or(Value::Null),
