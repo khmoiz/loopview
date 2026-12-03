@@ -127,3 +127,20 @@ fn demo_deletes_its_temp_folder_at_exit() {
     let left: Vec<_> = left.filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[test]
+fn a_usage_error_prints_no_help_text_even_with_a_help_flag_after() {
+    // clap decides: --help after -- is a positional, and --bogus is an unknown flag. Both exit 2 and print to stderr.
+    for args in [&["--", "--help"][..], &["--bogus", "--help"][..]] {
+        let out = Command::new(BIN).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn short_help_and_version_flags_combine() {
+    let out = Command::new(BIN).arg("-hV").output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8(out.stdout).unwrap().contains("Usage"));
+}

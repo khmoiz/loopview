@@ -1,3 +1,5 @@
+![loopview logo: a silver loop with four stages, plan, run, review, rework, around the word loopview](docs/brand/logo.png)
+
 # loopview
 
 [![ci](https://github.com/khmoiz/loopview/actions/workflows/ci.yml/badge.svg)](https://github.com/khmoiz/loopview/actions/workflows/ci.yml)
@@ -20,6 +22,8 @@ loopview --demo
 
 `--demo` needs no data files. It writes three small JSON files to a new folder in your temp directory, opens them, and deletes the folder at exit. Press `?` for the keys and `q` to quit.
 
+In a terminal, `loopview --help` and `loopview --version` print the banner above their text. The dashboard shows the banner for one second when it opens. Any key ends it. Setting `NO_COLOR` to a non-empty value gives the plain banner.
+
 To run from a clone instead:
 
 ```sh
@@ -36,7 +40,7 @@ cargo run --release -- --demo
 | Linux | any terminal with UTF-8 | `cargo` needs a C linker: `sudo apt install build-essential` on Debian and Ubuntu. |
 | Windows | Windows Terminal | Use Windows Terminal, not the old console: the screen uses box-drawing and symbol characters. Install Rust with `rustup-init.exe`. |
 
-Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour entry otherwise. Set `NO_COLOR=1` to remove colour; every state also has a symbol and a word, so nothing is lost.
+Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour entry otherwise. Set `NO_COLOR` to a non-empty value to remove colour; every state also has a symbol and a word, so nothing is lost.
 
 No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits, and `loopview --demo --json` prints the flow data as one JSON object.
 
@@ -233,7 +237,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-184 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells: every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
+190 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells: every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
 
 To rebuild the recording, install [VHS](https://github.com/charmbracelet/vhs) and run `cargo build --release && vhs demo.tape`.
 

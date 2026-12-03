@@ -449,6 +449,18 @@ impl App {
         self.sel[self.page.index()] = (cur + delta).clamp(0, len as i32 - 1) as usize;
     }
 
+    /// The key that ends the splash. It is consumed: only a quit key reaches the app (q, or Esc when nothing is open).
+    pub fn splash_key(&mut self, key: KeyEvent) {
+        let quits = match key.code {
+            KeyCode::Char('q') => true,
+            KeyCode::Esc => !self.show_help && self.text.is_empty(),
+            _ => false,
+        };
+        if quits {
+            self.quit = true;
+        }
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('q') => self.quit = true,

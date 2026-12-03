@@ -166,6 +166,19 @@ fn q_and_esc_quit_and_question_mark_shows_keys() {
     assert!(app.quit);
 }
 
+#[test]
+fn a_key_that_ends_the_splash_changes_no_state_unless_it_quits() {
+    let mut app = app_from(GOOD);
+    let (page, sel, text, help) = (app.page, app.selected(), app.text.clone(), app.show_help);
+    app.splash_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.splash_key(key('2'));
+    app.splash_key(key('?'));
+    assert!(!app.quit);
+    assert_eq!((app.page, app.selected(), app.text.clone(), app.show_help), (page, sel, text, help));
+    app.splash_key(key('q'));
+    assert!(app.quit, "q quits at once");
+}
+
 fn rows(app: &App, theme: &Theme, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
     term.draw(|f| ui::draw(f, app, theme)).unwrap();
@@ -1550,4 +1563,12 @@ fn shared_legend_has_its_own_row_at_130x40() {
     let rows = page(&window3_app(), 130, 40);
     let leg = rows.iter().find(|r| r.contains("█ value")).expect("no legend row");
     assert!(!leg.contains("oldest") && !leg.contains('╌'), "the legend shares a row with a chart footer:\n{leg}");
+}
+
+#[test]
+fn flow_plan_header_reads_down_arrow_plan_at_80_columns() {
+    let rows = page(&flow_app(), 80, 40);
+    row_with(&rows, &["▼ pl"]);
+    let marks: usize = rows.iter().map(|r| r.matches('▼').count()).sum();
+    assert_eq!(marks, 1, "▼ is only the plan mark:\n{}", rows.join("\n"));
 }

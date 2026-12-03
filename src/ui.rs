@@ -1320,8 +1320,8 @@ fn col_label(c: Col, band: Band) -> &'static str {
     match (c, band == Band::Compact) {
         (Col::Queued, false) => "queued",
         (Col::Queued, true) => "q",
-        (Col::Plan, false) => "plan",
-        (Col::Plan, true) => "pl",
+        (Col::Plan, false) => "▼ plan",
+        (Col::Plan, true) => "▼ pl",
         (Col::Executor, false) => "executor",
         (Col::Executor, true) => "exe",
         (Col::Reviewer, false) => "reviewer",
