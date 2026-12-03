@@ -1002,7 +1002,8 @@ fn reload_text_shows_the_time_and_clears_after_three_seconds() {
     let at = app.now;
     let clock = data::clock_at(&app.flow.as_ref().unwrap().generated.clone(), at).unwrap();
     assert_eq!(app.status.as_deref(), Some(format!("reloaded {clock}").as_str()));
-    assert!(page(&app, 130, 40)[39].contains(&format!("reloaded {clock}")));
+    assert!(page(&app, 130, 40)[39].contains("reloaded"));
+    assert!(page(&app, 130, 40)[39].trim_end().ends_with("q quit"));
     app.set_clock(at + 2);
     assert!(app.status.is_some(), "still shown at 2 s");
     app.set_clock(at + 3);

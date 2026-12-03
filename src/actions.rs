@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::data;
@@ -15,7 +18,9 @@ pub const ENV_LOG: &str = "LOOPVIEW_ACTIONS_LOG";
 const DEFAULT_TIMEOUT_S: i64 = 30;
 const MAX_TIMEOUT_S: i64 = 600;
 const TYPED_CONFIRM: &str = "type the card code";
-const KEYS: [&str; 4] = ["command", "cost", "confirm", "timeout_s"];
+const KEYS: [&str; 5] = ["command", "cost", "confirm", "timeout_s", "states"];
+/// Flow states an action may run on when the config does not list `states`.
+const DEFAULT_STATES: [&str; 2] = ["stuck", "blocked"];
 
 /// One action as written in the config.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +32,14 @@ pub struct Action {
     /// True when the user must type the card code before the action runs.
     pub typed: bool,
     pub timeout: Duration,
+    /// Flow states the card must be in for the action to show and run.
+    pub states: Vec<String>,
+}
+
+impl Action {
+    pub fn allows(&self, state: &str) -> bool {
+        self.states.iter().any(|s| s == state)
+    }
 }
 
 /// The parsed config: action name to action.
@@ -51,6 +64,8 @@ pub enum Outcome {
     Refused(String),
     Exited(Option<i32>),
     Killed,
+    /// The app quit while the command ran; the child was killed.
+    Stopped,
     Failed(String),
 }
 
@@ -152,7 +167,25 @@ fn parse_action(name: &str, body: &toml::Value) -> Result<Action, String> {
             .ok_or_else(|| format!("{at} `timeout_s` must be a whole number from 1 to {MAX_TIMEOUT_S}"))?,
     };
     let secs = u64::try_from(secs).unwrap_or(DEFAULT_TIMEOUT_S as u64);
-    Ok(Action { argv, cost, typed, timeout: Duration::from_secs(secs) })
+    let states = match table.get("states") {
+        None => DEFAULT_STATES.iter().map(|s| s.to_string()).collect(),
+        Some(v) => {
+            let items = v.as_array().ok_or_else(|| format!("{at} `states` must be a list of strings"))?;
+            let mut out = Vec::new();
+            for item in items {
+                let s = item
+                    .as_str()
+                    .filter(|s| valid_id(s))
+                    .ok_or_else(|| format!("{at} `states` takes state names only"))?;
+                out.push(s.to_string());
+            }
+            if out.is_empty() {
+                return Err(format!("{at} `states` is empty"));
+            }
+            out
+        }
+    };
+    Ok(Action { argv, cost, typed, timeout: Duration::from_secs(secs), states })
 }
 
 /// An id that may go into argv: letters, digits, '-' and '_' only, so no space, ';', '/' or '..'.
@@ -199,6 +232,11 @@ pub fn fill(argv: &[String], values: &[(&str, &str)]) -> Result<Vec<String>, Str
 
 /// Runs argv with no shell, no stdin and no output shown. Kills the child at the timeout.
 pub fn run(argv: &[String], timeout: Duration) -> Outcome {
+    run_until(argv, timeout, &AtomicBool::new(false))
+}
+
+/// Like `run`, and also kills the child at once when `stop` is set (the app is quitting).
+pub fn run_until(argv: &[String], timeout: Duration, stop: &AtomicBool) -> Outcome {
     let spawned = Command::new(&argv[0])
         .args(&argv[1..])
         .stdin(Stdio::null())
@@ -213,6 +251,11 @@ pub fn run(argv: &[String], timeout: Duration) -> Outcome {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Outcome::Exited(status.code()),
+            Ok(None) if stop.load(Ordering::SeqCst) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Outcome::Stopped;
+            }
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -230,16 +273,40 @@ pub fn run(argv: &[String], timeout: Duration) -> Outcome {
 
 /// Fills, runs and logs one action. `values` must hold `card`, `code` and `board`.
 pub fn execute(name: &str, action: &Action, values: &[(&str, &str)], log: &Path, now: i64) -> Outcome {
+    execute_until(name, action, values, log, now, &AtomicBool::new(false))
+}
+
+/// Like `execute`, and stops the child when `stop` is set.
+pub fn execute_until(
+    name: &str,
+    action: &Action,
+    values: &[(&str, &str)],
+    log: &Path,
+    now: i64,
+    stop: &AtomicBool,
+) -> Outcome {
     let card = values.iter().find(|(k, _)| *k == "card").map_or("", |(_, v)| *v);
     let (argv, outcome) = match fill(&action.argv, values) {
         Ok(argv) => {
-            let outcome = run(&argv, action.timeout);
+            let outcome = run_until(&argv, action.timeout, stop);
             (argv, outcome)
         }
         Err(e) => (action.argv.clone(), Outcome::Refused(e)),
     };
     let _ = append_log(log, &log_line(now, card, name, &argv, &outcome));
     outcome
+}
+
+/// Short result for the card row and the footer, e.g. `exit 0`. Never holds command output.
+pub fn outcome_label(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Refused(_) => "refused".to_string(),
+        Outcome::Exited(Some(code)) => format!("exit {code}"),
+        Outcome::Exited(None) => "exit by signal".to_string(),
+        Outcome::Killed => "timeout".to_string(),
+        Outcome::Stopped => "stopped".to_string(),
+        Outcome::Failed(_) => "failed to start".to_string(),
+    }
 }
 
 /// One log line: time, card, action, argv, result. Control characters become '?'.
@@ -249,6 +316,7 @@ pub fn log_line(now: i64, card: &str, name: &str, argv: &[String], outcome: &Out
         Outcome::Exited(Some(code)) => format!("exit {code}"),
         Outcome::Exited(None) => "exit by signal".to_string(),
         Outcome::Killed => "timeout, killed".to_string(),
+        Outcome::Stopped => "app quit, killed".to_string(),
         Outcome::Failed(e) => format!("failed to start: {e}"),
     };
     format!("{}\t{}\t{}\t{:?}\t{}\n", data::iso_utc(now), clean(card), clean(name), argv, clean(&result))
@@ -297,7 +365,11 @@ impl Pending {
     pub fn confirm_line(&self) -> String {
         match fill(&self.action.argv, &self.values()) {
             Ok(argv) => {
-                let mut line = format!("Run {} with argv {:?}. Cost: {}.", self.name, argv, self.action.cost);
+                let cost = match self.action.cost.trim() {
+                    "" => "not given",
+                    c => c,
+                };
+                let mut line = format!("Run {} with argv {:?}. Cost: {}.", self.name, argv, cost);
                 if self.action.typed {
                     line += &format!(" Type {} and press Enter.", self.code);
                 } else {
@@ -329,8 +401,47 @@ impl Pending {
         }
     }
 
+    /// What the user has typed so far (typed confirm only).
+    pub fn typed_text(&self) -> &str {
+        &self.typed
+    }
+
     /// Runs the action and logs it. Call only after `press` returned `Run`.
     pub fn run(&self, log: &Path, now: i64) -> Outcome {
         execute(&self.name, &self.action, &self.values(), log, now)
+    }
+}
+
+/// A run on a background thread. The result arrives on `rx`. Dropping it stops the child and waits for the thread.
+#[derive(Debug)]
+pub struct Job {
+    pub name: String,
+    pub card: String,
+    pub rx: mpsc::Receiver<Outcome>,
+    stop: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl Job {
+    /// Starts the action on a thread. The caller keeps the UI loop running and polls `rx`.
+    pub fn start(pending: Pending, log: PathBuf, now: i64) -> Job {
+        let (tx, rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let (name, card) = (pending.name.clone(), pending.card.clone());
+        let handle = thread::spawn(move || {
+            let outcome = execute_until(&pending.name, &pending.action, &pending.values(), &log, now, &flag);
+            let _ = tx.send(outcome);
+        });
+        Job { name, card, rx, stop, handle: Some(handle) }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
     }
 }
