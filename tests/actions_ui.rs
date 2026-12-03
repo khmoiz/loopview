@@ -302,3 +302,16 @@ fn help_lists_the_configured_actions() {
     assert!(text.contains("nudge full"), "{text}");
     assert!(text.contains("retry"), "{text}");
 }
+
+#[test]
+fn footer_shows_run_running_and_result_at_80x24() {
+    let slow = "[actions.nudge]\ncommand = [\"sleep\", \"2\"]\n";
+    let mut app = flow_app(loaded(slow), "footer-run.log");
+    select_code(&mut app, "P2-RENDER");
+    app.handle_key(key('n'));
+    app.handle_key(enter());
+    let foot = |app: &App| screen(app, 80, 24).lines().last().unwrap().trim_end().to_string();
+    assert_eq!(foot(&app), "running nudge… · r reload · q quit");
+    wait_for_run(&mut app);
+    assert_eq!(foot(&app), "nudge exit 0 · r reload · q quit");
+}
