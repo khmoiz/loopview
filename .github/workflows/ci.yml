@@ -1,8 +1,14 @@
 name: ci
 
 on:
-  push:
   pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main, dev]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
@@ -10,7 +16,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Feature PRs into dev: Ubuntu only. Release PRs into main and
+        # pushes: all three. Any other event: all three.
+        # Safe: no untrusted input; base_ref is a branch name chosen by the repo.
+        os: ${{ (github.event_name == 'pull_request' && github.base_ref == 'dev') && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest","macos-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
