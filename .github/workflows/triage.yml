@@ -1,7 +1,7 @@
 name: triage
 
 # Sets one sev:S0..sev:S4 label from the PR's changed paths.
-# Caller copy for a repo that uses khmoiz/agent-review-gate. Copy to .github/workflows/triage.yml.
+# Review gate caller. Code comes from khmoiz/software-factory at the pinned sha.
 # Trust: the job checks out the PR's BASE sha, so .github/review-rules.toml comes from the base branch,
 # never from the PR. The gate scripts come from the pinned tag below. The PR's file list (and each
 # file's previous_filename on renames) comes from the GitHub API.
@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: khmoiz/agent-review-gate
+          repository: khmoiz/software-factory
           ref: b23b24fbf66b542d2b9b3809418dd76a5a1b61d9  # v0.1.0
           path: gate
           persist-credentials: false

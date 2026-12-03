@@ -305,7 +305,7 @@ To rebuild the recording, install [VHS](https://github.com/charmbracelet/vhs) an
 
 An agent loop wrote most of this code. It is the same loop that loopview watches. I set the design and reviewed each change.
 
-Review runs in its own repo, [agent-review-gate](https://github.com/khmoiz/agent-review-gate). loopview pins a release of it and reads its own rules from `.github/review-rules.toml`. Pull requests and their review comments are on this repo.
+Review runs from the `agent-review-gate` part of [software-factory](https://github.com/khmoiz/software-factory). loopview pins a release of it and reads its own rules from `.github/review-rules.toml`. Pull requests and their review comments are on this repo.
 
 ## Brand
 
