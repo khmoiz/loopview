@@ -291,6 +291,10 @@ loopview covers a different question. It shows work items as they go through a r
 
 Open pull requests against `main`. For a patch fix to a release, open the pull request against `release/vX.Y`, then copy the fix to `main`.
 
+## Checks
+
+The pre-commit hook runs `cargo fmt --check` and `gitleaks`. The pre-push hook runs `cargo clippy`, `cargo test` and `cargo deny check`. Install the hooks with one command, from a clone of khmoiz/software-factory: `python3 baseline/hooks/install.py --ref v0.6.1 --repo .`
+
 ## Develop
 
 ```sh
