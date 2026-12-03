@@ -213,8 +213,10 @@ fn view(cli: &Cli) -> ExitCode {
     // Focus events let the viewer redraw in full when its window comes back (see run). Off again at exit.
     let _ = ratatui::crossterm::execute!(std::io::stdout(), EnableFocusChange);
     // The splash shows for up to 1 s. The key that ends it is consumed; only a quit key reaches the app.
-    if let Ok(Some(key)) = banner::splash(&theme) {
-        app.splash_key(key);
+    if banner::splash_wanted(&theme) {
+        if let Ok(Some(key)) = banner::splash(&theme) {
+            app.splash_key(key);
+        }
     }
     let _ = terminal.clear();
     let result = run(&mut terminal, &mut app, &theme);

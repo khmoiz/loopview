@@ -25,6 +25,11 @@ pub fn pick(theme: &Theme) -> &'static str {
     }
 }
 
+/// The splash shows only when colour is on. Under NO_COLOR there is no banner at all.
+pub fn splash_wanted(theme: &Theme) -> bool {
+    theme.colour
+}
+
 /// Width in columns of one line of the bundled banner.ansi, not counting its SGR colour codes (ESC [ ... m).
 /// Only safe for that fixed file: it knows nothing of other escape codes.
 fn visible_width(line: &str) -> usize {
@@ -41,10 +46,21 @@ fn visible_width(line: &str) -> usize {
     width
 }
 
+/// The text printed above help or version: None under NO_COLOR, so no banner at all.
+fn above_help(theme: &Theme) -> Option<&'static str> {
+    if !theme.colour {
+        return None;
+    }
+    Some(pick(theme))
+}
+
 /// Prints the banner above the help or version text. Call only on a terminal.
 pub fn print_above_help(theme: &Theme) {
+    let Some(text) = above_help(theme) else {
+        return;
+    };
     let mut out = std::io::stdout();
-    let _ = writeln!(out, "{}", pick(theme));
+    let _ = writeln!(out, "{text}");
     let _ = out.flush();
 }
 
@@ -87,6 +103,20 @@ mod tests {
         assert_eq!(pick(&Theme::new(false, true)), PLAIN, "NO_COLOR gives the plain banner");
         assert_eq!(pick(&Theme::new(true, false)), PLAIN, "no truecolor gives the plain banner");
         assert!(ANSI.contains('\u{1b}') && !PLAIN.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn splash_is_skipped_under_no_colour() {
+        assert!(!splash_wanted(&Theme::new(false, true)), "NO_COLOR: no splash");
+        assert!(!splash_wanted(&Theme::new(false, false)), "NO_COLOR: no splash");
+        assert!(splash_wanted(&Theme::new(true, false)));
+    }
+
+    #[test]
+    fn help_banner_is_skipped_under_no_colour() {
+        assert_eq!(above_help(&Theme::new(false, true)), None, "NO_COLOR: no banner above help");
+        assert_eq!(above_help(&Theme::new(false, false)), None, "NO_COLOR: no banner above help");
+        assert_eq!(above_help(&Theme::new(true, true)), Some(ANSI));
     }
 
     #[test]
