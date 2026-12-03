@@ -252,6 +252,17 @@ fn auto_text(model: &str) -> String {
     }
 }
 
+/// The Worker cell of a finding: "name · role · model" when it fits, else "name · role" cut at a word boundary.
+/// A model cut mid-word (`claude-haik…`) is never shown.
+fn worker_cell(metrics: &Metrics, name: &str, max: usize) -> String {
+    let full = profile_label(metrics, name, usize::MAX);
+    if full.chars().count() <= max {
+        return full;
+    }
+    let role = metrics.profiles.get(name).and_then(|p| p.role.clone()).unwrap_or_else(|| "no data".to_string());
+    clip_words(&format!("{name} · {role}"), max)
+}
+
 /// "name · role · model" in at most `max` columns. The model is cut first; the name stays whole unless it alone does not fit.
 pub fn profile_label(metrics: &Metrics, name: &str, max: usize) -> String {
     let (role, model) = match metrics.profiles.get(name) {
@@ -914,18 +925,21 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let [top, bottom] = Layout::vertical([Constraint::Percentage(45), Constraint::Min(0)]).areas(area);
     let [left, right] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
     let causes_body = section(f, left, "Rejection causes", t);
+    // Bars are as wide as the space allows (at most 12, the longest cause name), so a label fits its bar.
+    let cause_count = app.metrics.causes.len().max(1);
+    let bar_w = ((causes_body.width as usize + 3) / cause_count).saturating_sub(3).clamp(1, 12);
     let bars: Vec<Bar> = app
         .metrics
         .causes
         .iter()
-        .filter_map(|(name, v)| v.map(|n| Bar::default().value(n).label(Line::from(*name))))
+        .filter_map(|(name, v)| v.map(|n| Bar::default().value(n).label(Line::from(clip(name, bar_w)))))
         .collect();
     if bars.is_empty() {
         no_data(f, causes_body, "No data. Causes are not in the metrics file.", t);
     } else {
         let chart = BarChart::default()
             .data(BarGroup::default().bars(&bars))
-            .bar_width(10)
+            .bar_width(bar_w as u16)
             .bar_gap(3)
             .bar_style(t.dim())
             .value_style(t.text());
@@ -976,7 +990,7 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 Cell::from(c.id.clone()),
                 Cell::from(finding),
                 Cell::from(
-                    c.executor.as_deref().map_or("no data".to_string(), |n| profile_label(&app.metrics, n, worker_w)),
+                    c.executor.as_deref().map_or("no data".to_string(), |n| worker_cell(&app.metrics, n, worker_w)),
                 ),
             ])
         })
@@ -1627,8 +1641,9 @@ fn grid(band: Band) -> Vec<(usize, usize)> {
     match band {
         Band::Compact => vec![(13, 1), (14, 1), (8, 1), (10, 1), (8, 1)],
         // Gaps of 1 keep the WHY column wide enough for a whole reason at 100 columns.
+        // Wide Model is 20 so `sonnet (rework step)` fits whole. Standard keeps 17: the v3b mock pins its WHY width.
         Band::Standard => vec![(13, 1), (14, 1), (8, 1), (15, 1), (17, 1), (8, 1)],
-        Band::Wide => vec![(13, 2), (14, 2), (9, 2), (9, 2), (15, 1), (17, 1), (8, 2), (17, 1)],
+        Band::Wide => vec![(13, 2), (14, 2), (9, 2), (9, 2), (15, 1), (20, 1), (8, 2), (17, 1)],
     }
 }
 
@@ -1844,7 +1859,9 @@ fn card_lines(
     if band != Band::Compact {
         cells.push((c.profile.clone().unwrap_or_default(), t.text()));
     }
-    cells.push((model, model_style));
+    // A label too long for its column is cut at a word boundary, not mid-word.
+    let model_w = grid(band)[if band == Band::Wide { 5 } else { 4 }].0;
+    cells.push((clip_words(&model, model_w), model_style));
     // IN STATE is right-aligned in its column.
     let age = format!("{:>8}", age_text(c.minutes_in_stage));
     cells.push((age, t.text()));

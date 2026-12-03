@@ -1784,3 +1784,66 @@ fn flow_plan_header_reads_down_arrow_plan_at_80_columns() {
     let marks: usize = rows.iter().map(|r| r.matches('▼').count()).sum();
     assert_eq!(marks, 1, "▼ is only the plan mark:\n{}", rows.join("\n"));
 }
+
+/// The flow fixture with card P3-GATE set to a rework run on sonnet: the longest Model label.
+fn flow_rework_sonnet() -> App {
+    app_with_flow(&flow_json(|v| {
+        for c in v["cards"].as_array_mut().unwrap() {
+            if c["code"] == "P3-GATE" {
+                c["rework"] = serde_json::json!(true);
+                c["served_model"] = serde_json::json!("claude-sonnet-5-5");
+            }
+        }
+    }))
+}
+
+#[test]
+fn flow_model_label_is_whole_at_160_columns() {
+    let rows = page(&flow_rework_sonnet(), 160, 34);
+    row_with(&rows, &["P3-GATE", "sonnet (rework step)"]);
+}
+
+#[test]
+fn flow_model_label_is_cut_at_a_word_boundary_at_120_columns() {
+    let rows = page(&flow_rework_sonnet(), 120, 34);
+    let r = &rows[row_with(&rows, &["run", "P3-GATE"])];
+    assert!(r.contains("sonnet (rework…"), "{r}");
+    assert!(!r.contains("rework s"), "{r}");
+}
+
+#[test]
+fn flow_model_label_is_cut_at_a_word_boundary_at_80_columns() {
+    let rows = page(&flow_rework_sonnet(), 80, 24);
+    let r = &rows[row_with(&rows, &["run", "P3-GATE"])];
+    assert!(r.contains("sonnet…"), "{r}");
+    assert!(!r.contains("sonnet (r"), "{r}");
+}
+
+#[test]
+fn failures_chart_labels_are_whole_at_120_columns() {
+    let mut app = flow_app();
+    app.handle_key(key('5'));
+    let rows = page(&app, 120, 34);
+    row_with(&rows, &["executor", "orchestrator", "unknown"]);
+}
+
+#[test]
+fn failures_chart_labels_end_in_an_ellipsis_at_80_columns() {
+    let mut app = flow_app();
+    app.handle_key(key('5'));
+    let rows = page(&app, 80, 24);
+    let r = &rows[row_with(&rows, &["…", "unknown"])];
+    assert!(!r.contains("orchestrat "), "{r}");
+    assert!(!r.contains("orchestrat\u{0}"), "{r}");
+}
+
+#[test]
+fn finding_worker_keeps_the_model_at_120_and_drops_it_whole_at_80() {
+    let mut app = flow_app();
+    app.handle_key(key('5'));
+    let wide = page(&app, 120, 34);
+    row_with(&wide, &["worker-beta · worker · claude-haiku-5-5"]);
+    let narrow = page(&app, 80, 24);
+    let r = &narrow[row_with(&narrow, &["worker-beta · worker"])];
+    assert!(!r.contains("claude-"), "{r}");
+}
