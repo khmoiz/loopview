@@ -287,6 +287,8 @@ loopview covers a different question. It shows work items as they go through a r
 
 `main` is the development line. Releases are tags, such as `v0.3.0`. A `release/vX.Y` branch holds patch fixes for that release.
 
+Open pull requests against `main`. For a patch fix to a release, open the pull request against `release/vX.Y`, then copy the fix to `main`.
+
 ## Develop
 
 ```sh
