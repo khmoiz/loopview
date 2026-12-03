@@ -174,6 +174,27 @@ fn table(
     f.render_stateful_widget(tbl, area, &mut state);
 }
 
+/// Most blank lines a row gets below it when a table grows to its area.
+const SPREAD_CAP: u16 = 2;
+
+/// A table that grows to its area: the spare lines go between the rows, at most SPREAD_CAP per row, so a tall
+/// terminal shows the rows spread out instead of a blank band.
+fn table_spread(
+    f: &mut Frame,
+    area: Rect,
+    header: &[&str],
+    rows: Vec<Row<'static>>,
+    widths: Vec<Constraint>,
+    selected: Option<usize>,
+    t: &Theme,
+) {
+    let n = rows.len() as u16;
+    let per_row = area.height.saturating_sub(1).checked_div(n).unwrap_or(0);
+    let margin = per_row.saturating_sub(1).min(SPREAD_CAP);
+    let rows = rows.into_iter().map(|r| r.bottom_margin(margin)).collect();
+    table(f, area, header, rows, widths, selected, t);
+}
+
 fn row(cells: Vec<String>) -> Row<'static> {
     Row::new(cells.into_iter().map(Cell::from).collect::<Vec<_>>())
 }
@@ -316,7 +337,7 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     durations(f, dur, &app.metrics, t);
     if app.metrics.metrics.is_empty() {
         no_data(f, body, NO_METRICS, t);
-    } else if body.width >= 130 {
+    } else if body.width >= 120 {
         // Wide: the series on the left, the metric table on the right (round 1 B). The series take the width
         // their bars need, so the bars fill the panel; the table gets the rest. Below 130 the table has the width.
         let n = window_cards(&app.metrics).len();
@@ -709,7 +730,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .collect();
     let sel = if visible.is_empty() { None } else { Some(app.selected()) };
     let [table_area, legend_area] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(list_body);
-    table(
+    table_spread(
         f,
         table_area,
         &["State", "Card", "Tries", "First pass", "Final action"],
