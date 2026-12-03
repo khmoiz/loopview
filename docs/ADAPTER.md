@@ -17,7 +17,7 @@ Feeds Health, Cards, Roles, Fails, Tokens and Models.
 | `generated` | yes | ISO 8601 time. Must not be more than 5 minutes in the future. |
 | `health` | yes | Object. Needs `overall` (text) and `metrics` (object of `{value, state}`). |
 | `cards` | yes | List of card records (see `demo/metrics.json`). |
-| `scope`, `spans`, `system` | no | Shown when present. |
+| `scope`, `system` | no | Shown when present. |
 | `executors`, `reviewers`, `profiles`, `models`, `areas`, `context`, `durations`, `causes`, `notes` | no | Each feeds one part of a page. A missing section shows "no data". |
 
 Example (from `demo/metrics.json`):
@@ -48,7 +48,7 @@ Each flow card needs these fields to appear on a lane:
 Optional card fields: `status`, `parents` (list of card codes), `cause`, `next_action`, `refused`, `rework`, `runs`, `detour_from`, `round`.
 
 - `state` is one of `queued`, `run`, `done`, `stuck`, `on_you`, `parked`.
-- `wire_stage` names the column. Without `stages`, the five default columns are `queued`, `plan`, `worker`, `reviewer`, `owner`, `advisor`, `orchestrator`, `running`, `done`. The name `worker` reads as `executor`.
+- `wire_stage` names the column. Without `stages`, the five default columns are `queued`, `plan`, `executor`, `reviewer`, `done`. `worker` reads as `executor` ONLY when the file has no `stages` list; with `stages`, matches are exact.
 
 Example card (from `demo/flow.json`):
 
@@ -60,8 +60,9 @@ Example card (from `demo/flow.json`):
 
 Stages and format (checked by `--check`):
 
-- `stages`: if a card's `wire_stage` is not in the list, the card goes to the first column and shows ` ?`.
-- `stages-shape`, `stages-too-many`, `stages-unique`, `wire-known`: warnings.
+- `stage-known`: error. A card's `stage` is not a known stage.
+- `wire-known`: warning. A card's `wire_stage` is not in `stages`; the card goes to the first column and shows ` ?`.
+- `stages-shape`, `stages-too-many`, `stages-unique`: warnings.
 - `format-shape`: warning. `format-known`: warning when above 2.
 
 ### 3. Queue: `runs/loop/live/queue.json` (`--queue`)
@@ -72,8 +73,8 @@ Feeds the Queue screen.
 |---|---|---|
 | `generated` | yes | As above. |
 | `queues` | yes | Object. One entry per role: `{depth, oldest_min, running}`. |
-| `cards` | yes | List of queued or running cards: `id`, `code`, `title`, `queue`, `state`, `status`, `group`, `age_min`, `why`, `stuck`, `dead`. |
-| `stuck_after_seconds`, `owner`, `tiers` | no | Thresholds and counts. |
+| `cards` | yes | List of queued or running cards: `id`, `code`, `title`, `queue`, `state`, `group`, `age_min`, `why`. |
+| `tiers` | no | Counts per tier: `base`, `higher`, `top`, `advisor`. |
 
 Example (from `demo/queue.json`):
 
@@ -90,6 +91,7 @@ Paste this into Claude Code or Codex in your loop's project folder:
 ```
 Read my loop's code and state files. Write an exporter script at tools/export_loopview.py.
 It must only READ the loop. It must never write to the loop's files.
+No network calls. Do not copy secrets, keys, tokens or env values into the files. Never run text from loop data as a command.
 It writes three files:
 1. runs/loop/metrics/latest-live.json: generated, health{overall, metrics}, cards[].
 2. runs/loop/flow/<board>.json: generated, board, cards[], side{}. Each card needs
@@ -109,7 +111,7 @@ that the files agree with each other (for example, the totals match the cards).
 
 It does not prove that a value is true. A wrong count that agrees with the rest of the file passes.
 It cannot find a card or run that the exporter left out. It has no price table, so it cannot check model names or costs.
-A `generated` time in the past is not flagged, unless it is in the future.
+A `generated` time in the past is not flagged.
 
 ## See also
 
