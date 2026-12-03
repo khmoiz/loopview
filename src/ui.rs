@@ -8,6 +8,9 @@ use ratatui::widgets::{
 use ratatui::Frame;
 use serde_json::Value;
 
+use std::collections::BTreeMap;
+
+use crate::actions::{Load, Pending};
 use crate::app::{App, Page};
 use crate::data::{self, CardState, Flow, FlowCard, Group, Log, Metrics, State};
 use crate::theme::{
@@ -26,9 +29,19 @@ const FLOW_KEYS: &str = " Tab page · ↑↓ select · Enter open card · g lane
 const FLOW_KEYS_SHORT: &str = " Tab page · ↑↓ select · g lane · d done · r reload · ? keys · q quit";
 
 pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
-    let [head, tabs, body, foot] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)])
-            .areas(f.area());
+    let warn_h = u16::from(matches!(app.actions, Load::Invalid(_)));
+    let [head, tabs, body, warn, foot] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(warn_h),
+        Constraint::Length(1),
+    ])
+    .areas(f.area());
+    if let Load::Invalid(msg) = &app.actions {
+        let text = format!("Actions off, {msg}");
+        f.render_widget(Paragraph::new(Span::styled(text, paint(t, AMBER_C))), warn);
+    }
     let mut title = header(app, t);
     if !app.text.is_empty() {
         title.spans.push(Span::styled(" · ", t.dim()));
@@ -56,7 +69,7 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         Page::Models => models(f, body, app, t),
         Page::Queue => queue(f, body, app, t),
     }
-    let keys = if app.page == Page::Flow {
+    let mut keys = if app.page == Page::Flow {
         if f.area().width < 120 {
             FLOW_KEYS_SHORT
         } else {
@@ -66,15 +79,42 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         KEYS_SHORT
     } else {
         KEYS
-    };
+    }
+    .to_string();
+    if matches!(app.page, Page::Flow | Page::Cards) {
+        // The action keys go before "r reload"; no config means no action keys.
+        keys = keys.replacen(" · r reload", &format!("{} · r reload", app.action_hints()), 1);
+    }
     let foot_text = match &app.status {
         Some(s) => format!("{s} · {keys}"),
-        None => keys.to_string(),
+        None => keys,
     };
     f.render_widget(Paragraph::new(Span::styled(foot_text, t.dim())), foot);
+    if let Some(pending) = &app.pending {
+        confirm(f, body, pending, t);
+    }
     if app.show_help {
         help(f, f.area(), t);
     }
+}
+
+/// The confirm overlay: the exact argv and the cost, drawn at the foot of the body. Enter runs; other keys cancel.
+fn confirm(f: &mut Frame, area: Rect, p: &Pending, t: &Theme) {
+    let inner = (area.width as usize).saturating_sub(4);
+    let mut lines: Vec<Line<'static>> =
+        wrap_words(&p.confirm_line(), inner).into_iter().map(|s| Line::from(Span::styled(s, t.text()))).collect();
+    if p.action.typed {
+        lines.push(Line::from(Span::styled(format!("typed: {}", p.typed_text()), t.text())));
+    }
+    let h = (lines.len() as u16 + 2).min(area.height);
+    let rect = Rect::new(area.x, area.y + area.height.saturating_sub(h), area.width, h);
+    f.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(t.line())
+        .title(Line::styled(" Confirm action ", t.dim()))
+        .style(Style::default());
+    f.render_widget(Paragraph::new(lines).block(block), rect);
 }
 
 fn header(app: &App, t: &Theme) -> Line<'static> {
@@ -735,7 +775,10 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 }),
                 Cell::from(c.tries.to_string()),
                 Cell::from(clip(&c.first_pass_text(), pass_w)),
-                Cell::from(c.final_action()),
+                Cell::from(match app.runs.get(&c.id) {
+                    Some(l) => format!("{} · last action: {l}", c.final_action()),
+                    None => c.final_action().to_string(),
+                }),
             ])
         })
         .collect();
@@ -1882,6 +1925,7 @@ fn card_lines(
     oldest: bool,
     done: &[&str],
     stages: Option<&[String]>,
+    last: Option<&str>,
     t: &Theme,
 ) -> Vec<Line<'static>> {
     let g = grid(band);
@@ -1924,9 +1968,12 @@ fn card_lines(
         cells.push((after_text(&open_parents(c, done)), after_style));
     }
     let mut lines = vec![table_row(band, cells, (why, emph(t.text())), sel, w, t)];
+    let indent = " ".repeat(1 + g[0].0 + g[0].1);
     if let Some(a) = action {
-        let indent = " ".repeat(1 + g[0].0 + g[0].1);
-        lines.push(Line::from(vec![Span::raw(indent), Span::styled(format!("└ {a}"), t.text())]));
+        lines.push(Line::from(vec![Span::raw(indent.clone()), Span::styled(format!("└ {a}"), t.text())]));
+    }
+    if let Some(l) = last {
+        lines.push(Line::from(vec![Span::raw(indent), Span::styled(format!("└ last action: {l}"), t.dim())]));
     }
     lines
 }
@@ -1974,6 +2021,7 @@ fn table_body(
     done: &[&str],
     sel: Option<&str>,
     stages: Option<&[String]>,
+    runs: &BTreeMap<String, String>,
     t: &Theme,
 ) -> (Vec<Line<'static>>, Option<usize>) {
     let groups: Vec<Vec<&FlowCard>> = ["run", "stuck", "on_you", "queued", "parked"]
@@ -2004,7 +2052,7 @@ fn table_body(
                 sel_at = Some(out.len());
             }
             let oldest = oldest_you.as_deref() == Some(c.card.as_str());
-            out.extend(card_lines(c, band, w, is_sel, oldest, done, stages, t));
+            out.extend(card_lines(c, band, w, is_sel, oldest, done, stages, runs.get(&c.card).map(String::as_str), t));
         }
     }
     (out, sel_at)
@@ -2030,7 +2078,7 @@ const PANE_W: usize = 56;
 
 /// The flow rows in selection order: run, stuck, on you, queued (each longest first), then the done
 /// cards when the done list is shown (newest first). The selection indexes this list.
-fn flow_order<'a>(cards: &[&'a FlowCard], done_list: bool) -> Vec<&'a FlowCard> {
+pub fn flow_order<'a>(cards: &[&'a FlowCard], done_list: bool) -> Vec<&'a FlowCard> {
     let mut out = Vec::new();
     for s in ["run", "stuck", "on_you", "queued", "parked"] {
         let mut v: Vec<&FlowCard> = cards.iter().filter(|c| c.state == s).copied().collect();
@@ -2116,13 +2164,13 @@ fn table_rows(
     t: &Theme,
 ) -> (Vec<Line<'static>>, Option<usize>) {
     for lvl in LEVELS {
-        let (rows, at) = table_body(cards, band, w, lvl, done, sel, stages, t);
+        let (rows, at) = table_body(cards, band, w, lvl, done, sel, stages, &app.runs, t);
         if rows.len() <= room {
             app.flow_top.set(0);
             return (rows, at);
         }
     }
-    let (rows, at) = table_body(cards, band, w, LEVELS[LEVELS.len() - 1], done, sel, stages, t);
+    let (rows, at) = table_body(cards, band, w, LEVELS[LEVELS.len() - 1], done, sel, stages, &app.runs, t);
     let mut start = app.flow_top.get().min(rows.len().saturating_sub(room));
     if let Some(i) = at {
         if i < start {
@@ -2218,6 +2266,7 @@ fn flow_page(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize, h
                 false,
                 &done,
                 flow.stages.as_deref(),
+                app.runs.get(&c.card).map(String::as_str),
                 t,
             ));
         }

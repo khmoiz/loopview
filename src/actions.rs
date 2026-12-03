@@ -15,7 +15,9 @@ pub const ENV_LOG: &str = "LOOPVIEW_ACTIONS_LOG";
 const DEFAULT_TIMEOUT_S: i64 = 30;
 const MAX_TIMEOUT_S: i64 = 600;
 const TYPED_CONFIRM: &str = "type the card code";
-const KEYS: [&str; 4] = ["command", "cost", "confirm", "timeout_s"];
+const KEYS: [&str; 5] = ["command", "cost", "confirm", "timeout_s", "states"];
+/// Flow states an action may run on when the config does not list `states`.
+const DEFAULT_STATES: [&str; 2] = ["stuck", "blocked"];
 
 /// One action as written in the config.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +29,14 @@ pub struct Action {
     /// True when the user must type the card code before the action runs.
     pub typed: bool,
     pub timeout: Duration,
+    /// Flow states the card must be in for the action to show and run.
+    pub states: Vec<String>,
+}
+
+impl Action {
+    pub fn allows(&self, state: &str) -> bool {
+        self.states.iter().any(|s| s == state)
+    }
 }
 
 /// The parsed config: action name to action.
@@ -152,7 +162,25 @@ fn parse_action(name: &str, body: &toml::Value) -> Result<Action, String> {
             .ok_or_else(|| format!("{at} `timeout_s` must be a whole number from 1 to {MAX_TIMEOUT_S}"))?,
     };
     let secs = u64::try_from(secs).unwrap_or(DEFAULT_TIMEOUT_S as u64);
-    Ok(Action { argv, cost, typed, timeout: Duration::from_secs(secs) })
+    let states = match table.get("states") {
+        None => DEFAULT_STATES.iter().map(|s| s.to_string()).collect(),
+        Some(v) => {
+            let items = v.as_array().ok_or_else(|| format!("{at} `states` must be a list of strings"))?;
+            let mut out = Vec::new();
+            for item in items {
+                let s = item
+                    .as_str()
+                    .filter(|s| valid_id(s))
+                    .ok_or_else(|| format!("{at} `states` takes state names only"))?;
+                out.push(s.to_string());
+            }
+            if out.is_empty() {
+                return Err(format!("{at} `states` is empty"));
+            }
+            out
+        }
+    };
+    Ok(Action { argv, cost, typed, timeout: Duration::from_secs(secs), states })
 }
 
 /// An id that may go into argv: letters, digits, '-' and '_' only, so no space, ';', '/' or '..'.
@@ -242,6 +270,17 @@ pub fn execute(name: &str, action: &Action, values: &[(&str, &str)], log: &Path,
     outcome
 }
 
+/// Short result for the card row and the footer, e.g. `exit 0`. Never holds command output.
+pub fn outcome_label(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Refused(_) => "refused".to_string(),
+        Outcome::Exited(Some(code)) => format!("exit {code}"),
+        Outcome::Exited(None) => "exit by signal".to_string(),
+        Outcome::Killed => "timeout".to_string(),
+        Outcome::Failed(_) => "failed to start".to_string(),
+    }
+}
+
 /// One log line: time, card, action, argv, result. Control characters become '?'.
 pub fn log_line(now: i64, card: &str, name: &str, argv: &[String], outcome: &Outcome) -> String {
     let result = match outcome {
@@ -327,6 +366,11 @@ impl Pending {
             Key::Enter => Decision::Wait,
             Key::Other => Decision::Cancel,
         }
+    }
+
+    /// What the user has typed so far (typed confirm only).
+    pub fn typed_text(&self) -> &str {
+        &self.typed
     }
 
     /// Runs the action and logs it. Call only after `press` returned `Run`.
