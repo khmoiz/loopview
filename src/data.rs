@@ -89,6 +89,19 @@ impl Limit {
     }
 }
 
+/// The built-in pass@1 limit: green from this value (the threshold text of pass_at_1 below).
+pub const PASS_AT_1_LIMIT: f64 = 0.6;
+
+/// The built-in limit of a metric when `thresholds` has no entry for it.
+pub fn built_in_limit(name: &str) -> Option<f64> {
+    match name {
+        "pass_at_1" => Some(PASS_AT_1_LIMIT),
+        "escalation_rate" => Some(0.1),
+        "schema_fault_rate" => Some(0.05),
+        _ => None,
+    }
+}
+
 /// Reads one entry of `thresholds`. None when a number is missing or not finite, `higher_is_better` is not a
 /// bool, or `good` equals `bad`. The viewer then ignores the entry and keeps the file's own states.
 pub fn parse_limit(v: &Value) -> Option<Limit> {
@@ -913,6 +926,15 @@ impl Metrics {
     /// The one count of done cards with no ack. Health and Failures both read it, so they agree.
     pub fn done_without_ack(&self) -> Option<f64> {
         self.metrics.iter().find(|m| m.name == "done_without_ack").and_then(|m| m.value)
+    }
+
+    /// The limit line of a metric: its `thresholds` good value when it has one, else the built-in limit. The bar
+    /// tick, its label and the pass@1 trend colour all read this one value.
+    pub fn limit(&self, name: &str) -> Option<f64> {
+        match self.thresholds.get(name) {
+            Some(l) => Some(l.good),
+            None => built_in_limit(name),
+        }
     }
 
     /// The Threshold text of a metric: its `thresholds` entry when it has one, else the built-in text.

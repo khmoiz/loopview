@@ -225,3 +225,82 @@ fn a_bad_entry_does_not_change_the_health_grid() {
     assert_eq!(health_grid(&bad, 130, 40).0, health_grid(GOOD, 130, 40).0);
     assert_eq!(health_grid(&bad, 80, 24).0, health_grid(GOOD, 80, 24).0);
 }
+
+// ---- one limit per metric: the bar tick, its label and the pass@1 trend colour ----
+
+/// The colour of the newest (rightmost) bar of the panel whose title row holds `title`: its state colour.
+fn first_bar_colour(rows: &[String], colors: &[Color], w: usize, title: &str) -> Color {
+    let y = rows.iter().position(|r| r.contains(title)).unwrap_or_else(|| panic!("no {title}:\n{}", rows.join("\n")));
+    // The panel is the left 44 columns. Its lowest bar row holds the newest bar as its rightmost full block.
+    let axis = rows.iter().position(|r| r.contains("oldest -> now")).expect("no axis row");
+    let (by, bx) = (y + 1..axis)
+        .rev()
+        .find_map(|yy| {
+            let cells: Vec<char> = rows[yy].chars().take(44).collect();
+            cells.iter().rposition(|c| *c == '█').map(|x| (yy, x))
+        })
+        .unwrap_or_else(|| panic!("no bar under {title}"));
+    colors[by * w + bx]
+}
+
+#[test]
+fn a_custom_pass_at_1_good_moves_the_tick_the_label_and_the_trend_colour() {
+    // Twenty cards alternating first_pass yes and no: the latest pass@1 is 0.5.
+    let cards = data::parse(GOOD).unwrap().cards;
+    let (yes, no) = (cards[0].id.clone(), cards[1].id.clone());
+    let ids: Vec<String> = (0..20).map(|i| if i % 2 == 0 { yes.clone() } else { no.clone() }).collect();
+    let window = |v: &mut serde_json::Value| v["system"]["window"]["cards"]["ids"] = serde_json::json!(ids.clone());
+    let (base, base_colors) = health_grid(&with(window), 130, 40);
+    // Custom good 0.4 for pass@1: the same value turns from amber (built-in 0.6) to green.
+    let text = with(|v| {
+        window(v);
+        v["thresholds"] = serde_json::json!({"pass_at_1": {"good": 0.4, "bad": 0.2, "higher_is_better": true}});
+    });
+    let (rows, colors) = health_grid(&text, 130, 40);
+    assert!(base.iter().any(|r| r.contains("╌ limit 0.6")), "{}", base.join("\n"));
+    assert!(rows.iter().any(|r| r.contains("╌ limit 0.4")), "{}", rows.join("\n"));
+    assert!(!rows.iter().any(|r| r.contains("╌ limit 0.6")), "{}", rows.join("\n"));
+    let ticks = |rs: &[String]| -> Vec<(usize, usize)> {
+        rs.iter()
+            .enumerate()
+            .flat_map(|(y, r)| r.chars().enumerate().filter(|(_, c)| *c == '┃').map(move |(x, _)| (y, x)))
+            .collect()
+    };
+    assert_ne!(ticks(&base), ticks(&rows), "the tick did not move:\n{}", rows.join("\n"));
+    let w = 130;
+    assert_eq!(
+        first_bar_colour(&base, &base_colors, w, "pass@1, last 20"),
+        Theme::new(true, true).state(State::Amber).fg.unwrap()
+    );
+    assert_eq!(
+        first_bar_colour(&rows, &colors, w, "pass@1, last 20"),
+        Theme::new(true, true).state(State::Green).fg.unwrap()
+    );
+}
+
+// ---- every threshold-shape message says how to fix it ----
+
+#[test]
+fn every_threshold_shape_message_ends_with_a_fix_clause() {
+    let text = with(|v| {
+        v["thresholds"] = serde_json::json!({
+            "pass_at_1": {"bad": 0.2, "higher_is_better": true},
+            "escalation_rate": {"good": "x", "bad": 0.2, "higher_is_better": false},
+            "schema_fault_rate": 5,
+            "no_such_metric": {"good": 1, "bad": 2, "higher_is_better": true},
+            "review_cards": {"good": 0.5, "bad": 0.5, "higher_is_better": "yes"},
+        });
+    });
+    let found = shape_findings(&text, "thresholds_shape_fix");
+    assert!(found.len() >= 6, "{:?}", found.iter().map(|f| &f.msg).collect::<Vec<_>>());
+    for f in &found {
+        assert!(f.msg.contains(". Fix: "), "no Fix clause: {}", f.msg);
+    }
+    let not_object = shape_findings(&with(|v| v["thresholds"] = serde_json::json!(5)), "thresholds_shape_fix_obj");
+    assert!(
+        not_object.iter().all(|f| f.msg.contains(". Fix: ")),
+        "{:?}",
+        not_object.iter().map(|f| &f.msg).collect::<Vec<_>>()
+    );
+    assert_eq!(not_object.len(), 1);
+}
