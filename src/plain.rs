@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::app::App;
+use crate::check::visible;
 use crate::data::{self, Metrics, Queue, QueueCard, STATES};
 
 /// The wire columns of the Flow page, in order. A card on another wire stage is listed under its own name.
@@ -53,7 +54,7 @@ pub fn summary(m: &Metrics, now: i64) -> String {
         let value = metric.value.map_or("no data".to_string(), |v| v.to_string());
         out += &format!(
             "{}: {} ({}; threshold {})\n",
-            metric.name,
+            visible(&metric.name),
             value,
             metric.state.word(),
             m.threshold_text(&metric.name)
@@ -77,8 +78,9 @@ fn age(min: Option<f64>) -> String {
 }
 
 fn card_row(c: &QueueCard) -> String {
-    let name = c.code.as_deref().unwrap_or(&c.id);
-    format!("  {name:<24} {:<16} {:<7} {:>4}  {}", c.queue, c.state, age(c.age_min), c.title)
+    let name = visible(c.code.as_deref().unwrap_or(&c.id));
+    let (queue, state, title) = (visible(&c.queue), visible(&c.state), visible(&c.title));
+    format!("  {name:<24} {queue:<16} {state:<7} {:>4}  {title}", age(c.age_min))
 }
 
 // The Queue page as lines, owner queue first. Lines that start in column 0 are headings.
@@ -99,7 +101,7 @@ pub fn queue_lines(q: &Queue) -> Vec<String> {
     out.push("Role queues".to_string());
     out.push(format!("  {:<18} {:>5} {:>6} {:>9}", "Role", "Ready", "Oldest", "In flight"));
     for (role, depth, oldest, running) in &q.roles {
-        out.push(format!("  {role:<18} {depth:>5} {:>6} {running:>9}", age(*oldest)));
+        out.push(format!("  {:<18} {depth:>5} {:>6} {running:>9}", visible(role), age(*oldest)));
     }
     let tiers: Vec<String> = q.tiers.iter().map(|(k, n)| format!("{k} {n}")).collect();
     out.push(format!("Dead-letter ladder: {}", tiers.join(", ")));
