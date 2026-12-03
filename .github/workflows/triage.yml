@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: khmoiz/software-factory
-          ref: b23b24fbf66b542d2b9b3809418dd76a5a1b61d9  # v0.1.0
+          ref: 0dbf0ee6c33b82ca646acd67d871e49312852d37  # v0.3.0
           path: gate
           persist-credentials: false
       - name: Set severity label
@@ -54,4 +54,4 @@ jobs:
             echo "The base branch has no .github/review-rules.toml yet. Skipping the sev label."
             exit 0
           fi
-          python3 gate/scripts/triage.py "$PR_NUMBER" --repo "$REPO" --rules .github/review-rules.toml --label
+          python3 gate/agent-review-gate/scripts/triage.py "$PR_NUMBER" --repo "$REPO" --rules .github/review-rules.toml --label
