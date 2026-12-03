@@ -39,7 +39,7 @@ jobs:
           esac
           # Fork PRs get a read-only GITHUB_TOKEN, so the label write would fail.
           if [ "$HEAD_REPO" != "$REPO" ]; then
-            echo "Fork PR from $HEAD_REPO: GITHUB_TOKEN is read-only here; skipping the sev label."
+            echo "Fork PR from $HEAD_REPO. GITHUB_TOKEN cannot write here. Skipping the sev label."
             exit 0
           fi
           python3 scripts/triage.py "$PR_NUMBER" --repo "$REPO" --label
