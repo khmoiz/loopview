@@ -34,7 +34,7 @@ branches:
           - "secrets / trufflehog"
           - "drift / drift"
           - "dependency-review / dependency-review"
-          - "gate / review-gate"
+          - "review-gate"
       enforce_admins: true
       required_linear_history: false
       required_conversation_resolution: true
@@ -55,6 +55,7 @@ branches:
           - "build (windows-latest)"
           - "secrets / gitleaks"
           - "secrets / trufflehog"
+          - "review-gate"
       enforce_admins: true
       allow_force_pushes: false
       allow_deletions: false
@@ -72,6 +73,7 @@ branches:
           - "build (windows-latest)"
           - "secrets / gitleaks"
           - "secrets / trufflehog"
+          - "review-gate"
       enforce_admins: true
       allow_force_pushes: false
       allow_deletions: false
@@ -89,6 +91,7 @@ branches:
           - "build (windows-latest)"
           - "secrets / gitleaks"
           - "secrets / trufflehog"
+          - "review-gate"
       enforce_admins: true
       allow_force_pushes: false
       allow_deletions: false
