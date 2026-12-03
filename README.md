@@ -105,7 +105,7 @@ Click a screen for full size.
 | `g` (Flow) | Show one lane, then the next, then all |
 | `d` (Flow) | Show or hide the done list |
 | `s` (Cards) | Sort by worst state or by card id |
-| `f` (Cards) | Cycle the filter: all, red, amber, green, open, then each role |
+| `f` (Cards) | Cycle the filter: all, red, amber, green, open, then each worker and reviewer by name |
 | `r` | Reload the files |
 | `?` | Show the keys |
 | `q` or `Esc` | Quit |
