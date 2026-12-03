@@ -742,6 +742,29 @@ fn table_names_the_stage_as_executor_or_you_and_shows_the_profile() {
     row_with(&rows, &["◆ owner queue", "P2-F3", "you", "default", "4d 14h", "paused: resume or archive? ▲ oldest"]);
 }
 
+/// One running card whose wire stage is `worker`, on a file whose `stages` list is `stages`.
+fn worker_card_flow(stages: &str) -> String {
+    format!(
+        r#"{{"format":2,"board":"forge","generated":"2026-11-16T10:00:00-05:00","stages":{stages},"cards":[{{"card":"t_w1","code":"ALPHA-1","group":"ALPHA","title":"[dev] invented worker card","state":"run","wire_stage":"worker","stage":"worker","status":"running","in_stage_minutes":4,"parents":[],"profile":"worker-haiku","served_model":"claude-haiku-5-5"}}],"side":{{}}}}"#
+    )
+}
+
+#[test]
+fn table_labels_a_worker_card_worker_when_the_list_names_worker() {
+    let app = app_with_flow(&worker_card_flow(r#"["queued","plan","worker","executor","done"]"#));
+    let rows = page(&app, 130, 40);
+    row_with(&rows, &["▶ run", "ALPHA-1", "worker"]);
+    assert!(!rows.iter().any(|r| r.contains("ALPHA-1") && r.contains("executor")), "{}", rows.join("\n"));
+}
+
+#[test]
+fn table_marks_a_worker_card_unknown_when_the_list_names_neither_worker_nor_executor() {
+    let app = app_with_flow(&worker_card_flow(r#"["queued","plan","build","done"]"#));
+    let rows = page(&app, 130, 40);
+    row_with(&rows, &["▶ run", "ALPHA-1", "worker ?"]);
+    assert!(!rows.iter().any(|r| r.contains("ALPHA-1") && r.contains("executor")), "{}", rows.join("\n"));
+}
+
 #[test]
 fn stuck_and_on_you_rows_show_their_cause_and_action() {
     let rows = page(&flow_app(), 130, 40);

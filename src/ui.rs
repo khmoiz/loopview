@@ -1669,19 +1669,22 @@ fn table_header(band: Band, w: usize, t: &Theme) -> Line<'static> {
 }
 
 /// The stage of a card in the table and the pane: `you` for an owner pause, `advisor` for a detour, else the
-/// wire column. Queued cards have none. A stage the file's `stages` does not name gets a ` ?` mark (see the README).
+/// column the card is drawn in. Queued cards have none. With a `stages` list the label is the list's name for
+/// that column (the same lookup as `data::stage_index`). A wire the list does not name falls back to the first
+/// column and gets a ` ?` mark (see the README). Without `stages` the five default names are shown as before.
 fn stage_cell(c: &FlowCard, stages: Option<&[String]>) -> String {
     match c.state.as_str() {
         "on_you" => "you".to_string(),
         "queued" | "parked" => String::new(),
         _ if c.wire_stage == "advisor" => "advisor".to_string(),
-        _ => match c.wire_stage.as_str() {
-            "worker" | "executor" => "executor".to_string(),
-            "orchestrator" | "owner" => "queued".to_string(),
-            other => match stages {
-                Some(list) if data::stage_index(list, other).is_none() => format!("{other} ?"),
-                _ => other.to_string(),
+        _ => match (stages, c.wire_stage.as_str()) {
+            (Some(list), wire) => match data::stage_index(list, wire) {
+                Some(k) => list[k].clone(),
+                None => format!("{wire} ?"),
             },
+            (None, "worker" | "executor") => "executor".to_string(),
+            (None, "orchestrator" | "owner") => "queued".to_string(),
+            (None, other) => other.to_string(),
         },
     }
 }
