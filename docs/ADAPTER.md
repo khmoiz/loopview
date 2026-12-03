@@ -28,11 +28,11 @@ Example (from `demo/metrics.json`):
  "cards": [{"card": "t_api01", "code": "API-1", "tries": 1, "done": true}]}
 ```
 
-Optional `thresholds` (object of `{good, bad, higher_is_better}` per metric) sets the Health State and bar colour; without it the built-in limits apply.
+Optional `thresholds` (object of `{good, bad, higher_is_better}` per metric) sets the Health State and bar colour. Without it, the built-in limits apply.
 
 Metrics rules (checked by `--check`):
 
-- `threshold-shape`: warning. A `thresholds` entry has a non-number limit, `good` equal to `bad`, or a metric name that `health.metrics` does not list. The entry is ignored.
+- `threshold-shape`: warning. A `thresholds` entry has a non-number limit, `good` equal to `bad`, or a metric name that `health.metrics` does not list. `--check` ignores the entry.
 
 ### 2. Flow: `runs/loop/flow/<board>.json` (`--board` or `--flow`)
 
@@ -45,7 +45,7 @@ Feeds the Flow page.
 | `cards` | yes | List of flow cards. |
 | `side` | yes | Object. Holds `health`, `owner`, `advisor`, `engine`, `watch`. May be `{}`. |
 | `system` | no | Memory and model load figures. |
-| `stages` | no | Ordered list of stage names (at most 16 are read). Each name is one column. |
+| `stages` | no | Ordered list of stage names (it reads at most 16). Each name is one column. |
 | `format` | no | Positive integer. 1 or 2 is normal. |
 
 Each flow card needs these fields to appear on a lane:
@@ -54,7 +54,7 @@ Each flow card needs these fields to appear on a lane:
 Optional card fields: `status`, `parents` (list of card codes), `cause`, `next_action`, `refused`, `rework`, `runs`, `detour_from`, `round`.
 
 - `state` is one of `queued`, `run`, `done`, `stuck`, `on_you`, `parked`.
-- `wire_stage` names the column. Without `stages`, the five default columns are `queued`, `plan`, `executor`, `reviewer`, `done`. `worker` reads as `executor` ONLY when the file has no `stages` list; with `stages`, matches are exact.
+- `wire_stage` names the column. Without `stages`, the five default columns are `queued`, `plan`, `executor`, `reviewer`, `done`. `worker` reads as `executor` ONLY when the file has no `stages` list. When the file has a `stages` list, matches are exact.
 
 Example card (from `demo/flow.json`):
 
@@ -67,7 +67,7 @@ Example card (from `demo/flow.json`):
 Stages and format (checked by `--check`):
 
 - `stage-known`: error. A card's `stage` is not a known stage.
-- `wire-known`: warning. A card's `wire_stage` is not in `stages`; the card goes to the first column and shows ` ?`.
+- `wire-known`: warning. A card's `wire_stage` is not in `stages`. The card goes to the first column. It shows ` ?`.
 - `stages-shape`, `stages-too-many`, `stages-unique`: warnings.
 - `format-shape`: warning. `format-known`: warning when above 2.
 
@@ -96,7 +96,7 @@ Queue rules (checked by `--check`):
 - `depth` is the count of cards in that role's queue whose `group` is not `running`. A running card is not counted in `depth`.
 - `queue-depth` and `queue-running`: errors when a count disagrees with the cards.
 - `queue-role-known`: warning when a card's `queue` is not a key in `queues`.
-- `state` on a queue card is shown as text. `--check` does not check it. Use the same values as the flow file (`queued`, `run`, `done`, `stuck`, `on_you`, `parked`) so the files agree.
+- `state` on a queue card shows as text. `--check` does not check it. Use the same values as the flow file (`queued`, `run`, `done`, `stuck`, `on_you`, `parked`) so the files agree.
 
 ## The exporter prompt
 
@@ -121,8 +121,8 @@ Report the exit code and the final output of --check.
 
 ## What `--check` proves and what it does not
 
-`--check` proves the shape: valid JSON, required sections, the right types, no ISO time in the future, and
-that the files agree with each other (for example, the totals match the cards).
+`--check` proves the shape. It checks valid JSON, required sections, the right types, and no ISO time in the future.
+It also checks that the files agree with each other. For example, the totals match the cards.
 
 It does not prove that a value is true. A wrong count that agrees with the rest of the file passes.
 It cannot find a card or run that the exporter left out. It has no price table, so it cannot check model names or costs.

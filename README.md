@@ -3,7 +3,7 @@
 <h1 align="center"><img src="docs/brand/logo.png" width="720" alt="loopview"></h1>
 
 <p align="center">
-A terminal dashboard for a team of coding agents: which task each agent holds,
+A terminal dashboard for a team of coding agents. It shows which task each agent holds,
 what is stuck and why, what waits on you, and what the run costs in tokens.
 </p>
 
@@ -45,15 +45,15 @@ cargo run --release -- --demo
 | Linux | any terminal with UTF-8 | `cargo` needs a C linker: `sudo apt install build-essential` on Debian and Ubuntu. |
 | Windows | Windows Terminal | Use Windows Terminal, not the old console: the screen uses box-drawing and symbol characters. Install Rust with `rustup-init.exe`. |
 
-Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour entry otherwise. Set `NO_COLOR` to a non-empty value to remove colour; every state also has a symbol and a word, so nothing is lost.
+Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour entry otherwise. Set `NO_COLOR` to a non-empty value to turn off colour. Every state also has a symbol and a word, so nothing is lost.
 
-No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits, and `loopview --demo --json` prints the flow data as one JSON object.
+No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits. `loopview --demo --json` prints the flow data as one JSON object.
 
-CI builds and tests each change on Linux, macOS and Windows for PRs into `main` and pushes to `main`, and on Linux only for PRs into and pushes to `dev`.
+CI builds and tests each change on Linux, macOS and Windows for PRs into `main` and for pushes to `main`. For PRs into and pushes to `dev`, CI runs on Linux only.
 
 ## What it is for
 
-I run a build loop where one large model plans the work as cards on a task board, cheaper models write the code, and reviewer models accept or reject each card. The loop runs for hours without me.
+I run a build loop where one large model plans the work as cards on a task board. Cheaper models write the code, and reviewer models accept or reject each card. The loop runs for hours without me.
 
 A task board shows me where the cards are. It does not show me the things I need to know when I come back:
 
@@ -84,8 +84,8 @@ loopview answers these on one screen. It only reads: it cannot start, stop or ch
 
 <table>
 <tr>
-<td width="50%"><a href="docs/screens/flow.png"><img src="docs/screens/flow.png" alt="Flow page: one lane per card group, stuck and owner-queue cards marked, with the reason and next step below"></a><br><b>Flow</b>: where each card is, and why the stuck ones are stuck</td>
-<td width="50%"><a href="docs/screens/cards.png"><img src="docs/screens/cards.png" alt="Cards page: every card worst first, with the selected card's trail, models, tokens and cost"></a><br><b>Cards</b>: tries, first-pass result and cost per card</td>
+<td width="50%"><a href="docs/screens/flow.png"><img src="docs/screens/flow.png" alt="Flow page: one lane per card group. Stuck cards show the reason and next step."></a><br><b>Flow</b>: where each card is, and why the stuck ones are stuck</td>
+<td width="50%"><a href="docs/screens/cards.png"><img src="docs/screens/cards.png" alt="Cards page: every card, worst first. Each card shows its trail, models, tokens and cost."></a><br><b>Cards</b>: tries, first-pass result and cost per card</td>
 </tr>
 <tr>
 <td width="50%"><a href="docs/screens/fails.png"><img src="docs/screens/fails.png" alt="Fails page: rejection causes as a bar chart, fault counts and findings"></a><br><b>Fails</b>: why reviews reject work</td>
@@ -115,7 +115,7 @@ Click a screen for full size.
 
 ## How it works
 
-[![Architecture: the agent loop's exporter writes three JSON files; loopview's Rust modules read them and draw the terminal pages or print text and JSON; the orchestrator reads that JSON back](docs/architecture.png)](docs/architecture.png)
+[![Architecture: the loop writes three JSON files. loopview reads them and draws the pages. The orchestrator reads the JSON back](docs/architecture.png)](docs/architecture.png)
 
 Click the diagram for full size.
 
@@ -125,7 +125,7 @@ The loop writes JSON files and loopview reads them. That is the whole interface,
 - **`app.rs`** holds the state: the page, the selection, the filter. It checks the files every 2 seconds and reloads when one changes. If a reload fails, it keeps the last good read and says so on screen.
 - **`ui.rs`** draws the pages with [ratatui](https://ratatui.rs). The Flow layout is computed from the terminal width, so it works from 80 columns up.
 - **`plain.rs`** prints the same data as text or JSON for scripts. loopview picks this path by itself when stdout is not a terminal. The orchestrator in my loop reads `loopview --json` this way.
-- **`check.rs`** validates the three files for `--check`, one line per problem.
+- **`check.rs`** checks the three files for `--check`, one line per problem.
 - **`banner.rs`** holds the logo banner for `--help`, `--version` and the one-second splash.
 - **`theme.rs`** picks truecolor, 256 colours or no colour from the environment.
 
@@ -188,7 +188,7 @@ error metrics API-1 (total-tokens): total_tokens 111 is not tokens_in 100 + toke
 The stage and format rules are warnings, except `stage-known`:
 
 - `stages-shape`: `stages` is not a list of non-empty strings.
-- `stages-too-many`: `stages` lists more than 16 names; loopview reads the first 16.
+- `stages-too-many`: `stages` lists more than 16 names. loopview reads the first 16.
 - `stages-unique`: a stage name repeats.
 - `wire-known`: a card's `wire_stage` is not in `stages` (done, queued and advisor cards are exempt).
 - `format-shape`: `format` is not a positive integer.
@@ -209,7 +209,7 @@ Next, recount tokens from the Claude Code and Codex transcripts as a second sour
 
 It was built as the monitor for one system: my own agent loop.
 
-- The JSON format is that loop's export format. It has no version number and no written schema; the demo files and `tests/fixtures/` are the reference.
+- The JSON format is that loop's export format. It has no version number and no written schema. The demo files and `tests/fixtures/` are the reference.
 - The CVs and Apps pages show resume and job-application data, because that is what the loop was building. On any other project they stay empty.
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.
@@ -234,7 +234,7 @@ I ran the first three on the machine where my loop runs, and read the source of 
 - [agent-deck](https://github.com/asheshgoplani/agent-deck) starts and manages agent sessions, lists the ones waiting for you, and can run a conductor session that supervises the rest.
 - [AgentBoard](https://github.com/ayandexyz/agent-board) is a Kanban board that runs an agent per ticket in its own git worktree.
 
-loopview covers a different question. It shows work items going through a review pipeline: first-pass rate, rework and its cost, rejection causes, stuck cards with a reason, and what waits on you.
+loopview covers a different question. It shows work items as they go through a review pipeline. The view covers first-pass rate, rework and its cost, rejection causes, stuck cards with a reason, and what waits on you.
 
 ## Future work
 
@@ -256,13 +256,13 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-190 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells: every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
+190 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells. They cover every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
 
 To rebuild the recording, install [VHS](https://github.com/charmbracelet/vhs) and run `cargo build --release && vhs demo.tape`.
 
 ## How it was built
 
-The agent loop wrote most of this code, the same loop that loopview watches. I set the design, picked between layout options, and reviewed the results; worker models wrote the Rust and reviewer models checked each card against its spec.
+The agent loop wrote most of this code. It is the same loop that loopview watches. I set the design, picked between layout options, and reviewed the results. Worker models wrote the Rust, and reviewer models checked each card against its spec.
 
 Since the split into its own repo, each change follows one path:
 
