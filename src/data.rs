@@ -348,6 +348,19 @@ pub struct Flow {
     pub health: Option<(String, String)>,
     /// The system block. None when the file has none.
     pub system: Option<System>,
+    /// The file's `stages`: the wire columns in order. None when the file has none (today's five).
+    pub stages: Option<Vec<String>>,
+    /// The file's `format` (1 when absent). Above 2, the viewer still reads what it can.
+    pub format: u64,
+}
+
+/// The wire columns when the file has no `stages`.
+pub const DEFAULT_STAGES: [&str; 5] = ["queued", "plan", "executor", "reviewer", "done"];
+
+/// The column of a wire stage in `stages`. `worker` is the same column as `executor`. None when the list has no such stage.
+pub fn stage_index(stages: &[String], wire: &str) -> Option<usize> {
+    let want = if wire == "worker" { "executor" } else { wire };
+    stages.iter().position(|s| s == want)
 }
 
 /// The memory gate, the local LLM and the agents, as the flow file names them. A null field is None.
@@ -527,6 +540,12 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
         }),
         health,
         system: root.get("system").filter(|s| s.is_object()).map(system_of),
+        stages: root
+            .get("stages")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect::<Vec<String>>())
+            .filter(|s| !s.is_empty()),
+        format: uint(&root, "format").unwrap_or(1),
     })
 }
 

@@ -1551,3 +1551,79 @@ fn shared_legend_has_its_own_row_at_130x40() {
     let leg = rows.iter().find(|r| r.contains("█ value")).expect("no legend row");
     assert!(!leg.contains("oldest") && !leg.contains('╌'), "the legend shares a row with a chart footer:\n{leg}");
 }
+
+// ---- Flow columns from the file's own `stages` list -------------------------------------------
+
+/// The invented six-stage flow: queued, plan, build, test, review, done.
+const SIX_STAGE: &str = include_str!("fixtures/flow_six_stages.json");
+
+/// Column index of a word in a row, counted in characters (the wire has multi-byte marks).
+fn at(row: &str, part: &str) -> usize {
+    let i = row.find(part).unwrap_or_else(|| panic!("no {part:?} in {row:?}"));
+    row[..i].chars().count()
+}
+
+#[test]
+fn six_stage_file_draws_its_own_columns_at_80_120_and_160() {
+    for w in [80u16, 120, 160] {
+        let rows = page(&app_with_flow(SIX_STAGE), w, 40);
+        let names = row_with(&rows, &["queued", "plan", "build", "test", "review", "done"]);
+        let names = &rows[names];
+        assert!(!names.contains("executor") && !names.contains("reviewer"), "{names}");
+        // Each run card sits in its own column, in order.
+        let lane = &rows[row_with(&rows, &["ALPHA", "[▶ ALPHA-2]"])];
+        assert!(at(lane, "ALPHA-2") < at(lane, "ALPHA-3"), "{lane}");
+        assert!(
+            at(names, "plan") <= at(lane, "ALPHA-2") && at(lane, "ALPHA-2") < at(names, "build"),
+            "{names}\n{lane}"
+        );
+        assert!(
+            at(names, "build") <= at(lane, "ALPHA-3") && at(lane, "ALPHA-3") < at(names, "test"),
+            "{names}\n{lane}"
+        );
+    }
+}
+
+#[test]
+fn seven_stage_file_draws_seven_columns_at_80_120_and_160() {
+    let json = SIX_STAGE.replace(
+        "\"stages\": [\"queued\", \"plan\", \"build\", \"test\", \"review\", \"done\"]",
+        "\"stages\": [\"queued\", \"plan\", \"build\", \"test\", \"review\", \"deploy\", \"done\"]",
+    );
+    assert_ne!(json, SIX_STAGE);
+    for w in [80u16, 120, 160] {
+        let rows = page(&app_with_flow(&json), w, 40);
+        let names = &rows[row_with(&rows, &["queued", "plan", "build", "test", "review"])];
+        // The seventh name is cut to its column, never wrapped onto another row.
+        assert!(names.contains("deploy") || names.contains("deplo"), "{names}");
+        assert!(names.contains("done") || names.contains("don"), "{names}");
+        // Every row holds the page: nothing wraps past the screen width.
+        assert!(rows.iter().all(|r| r.chars().count() <= usize::from(w)), "{w} columns:\n{}", rows.join("\n"));
+    }
+}
+
+#[test]
+fn a_wire_stage_the_list_does_not_name_is_shown_in_the_first_column() {
+    let json = SIX_STAGE.replace("\"wire_stage\": \"test\"", "\"wire_stage\": \"deploy\"");
+    assert_ne!(json, SIX_STAGE);
+    let rows = page(&app_with_flow(&json), 130, 40);
+    let names = &rows[row_with(&rows, &["queued", "plan", "build"])];
+    let lane = &rows[row_with(&rows, &["ALPHA-4"])];
+    assert!(at(lane, "ALPHA-4") < at(names, "plan"), "{names}\n{lane}");
+}
+
+#[test]
+fn a_format_above_2_gives_one_warning_line_and_still_shows_the_cards() {
+    let json = SIX_STAGE.replace("\"format\": 2", "\"format\": 3");
+    let rows = page(&app_with_flow(&json), 130, 40);
+    row_with(&rows, &["Flow format 3 is newer than this viewer", "Showing what it can."]);
+    row_with(&rows, &["ALPHA-3"]);
+    assert_eq!(rows.iter().filter(|r| r.contains("newer than this viewer")).count(), 1);
+}
+
+#[test]
+fn a_file_without_stages_keeps_the_five_columns() {
+    let rows = page(&flow_app(), 130, 40);
+    row_with(&rows, &["queued", "plan", "executor", "reviewer", "done"]);
+    assert!(rows.iter().all(|r| !r.contains("newer than this viewer")));
+}

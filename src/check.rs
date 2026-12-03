@@ -314,14 +314,37 @@ fn flow_checks(rep: &mut Report, raw: &Value, f: &Flow) {
     for code in duplicates(f.cards.iter().map(|c| c.code.as_str())) {
         rep.err(FLOW, "card-codes-unique", &code, "card code appears more than once");
     }
+    let known: Vec<String> = f.stages.clone().unwrap_or_else(|| STAGES.iter().map(|s| s.to_string()).collect());
+    if f.format > 2 {
+        rep.warn(
+            FLOW,
+            "format-known",
+            "format",
+            format!("format {} is newer than this check reads (1 and 2)", f.format),
+        );
+    }
     for c in &f.cards {
-        if !c.stage.is_empty() && !STAGES.contains(&c.stage.as_str()) && !c.stage.starts_with("blocked") {
+        if !c.stage.is_empty() && !known.contains(&c.stage) && !c.stage.starts_with("blocked") {
             rep.err(
                 FLOW,
                 "stage-known",
                 &c.code,
-                format!("stage \"{}\" is not a known stage ({})", c.stage, STAGES.join(", ")),
+                format!("stage \"{}\" is not a known stage ({})", c.stage, known.join(", ")),
             );
+        }
+        if let Some(list) = &f.stages {
+            if c.wire_stage != "advisor" && data::stage_index(list, &c.wire_stage).is_none() {
+                rep.warn(
+                    FLOW,
+                    "wire-known",
+                    &c.code,
+                    format!(
+                        "wire stage \"{}\" is not in the file's stages ({}); shown in the first column",
+                        c.wire_stage,
+                        list.join(", ")
+                    ),
+                );
+            }
         }
         for p in &c.parents {
             if find(p).is_none() {

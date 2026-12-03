@@ -158,6 +158,26 @@ A flow card needs only a few fields to appear on a lane:
 }
 ```
 
+A loop with other steps names them in the flow file. These two fields are optional:
+
+| Field | Meaning |
+|---|---|
+| `stages` | A list of stage names, in column order. The Flow page draws one column per name and places each card by its `wire_stage`. A card whose `wire_stage` is not in the list is shown in the first column, and `--check` warns about it. Without `stages`, the page has the five columns queued, plan, executor, reviewer and done. |
+| `format` | The format of the file, as an integer. loopview reads format 1 (no `stages`) and format 2 (with `stages`). A higher number gives one warning line, and the viewer still shows what it can. Default 1. |
+
+```json
+{
+  "format": 2,
+  "board": "yourboard",
+  "stages": ["queued", "plan", "build", "test", "review", "done"],
+  "cards": [
+    { "card": "t_api12", "code": "API-12", "group": "API", "state": "run", "wire_stage": "test", "stage": "test" }
+  ]
+}
+```
+
+A stage name is cut to its column when the column is narrow. `--check` uses the `stages` list for its `stage-known` check. A `stages` list that is empty counts as absent.
+
 ```sh
 cd your-project
 loopview --board yourboard
