@@ -32,6 +32,8 @@ pub fn json(app: &App) -> Option<Value> {
             })
         })
         .collect();
+    let (colour, cause) = data::worst_health(flow.health.as_ref(), m);
+    let health = json!({"colour": colour, "cause": cause});
     let refused: Vec<Value> =
         flow.engine.refused.iter().map(|(code, reason)| json!({"code": code, "reason": reason})).collect();
     Some(json!({
@@ -44,10 +46,7 @@ pub fn json(app: &App) -> Option<Value> {
             "engine_errors": flow.engine.errors,
             "refused_releases": refused,
             "watch_alerts": flow.watch.alerts,
-            "health": flow.health.as_ref().map(|_| {
-                let (colour, cause) = data::worst_health(flow.health.as_ref(), m);
-                json!({"colour": colour, "cause": cause})
-            }),
+            "health": health,
         },
     }))
 }

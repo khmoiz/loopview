@@ -804,7 +804,8 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 pub fn worst_health(file: Option<&(String, String)>, m: &Metrics) -> (String, String) {
     let worst = m.overall;
     if let Some((s, c)) = file {
-        if State::parse(s).severity() >= worst.severity() {
+        let known = State::parse(s);
+        if known != State::Unknown && known.severity() >= worst.severity() {
             return (s.clone(), c.clone());
         }
     }
@@ -863,7 +864,11 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
         });
     }
     // Overall is the worst of the file's value and every metric state, so a red metric is never hidden.
-    let mut overall_state = State::parse(&overall);
+    // An unknown word ranks below green: it never raises the overall state above green.
+    let mut overall_state = match State::parse(&overall) {
+        State::Unknown => State::Green,
+        known => known,
+    };
     for m in &metrics {
         if m.state.severity() > overall_state.severity() {
             overall_state = m.state;
