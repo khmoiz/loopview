@@ -624,7 +624,16 @@ pub fn run(file: Option<PathBuf>, flow: Option<PathBuf>, queue: Option<PathBuf>,
         text += &visible(&line);
         text.push('\n');
     }
-    text += &format!("errors: {errors}, warnings: {}\n", findings.len() - errors);
+    // The actions config is checked only when it exists. A missing file means actions are off, which is fine.
+    let mut errors = errors;
+    let warnings = findings.len() - errors;
+    let actions_path = crate::actions::config_path();
+    if let crate::actions::Load::Invalid(msg) = crate::actions::load(&actions_path) {
+        text += &visible(&format!("error {} (actions): {msg}", actions_path.display()));
+        text.push('\n');
+        errors += 1;
+    }
+    text += &format!("errors: {errors}, warnings: {warnings}\n");
     // write_all, not print!: a closed pipe must end quietly, as in plain.rs.
     let _ = std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes());
     if errors == 0 {
