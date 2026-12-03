@@ -323,7 +323,8 @@ fn footer_shows_run_running_and_result_at_80x24() {
 /// The stop action with no `confirm` line. The engine must still ask for the card code.
 /// Its command touches a marker file in the scratch folder, so a run is visible on disk.
 fn stop_config(marker: &Path) -> String {
-    format!("[actions.stop]\ncommand = [\"touch\", \"{}\"]\n", marker.display())
+    // TOML literal string (single quotes): a Windows path holds backslashes, which a "..." string reads as escapes.
+    format!("[actions.stop]\ncommand = ['touch', '{}']\n", marker.display())
 }
 
 /// The marker path inside the scratch folder that `flow_app(_, log)` uses.

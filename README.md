@@ -21,7 +21,7 @@ The recording uses the built-in demo board. Every name and number in it is made 
 You need a recent stable Rust toolchain from [rustup.rs](https://rustup.rs). I build with Rust 1.100.
 
 ```sh
-cargo install --git https://github.com/khmoiz/loopview
+cargo install --git https://github.com/khmoiz/loopview --tag v0.4.0
 loopview --demo
 ```
 
@@ -293,7 +293,7 @@ Open pull requests against `main`. For a patch fix to a release, open the pull r
 
 ## Checks
 
-The pre-commit hook runs `cargo fmt --check` and `gitleaks`. The pre-push hook runs `cargo clippy`, `cargo test` and `cargo deny check`. Install the hooks with one command, from a clone of khmoiz/software-factory: `python3 baseline/hooks/install.py --ref v0.6.1 --repo .`
+The pre-commit hook runs `cargo fmt --check` and `gitleaks`. The pre-push hook runs `cargo clippy`, `cargo test` and `cargo deny check`. Install the hooks with one command, from a clone of khmoiz/software-factory: `python3 baseline/hooks/install.py --ref v0.7.1 --repo .`
 
 ## Develop
 
