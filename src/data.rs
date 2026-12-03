@@ -360,10 +360,16 @@ pub const MAX_STAGES: usize = 16;
 /// The wire columns when the file has no `stages`.
 pub const DEFAULT_STAGES: [&str; 5] = ["queued", "plan", "executor", "reviewer", "done"];
 
-/// The column of a wire stage in `stages`. `worker` is the same column as `executor`. None when the list has no such stage.
+/// The column of a wire stage in `stages`. An exact match wins. `worker` falls back to the `executor` column
+/// only when the list has no `worker`. None when the list has no such stage.
 pub fn stage_index(stages: &[String], wire: &str) -> Option<usize> {
-    let want = if wire == "worker" { "executor" } else { wire };
-    stages.iter().position(|s| s == want)
+    stages.iter().position(|s| s == wire).or_else(|| {
+        if wire == "worker" {
+            stages.iter().position(|s| s == "executor")
+        } else {
+            None
+        }
+    })
 }
 
 /// The memory gate, the local LLM and the agents, as the flow file names them. A null field is None.
@@ -554,7 +560,7 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
                     .collect::<Vec<String>>()
             })
             .filter(|s| !s.is_empty()),
-        format: uint(&root, "format").unwrap_or(1),
+        format: uint(&root, "format").filter(|&n| n > 0).unwrap_or(1),
     })
 }
 
@@ -1074,5 +1080,23 @@ mod tests {
         let input = r#"{"health": {"overall": "green", "metrics": {}}, "durations": {"profiles": {}}}"#;
         let d = parse(input).unwrap().durations.unwrap();
         assert!(d.cards.is_none() && d.profiles.is_empty());
+    }
+
+    #[test]
+    fn worker_takes_its_own_column_when_the_list_names_worker() {
+        let stages: Vec<String> = ["queued", "plan", "worker", "executor", "done"].map(String::from).to_vec();
+        assert_eq!(stage_index(&stages, "worker"), Some(2));
+    }
+
+    #[test]
+    fn worker_falls_back_to_executor_when_the_list_has_no_worker() {
+        let stages: Vec<String> = ["queued", "plan", "executor", "done"].map(String::from).to_vec();
+        assert_eq!(stage_index(&stages, "worker"), Some(2));
+    }
+
+    #[test]
+    fn format_zero_is_read_as_one() {
+        let f = parse_flow(r#"{"board": "b", "format": 0, "cards": []}"#).unwrap();
+        assert_eq!(f.format, 1);
     }
 }
