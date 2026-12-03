@@ -1,0 +1,43 @@
+{
+  "generated": "2020-01-01T00:00:00Z",
+  "scope": "live",
+  "health": {
+    "overall": "purple",
+    "metrics": {
+      "done_without_ack": {"value": 0, "state": "green"}
+    }
+  },
+  "system": {"cards": 5, "done": 3},
+  "executors": {
+    "w-1": {"cards": 2, "cards_first_verdict": 2, "first_pass_acceptance": 1.0, "mean_tries_done": 1.0}
+  },
+  "reviewers": {},
+  "models": {
+    "m-1": {
+      "runs": 3, "cards": 2, "profiles": ["worker"],
+      "tokens_in": 1000, "tokens_out": 10, "fresh_in": 100, "cache_write": 200, "cache_read": 600,
+      "cache_hit": 0.9, "tokens_per_run": 333.0, "est_cost_usd": 0.1,
+      "last_seen": "2020-01-01T00:00:00Z", "flags": []
+    }
+  },
+  "context": {
+    "per_card": {"cost_usd": 0.5, "count": 3},
+    "per_role": {
+      "worker": {"cost_usd": 0.30, "count": 2},
+      "reviewer": {"cost_usd": 0.10, "count": 1}
+    }
+  },
+  "cards": [
+    {"card": "t_a1", "code": "API-1", "title": "[dev] alpha", "done": true, "tracked": true, "acked": true,
+     "tries": 1, "verdicts": ["pass"], "reviewers": ["rev-1"], "first_pass": "yes", "executor": "w-1",
+     "tokens_in": 100, "tokens_out": 10, "total_tokens": 111, "cost_usd": 0.1},
+    {"card": "t_a2", "code": "API-2", "title": "[dev] beta", "done": true, "tracked": true, "acked": false,
+     "tries": 1, "verdicts": ["pass"], "reviewers": ["rev-1"], "first_pass": "yes", "executor": "w-1",
+     "tokens_in": 50, "tokens_out": 5, "total_tokens": 55, "cost_usd": 0.1},
+    {"card": "t_a3", "code": "API-1", "title": "[dev] gamma", "done": false, "tracked": true, "acked": false,
+     "tries": 1, "verdicts": ["fail"], "reviewers": ["rev-1"], "executor": "w-2",
+     "tokens_in": 20, "tokens_out": 2, "total_tokens": 22, "cost_usd": 0.05},
+    {"card": "t_a4", "code": "API-4", "title": "[dev] delta", "done": false, "tracked": true, "acked": false,
+     "tries": 0, "verdicts": [], "executor": "w-2"}
+  ]
+}

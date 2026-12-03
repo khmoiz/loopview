@@ -163,6 +163,25 @@ cd your-project
 loopview --board yourboard
 ```
 
+## Check the files
+
+`loopview --check` reads the same three files, with the same flags, and prints one line per problem:
+
+```
+error metrics API-1 (total-tokens): total_tokens 111 is not tokens_in 100 + tokens_out 10 = 110
+```
+
+It exits 1 when there is an error and 0 when there are only warnings. It never writes your files and makes no network call. Run `loopview --demo --check` to see a file set that passes. That command writes the demo files to a temp folder and deletes them at exit.
+
+It cannot catch:
+
+- A value that is wrong but agrees with the other values in the file. It cannot know the true count.
+- A card or a run that the exporter leaves out of every file.
+- Wrong model names or wrong prices. loopview has no price table.
+- Stale data, unless the `generated` time is in the future.
+
+The major next step is to recount tokens from the Claude Code and Codex transcripts as a second source, and compare the two.
+
 ## Limits
 
 loopview was built as the monitor for one system, my own agent loop, and it shows.
@@ -214,7 +233,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-149 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells: every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
+184 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells: every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
 
 To rebuild the recording, install [VHS](https://github.com/charmbracelet/vhs) and run `cargo build --release && vhs demo.tape`.
 

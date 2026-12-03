@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use loopview::app::App;
+use loopview::check;
 use loopview::theme::Theme;
 use loopview::{data, plain, ui};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
@@ -43,6 +44,9 @@ struct Cli {
     /// Show the built-in demo board (invented data, board `demo`). Combines with --plain and --json.
     #[arg(long, conflicts_with_all = ["file", "flow", "queue", "board"])]
     demo: bool,
+    /// Check the three data files and print each problem. Exit 1 on an error, 0 with warnings only. Never writes your files. With --demo it writes the demo files to a temp folder and deletes them at exit.
+    #[arg(long)]
+    check: bool,
 }
 
 /// The demo files. Their `generated` time is a placeholder that the write replaces with the current time.
@@ -144,6 +148,9 @@ fn view(cli: &Cli) -> ExitCode {
     if !data::valid_board(&cli.board) {
         eprintln!("loopview: --board takes letters, digits, '-' and '_' only: {}", cli.board);
         return ExitCode::from(2);
+    }
+    if cli.check {
+        return check::run(cli.file.clone(), cli.flow.clone(), cli.queue.clone(), &cli.board, now_epoch());
     }
     let file = cli.file.clone().unwrap_or_else(data::default_file);
     let metrics = match data::load(&file) {
