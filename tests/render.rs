@@ -1784,3 +1784,44 @@ fn flow_plan_header_reads_down_arrow_plan_at_80_columns() {
     let marks: usize = rows.iter().map(|r| r.matches('▼').count()).sum();
     assert_eq!(marks, 1, "▼ is only the plan mark:\n{}", rows.join("\n"));
 }
+
+fn ctrl(c: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+}
+
+#[test]
+fn ctrl_c_quits_from_every_page_and_overlay() {
+    for n in 0..Page::ALL.len() {
+        let mut app = app_from(GOOD);
+        for _ in 0..n {
+            app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        }
+        app.handle_key(ctrl('c'));
+        assert!(app.quit, "Ctrl-C quits on page {n}");
+    }
+    let mut app = app_from(GOOD);
+    app.handle_key(key('?'));
+    app.handle_key(ctrl('c'));
+    assert!(app.quit, "Ctrl-C quits with the help open");
+    let mut app = app_from(GOOD);
+    app.text = "jobhunter".into();
+    app.handle_key(ctrl('c'));
+    assert!(app.quit, "Ctrl-C quits with a filter set");
+}
+
+#[test]
+fn ctrl_c_ends_the_splash_as_a_quit_key() {
+    let mut app = app_from(GOOD);
+    app.splash_key(ctrl('c'));
+    assert!(app.quit, "Ctrl-C quits from the splash");
+}
+
+#[test]
+fn plain_c_does_not_quit() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('c'));
+    app.splash_key(key('c'));
+    assert!(!app.quit, "a plain c is not Ctrl-C");
+    app.handle_key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT));
+    assert!(!app.quit, "Shift-C is not Ctrl-C");
+}
