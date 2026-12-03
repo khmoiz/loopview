@@ -30,8 +30,10 @@ confirm = "type the card code"
 states = ["stuck"]
 "#;
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+/// A scratch folder unique to this test: the log name plus the process id. Parallel tests never share one.
+fn scratch(log: &str) -> PathBuf {
+    let stem = log.trim_end_matches(".log");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("actions-ui-{stem}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -43,6 +45,16 @@ fn key(c: char) -> KeyEvent {
 
 fn enter() -> KeyEvent {
     KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
+}
+
+/// Polls the finished-action channel until the run ends. Panics after 10 seconds.
+fn wait_for_run(app: &mut App) {
+    let start = std::time::Instant::now();
+    while app.job.is_some() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "run did not end");
+        app.poll_action();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 fn loaded(text: &str) -> Load {
@@ -60,7 +72,7 @@ fn flow_app(load: Load, log: &str) -> App {
     app.flow_path = PathBuf::from("tests/fixtures/flow_fixture.json");
     app.reload_flow();
     app.actions = load;
-    app.actions_log = scratch("actions-ui").join(log);
+    app.actions_log = scratch(log).join(log);
     app
 }
 
@@ -100,7 +112,7 @@ fn without_config_no_action_key_is_shown_or_run() {
 #[test]
 fn configured_actions_show_their_keys_in_the_hints() {
     let app = flow_app(loaded(CONFIG), "hints.log");
-    let flow = screen(&app, 120, 30);
+    let flow = screen(&app, 170, 30);
     assert!(flow.contains("n nudge"), "{flow}");
     assert!(flow.contains("N nudge full"), "{flow}");
     assert!(flow.contains("R retry"), "{flow}");
@@ -110,7 +122,7 @@ fn configured_actions_show_their_keys_in_the_hints() {
 fn only_the_configured_keys_are_hinted() {
     let only_nudge = "[actions.nudge]\ncommand = [\"true\"]\n";
     let app = flow_app(loaded(only_nudge), "partial.log");
-    let flow = screen(&app, 120, 30);
+    let flow = screen(&app, 170, 30);
     assert!(flow.contains("n nudge"), "{flow}");
     assert!(!flow.contains("N nudge full"), "{flow}");
     assert!(!flow.contains("R retry"), "{flow}");
@@ -149,6 +161,7 @@ fn enter_runs_and_the_card_row_shows_the_exit_code() {
     app.handle_key(key('n'));
     app.handle_key(enter());
     assert!(app.pending.is_none());
+    wait_for_run(&mut app);
     let id = app.selected_flow_card().unwrap().card.clone();
     assert_eq!(app.runs.get(&id).map(String::as_str), Some("nudge exit 0"));
     assert!(screen(&app, 120, 30).contains("last action: nudge exit 0"));
@@ -163,6 +176,7 @@ fn a_failing_command_shows_its_exit_code() {
     select_code(&mut app, "P2-RENDER");
     app.handle_key(key('N'));
     app.handle_key(enter());
+    wait_for_run(&mut app);
     let id = app.selected_flow_card().unwrap().card.clone();
     assert_eq!(app.runs.get(&id).map(String::as_str), Some("nudge_full exit 1"));
 }
@@ -190,6 +204,7 @@ fn typed_confirm_waits_for_the_card_code() {
     assert!(screen(&app, 120, 30).contains("typed: P2-RENDER"));
     app.handle_key(enter());
     assert!(app.pending.is_none());
+    wait_for_run(&mut app);
     let id = app.selected_flow_card().unwrap().card.clone();
     assert_eq!(app.runs.get(&id).map(String::as_str), Some("retry exit 0"));
 }
@@ -200,6 +215,7 @@ fn reload_clears_the_last_run() {
     select_code(&mut app, "P2-RENDER");
     app.handle_key(key('n'));
     app.handle_key(enter());
+    wait_for_run(&mut app);
     assert!(!app.runs.is_empty());
     app.handle_key(key('r'));
     assert!(app.runs.is_empty());
@@ -228,4 +244,61 @@ fn invalid_config_shows_one_warning_line() {
 fn an_absent_config_shows_no_warning_line() {
     let app = flow_app(Load::Off, "absent.log");
     assert!(!screen(&app, 120, 30).contains("Actions off"));
+}
+
+#[test]
+fn a_running_action_shows_running_and_keeps_the_screen_live() {
+    let slow = "[actions.nudge]\ncommand = [\"sleep\", \"2\"]\n";
+    let mut app = flow_app(loaded(slow), "live.log");
+    select_code(&mut app, "P2-RENDER");
+    app.handle_key(key('n'));
+    app.handle_key(enter());
+    assert!(app.pending.is_none());
+    let id = app.selected_flow_card().unwrap().card.clone();
+    assert_eq!(app.runs.get(&id).map(String::as_str), Some("running nudge…"));
+    assert!(screen(&app, 120, 30).contains("running nudge…"));
+    // A key handled while the command still runs: the screen answers at once.
+    let before = app.flow_done;
+    let started = std::time::Instant::now();
+    app.handle_key(key('d'));
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert_ne!(app.flow_done, before);
+    assert!(app.job.is_some(), "the sleep is still running");
+    wait_for_run(&mut app);
+    assert_eq!(app.runs.get(&id).map(String::as_str), Some("nudge exit 0"));
+}
+
+#[test]
+fn quit_during_a_run_stops_the_child_at_once() {
+    let slow = "[actions.nudge]\ncommand = [\"sleep\", \"5\"]\n";
+    let mut app = flow_app(loaded(slow), "quit.log");
+    select_code(&mut app, "P2-RENDER");
+    app.handle_key(key('n'));
+    app.handle_key(enter());
+    assert!(app.job.is_some());
+    let started = std::time::Instant::now();
+    app.handle_key(key('q'));
+    assert!(app.quit);
+    drop(app);
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "quit waited for the child");
+}
+
+#[test]
+fn footer_keeps_reload_and_quit_at_80x24_and_130x40() {
+    let app = flow_app(loaded(CONFIG), "footer.log");
+    for (w, h) in [(80, 24), (130, 40)] {
+        let text = screen(&app, w, h);
+        let foot = text.lines().last().unwrap();
+        assert!(foot.contains("r reload"), "{w}x{h}: {foot}");
+        assert!(foot.contains("q quit"), "{w}x{h}: {foot}");
+    }
+}
+
+#[test]
+fn help_lists_the_configured_actions() {
+    let mut app = flow_app(loaded(CONFIG), "help.log");
+    app.handle_key(key('?'));
+    let text = screen(&app, 120, 40);
+    assert!(text.contains("nudge full"), "{text}");
+    assert!(text.contains("retry"), "{text}");
 }

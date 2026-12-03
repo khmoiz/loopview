@@ -100,6 +100,7 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, theme: &Theme) -> std::io:
     let mut checked = Instant::now();
     while !app.quit {
         app.set_clock(now_epoch());
+        app.poll_action();
         terminal.draw(|f| ui::draw(f, app, theme))?;
         if event::poll(TICK)? {
             match event::read()? {

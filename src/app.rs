@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::actions::{self, Decision, Load, Pending};
+use crate::actions::{self, Decision, Job, Load, Pending};
 use crate::data::{self, Card, CardState, Flow, FlowCard, Metrics, Queue};
 
 /// Number of tabs. Keys 1 to 9 and 0 jump to them.
@@ -154,6 +154,8 @@ pub struct App {
     pub pending: Option<Pending>,
     /// Card id to the last action and its result (e.g. `nudge exit 0`). Cleared on the next reload.
     pub runs: BTreeMap<String, String>,
+    /// The action running on a background thread, if any. Its result lands in `runs` when it ends.
+    pub job: Option<Job>,
     /// Where action runs are logged (actions::log_path by default).
     pub actions_log: PathBuf,
     sel: [usize; PAGES],
@@ -188,6 +190,7 @@ impl App {
             actions: Load::Off,
             pending: None,
             runs: BTreeMap::new(),
+            job: None,
             actions_log: actions::log_path(),
             seen_queue: None,
             group_idx: 0,
@@ -477,6 +480,22 @@ impl App {
         out
     }
 
+    /// Help-screen lines for the configured actions, e.g. `n  nudge (Flow and Cards, confirm first)`.
+    pub fn action_help(&self) -> Vec<String> {
+        let Load::Loaded(config) = &self.actions else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for key in ['n', 'N', 'R'] {
+            if let Some(name) = Self::action_key(key) {
+                if config.actions.contains_key(name) {
+                    out.push(format!("{key:<19}{} (Flow, Cards; confirm first)", name.replace('_', " ")));
+                }
+            }
+        }
+        out
+    }
+
     /// Card id, card code and Flow state of the card an action would act on. None on other pages.
     fn action_target(&self) -> Option<(String, String, String)> {
         match self.page {
@@ -520,6 +539,10 @@ impl App {
             self.status = Some(format!("{name}: not allowed on a {state} card"));
             return;
         }
+        if self.job.is_some() {
+            self.status = Some("an action is already running".to_string());
+            return;
+        }
         self.pending = Some(Pending::new(name, action, &card, &code, &self.board));
     }
 
@@ -545,12 +568,28 @@ impl App {
                 let Some(pending) = self.pending.take() else {
                     return;
                 };
-                let outcome = pending.run(&self.actions_log, self.now);
-                let label = format!("{} {}", pending.name, actions::outcome_label(&outcome));
-                self.status = Some(label.clone());
-                self.runs.insert(pending.card.clone(), label);
+                let running = format!("running {}…", pending.name);
+                self.status = Some(running.clone());
+                self.runs.insert(pending.card.clone(), running);
+                self.job = Some(Job::start(pending, self.actions_log.clone(), self.now));
             }
         }
+    }
+
+    /// Takes the result of a finished action, if one is ready. Called on every loop turn; never blocks.
+    pub fn poll_action(&mut self) {
+        let Some(job) = self.job.as_ref() else {
+            return;
+        };
+        let Ok(outcome) = job.rx.try_recv() else {
+            return;
+        };
+        let Some(job) = self.job.take() else {
+            return;
+        };
+        let label = format!("{} {}", job.name, actions::outcome_label(&outcome));
+        self.status = Some(label.clone());
+        self.runs.insert(job.card.clone(), label);
     }
 
     fn go(&mut self, page: Page) {

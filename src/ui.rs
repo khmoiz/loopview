@@ -69,7 +69,7 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         Page::Models => models(f, body, app, t),
         Page::Queue => queue(f, body, app, t),
     }
-    let mut keys = if app.page == Page::Flow {
+    let keys = if app.page == Page::Flow {
         if f.area().width < 120 {
             FLOW_KEYS_SHORT
         } else {
@@ -81,20 +81,27 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         KEYS
     }
     .to_string();
-    if matches!(app.page, Page::Flow | Page::Cards) {
-        // The action keys go before "r reload"; no config means no action keys.
-        keys = keys.replacen(" · r reload", &format!("{} · r reload", app.action_hints()), 1);
-    }
-    let foot_text = match &app.status {
+    // The action hints go before "r reload" when they fit. Without room they are dropped; `?` still lists them.
+    let with_status = |keys: &str| match &app.status {
         Some(s) => format!("{s} · {keys}"),
-        None => keys,
+        None => keys.to_string(),
     };
+    let hinted = if matches!(app.page, Page::Flow | Page::Cards) {
+        keys.replacen(" · r reload", &format!("{} · r reload", app.action_hints()), 1)
+    } else {
+        keys.clone()
+    };
+    let width = foot.width as usize;
+    let mut foot_text = with_status(&hinted);
+    if foot_text.chars().count() > width {
+        foot_text = with_status(&keys);
+    }
     f.render_widget(Paragraph::new(Span::styled(foot_text, t.dim())), foot);
     if let Some(pending) = &app.pending {
         confirm(f, body, pending, t);
     }
     if app.show_help {
-        help(f, f.area(), t);
+        help(f, f.area(), t, &app.action_help());
     }
 }
 
@@ -2730,8 +2737,8 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     );
 }
 
-fn help(f: &mut Frame, area: Rect, t: &Theme) {
-    let lines = [
+fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
+    let mut lines: Vec<String> = [
         "Tab / Shift-Tab    next or previous page",
         "1 to 9, 0          jump to a page",
         "Up / Down, j / k   move the selection",
@@ -2742,13 +2749,17 @@ fn help(f: &mut Frame, area: Rect, t: &Theme) {
         "r                  reload the metrics file",
         "? or Esc           close this help",
         "q or Esc           quit",
-    ];
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    lines.extend(actions.iter().cloned());
     let w = 56.min(area.width);
     let h = (lines.len() as u16 + 2).min(area.height);
     let rect =
         Rect::new(area.x + (area.width.saturating_sub(w)) / 2, area.y + (area.height.saturating_sub(h)) / 2, w, h);
     f.render_widget(Clear, rect);
-    let body: Vec<Line> = lines.iter().map(|l| Line::styled(l.to_string(), t.text())).collect();
+    let body: Vec<Line> = lines.iter().map(|l| Line::styled(l.clone(), t.text())).collect();
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(t.line())
