@@ -303,17 +303,9 @@ To rebuild the recording, install [VHS](https://github.com/charmbracelet/vhs) an
 
 ## How it was built
 
-The agent loop wrote most of this code. It is the same loop that loopview watches. I set the design, picked between layout options, and reviewed the results. Worker models wrote the Rust, and reviewer models checked each card against its spec.
+An agent loop wrote most of this code. It is the same loop that loopview watches. I set the design and reviewed each change.
 
-Since the split into its own repo, each change follows one path:
-
-1. A GitHub issue with the goal, the scope and the acceptance checks.
-2. A worker model builds it on its own branch and opens a pull request against `main` with the real check output.
-3. CI runs format, lint and tests on Linux. It also runs them on macOS and Windows for release tags, `release/vX.Y` branches and manual runs.
-4. Five reviewer models read the pull request, one role each: security, UI, AI-written-code smells, software design, and fit to the issue. Each posts one comment that ends in PASS or CHANGES.
-5. It merges only when CI and all five say PASS. A CHANGES verdict goes back to the worker on the same branch.
-
-The pull requests and their review comments are on the repo.
+Review runs from the `agent-review-gate` part of [software-factory](https://github.com/khmoiz/software-factory). loopview pins a release of it and reads its own rules from `.github/review-rules.toml`. Pull requests and their review comments are on this repo.
 
 ## Brand
 

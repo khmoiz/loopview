@@ -10,6 +10,8 @@ readme = "README.md"
 keywords = ["agents", "dashboard", "tui", "ratatui", "llm"]
 categories = ["command-line-utilities"]
 publish = false
+# docs/brand is read by include_str! (src/banner.rs), so docs/ is excluded per file, not whole.
+exclude = [".github/", "demo.tape", "demo.gif", "docs/*.md", "docs/*.png", "docs/*.gif", "docs/screens/", "docs/actions.example.toml"]
 
 [dependencies]
 ratatui = "=0.30.2"
