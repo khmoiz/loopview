@@ -47,8 +47,10 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(triage.triage(["README.md", "src/actions.rs"], RULES)["level"], "S4")
 
     def test_release_base_is_top_level(self):
-        self.assertEqual(triage.triage(["README.md"], RULES, base="main")["level"], "S4")
-        self.assertEqual(triage.triage(["README.md"], RULES, base="origin/main")["level"], "S4")
+        self.assertEqual(triage.triage(["README.md"], RULES, base="release/v0.4")["level"], "S4")
+        self.assertEqual(triage.triage(["README.md"], RULES, base="origin/release/v0.4")["level"], "S4")
+        self.assertEqual(triage.triage(["README.md"], RULES, base="main")["level"], "S0")
+        self.assertEqual(triage.triage(["README.md"], RULES, base="origin/main")["level"], "S0")
         self.assertEqual(triage.triage(["README.md"], RULES, base="dev")["level"], "S0")
 
     def test_empty_list_is_default(self):

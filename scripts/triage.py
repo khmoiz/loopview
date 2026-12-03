@@ -7,7 +7,7 @@ Usage:
 
 Rules: .github/review-rules.toml. Each changed file takes the highest level whose
 globs match it; unmatched files take `default`. The PR takes the highest file level.
-A PR into `release_base` (main) takes the top level. --label sets one sev:S0..sev:S4
+A PR into a `release_base` glob (release/*) takes the top level. --label sets one sev:S0..sev:S4
 label on the PR and removes the other sev labels. Python stdlib only; GitHub access
 goes through pr_report.gh_api (argv list, no shell).
 """
@@ -86,12 +86,17 @@ def file_level(path, rules):
     return rules["default"]
 
 
+def is_release_base(base, pattern):
+    ref = base[len("origin/"):] if base.startswith("origin/") else base
+    return glob_re(pattern).fullmatch(ref) is not None
+
+
 def triage(files, rules, base=None):
     levels = rules["levels"]
     by_level = {name: [] for name in levels}
     for path in files:
         by_level[file_level(path, rules)].append(path)
-    if base is not None and base in (rules["release_base"], "origin/" + rules["release_base"]):
+    if base is not None and is_release_base(base, rules["release_base"]):
         level = max(levels, key=rank)
     elif files:
         level = max((file_level(f, rules) for f in files), key=rank)
