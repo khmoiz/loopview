@@ -1,8 +1,14 @@
 name: ci
 
 on:
-  push:
   pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main, dev]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
@@ -10,7 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # All three systems only for main (release PRs and pushes); everything into dev: Ubuntu only.
+        # Safe: no untrusted input; base_ref and ref are branch names chosen by the repo.
+        os: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main') && fromJSON('["ubuntu-latest","macos-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
