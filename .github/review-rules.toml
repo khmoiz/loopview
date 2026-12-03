@@ -1,6 +1,7 @@
 # Severity levels read by scripts/triage.py (tomllib). Keep plain tables only.
 # Each changed file takes the highest level whose paths match it; unmatched files take `default`.
 # A PR into `release_base` takes the top level.
+# `models` maps every role in `reviewers` to one model.
 default = "S2"
 release_base = "main"
 
@@ -9,28 +10,28 @@ name = "docs"
 paths = ["**/*.md", "docs/**"]
 reviewers = ["alignment"]
 qa = ["ste-lint", "links"]
-models = ["haiku"]
+models = { alignment = "haiku" }
 
 [levels.S1]
 name = "tooling"
 paths = ["tests/**", "scripts/**", ".github/**"]
 reviewers = ["software dev", "alignment"]
 qa = ["unit tests"]
-models = ["haiku", "software dev opus"]
+models = { "software dev" = "opus", alignment = "haiku" }
 
 [levels.S2]
 name = "screen"
 paths = ["src/ui.rs", "src/theme.rs", "src/banner.rs"]
 reviewers = ["UI/UX", "software dev", "alignment"]
 qa = ["render tests 80x24 and 130x40", "golden", "tmux capture"]
-models = ["haiku", "software dev opus"]
+models = { "UI/UX" = "haiku", "software dev" = "opus", alignment = "haiku" }
 
 [levels.S3]
 name = "data"
 paths = ["src/data.rs", "src/check.rs", "src/plain.rs"]
 reviewers = ["UI/UX", "software dev", "alignment", "AI dev", "security"]
 qa = ["hostile-input tests", "mutation check"]
-models = ["security and software dev opus"]
+models = { "UI/UX" = "haiku", "software dev" = "opus", alignment = "haiku", "AI dev" = "haiku", security = "opus" }
 
 [levels.S4]
 name = "exec"
@@ -38,4 +39,4 @@ name = "exec"
 paths = ["src/actions.rs", ".github/workflows/**", "Cargo.toml"]
 reviewers = ["UI/UX", "software dev", "alignment", "AI dev", "security"]
 qa = ["hostile-input tests", "mutation check", "live run with harmless commands"]
-models = ["security and software dev opus"]
+models = { "UI/UX" = "haiku", "software dev" = "opus", alignment = "haiku", "AI dev" = "haiku", security = "opus" }

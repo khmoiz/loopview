@@ -35,9 +35,7 @@ def rank(level):
     return int(level[1:])
 
 
-def load_rules(path=RULES_PATH):
-    with open(path, "rb") as fh:
-        data = tomllib.load(fh)
+def validate_rules(data):
     levels = data["levels"]
     if data["default"] not in levels:
         raise ValueError("default level is not defined")
@@ -47,7 +45,14 @@ def load_rules(path=RULES_PATH):
         for key in ("name", "paths", "reviewers", "qa", "models"):
             if key not in spec:
                 raise ValueError(f"level {name} lacks {key}")
+        if set(spec["models"]) != set(spec["reviewers"]):
+            raise ValueError(f"level {name}: models must name exactly the reviewers")
     return data
+
+
+def load_rules(path=RULES_PATH):
+    with open(path, "rb") as fh:
+        return validate_rules(tomllib.load(fh))
 
 
 def glob_re(pattern):
@@ -103,6 +108,11 @@ def triage(files, rules, base=None):
     }
 
 
+def build_result(pr, base, files, rules):
+    """Triage result plus the PR number and base ref (None for --base runs)."""
+    return {"pr": pr, "base": base, **triage(files, rules, base)}
+
+
 def render(result):
     lines = [f"{result['level']} {result['name']}", ""]
     lines.append("Matched files:")
@@ -111,9 +121,9 @@ def render(result):
             lines += [f"  {level}: {p}" for p in paths]
     else:
         lines.append("  none")
-    lines += ["", "Roles: " + ", ".join(result["reviewers"]),
-              "QA: " + ", ".join(result["qa"]),
-              "Models: " + ", ".join(result["models"])]
+    lines += ["", "Roles and models:"]
+    lines += [f"  {role}: {result['models'][role]}" for role in result["reviewers"]]
+    lines.append("QA: " + ", ".join(result["qa"]))
     return "\n".join(lines)
 
 
@@ -165,7 +175,7 @@ def main(argv=None):
         else:
             base = args.base
             files = git_changed(base)
-        result = triage(files, rules, base)
+        result = build_result(args.pr, base, files, rules)
         if args.label:
             apply_label(args.repo, args.pr, result["level"], rules)
     except pr_report.GhError as exc:

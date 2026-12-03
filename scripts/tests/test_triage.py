@@ -68,6 +68,29 @@ class RuleTests(unittest.TestCase):
         text = triage.render(triage.triage(["src/actions.rs"], RULES))
         self.assertTrue(text.startswith("S4 exec"))
 
+    def test_render_lists_role_model_pairs(self):
+        text = triage.render(triage.triage(["src/actions.rs"], RULES))
+        self.assertIn("  security: opus", text)
+        self.assertIn("  AI dev: haiku", text)
+
+    def test_every_level_has_one_model_per_role(self):
+        for name, spec in RULES["levels"].items():
+            self.assertEqual(set(spec["models"]), set(spec["reviewers"]), name)
+
+    def test_models_must_match_reviewers(self):
+        bad = {"default": "S0", "levels": {"S0": {
+            "name": "docs", "paths": ["*.md"], "reviewers": ["security"],
+            "qa": [], "models": {"alignment": "haiku"}}}}
+        with self.assertRaises(ValueError):
+            triage.validate_rules(bad)
+
+    def test_json_carries_pr_and_base(self):
+        result = triage.build_result(80, "main", ["src/actions.rs"], RULES)
+        self.assertEqual(result["pr"], 80)
+        self.assertEqual(result["base"], "main")
+        self.assertEqual(result["models"]["security"], "opus")
+        self.assertIsNone(triage.build_result(None, "dev", [], RULES)["pr"])
+
 
 if __name__ == "__main__":
     unittest.main()
