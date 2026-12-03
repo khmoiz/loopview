@@ -3,10 +3,20 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_loopview");
+
+/// A path that never exists. The actions config env var points here, so tests never read the real `~/.config`.
+const NO_ACTIONS_CONFIG: &str = "tests/fixtures/no_such_actions.toml";
+
+/// The binary with the actions config pinned to a missing file: actions are off, as on a clean machine.
+fn bin() -> Command {
+    let mut cmd = Command::new(BIN);
+    cmd.env("LOOPVIEW_ACTIONS_CONFIG", NO_ACTIONS_CONFIG);
+    cmd
+}
 const PLANTED: &str = "tests/fixtures/check_planted";
 
 fn run(args: &[&str]) -> (Option<i32>, String) {
-    let out = Command::new(BIN).arg("--check").args(args).output().unwrap();
+    let out = bin().arg("--check").args(args).output().unwrap();
     (out.status.code(), String::from_utf8(out.stdout).unwrap())
 }
 
@@ -81,7 +91,7 @@ fn the_planted_fixture_names_every_planted_mistake_and_counts_them() {
 
 #[test]
 fn demo_check_exits_zero_with_no_findings() {
-    let out = Command::new(BIN).args(["--demo", "--check"]).output().unwrap();
+    let out = bin().args(["--demo", "--check"]).output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert_eq!(text, "errors: 0, warnings: 0\n");
@@ -370,4 +380,24 @@ fn stage_known_says_past_the_first_16_for_a_card_on_the_17th_stage() {
     let line = out.lines().find(|l| l.contains("ALPHA-4") && l.contains("(stage-known):")).unwrap_or_default();
     assert!(line.contains("stage \"s16\" is past the first 16 stages, which the viewer does not read"), "{out}");
     assert!(!line.contains("is not in stages"), "{out}");
+}
+
+#[test]
+fn check_with_missing_actions_config_equals_clean_home_with_no_env_override() {
+    // Clean HOME, no env var: the default path is missing, so actions are off. Same output as an env var that points at a missing file.
+    let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join("check_clean_home");
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let clean = Command::new(BIN)
+        .arg("--check")
+        .arg("--demo")
+        .env("HOME", &home)
+        .env_remove("LOOPVIEW_ACTIONS_CONFIG")
+        .output()
+        .unwrap();
+    let pinned = bin().arg("--check").arg("--demo").output().unwrap();
+    assert_eq!(clean.status.code(), pinned.status.code());
+    let (clean_out, pinned_out) = (String::from_utf8(clean.stdout).unwrap(), String::from_utf8(pinned.stdout).unwrap());
+    assert_eq!(clean_out, pinned_out);
+    assert!(!pinned_out.contains("(actions)"), "no actions finding");
 }
