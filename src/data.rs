@@ -57,6 +57,60 @@ pub struct Metric {
     pub state: State,
 }
 
+/// A limit set in the metrics file (`thresholds`). Green at or past `good`, red at or past `bad` on the other
+/// side, amber between. Only a valid entry is kept; see `parse_limit`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limit {
+    pub good: f64,
+    pub bad: f64,
+    pub higher_is_better: bool,
+}
+
+impl Limit {
+    pub fn state(&self, v: f64) -> State {
+        let (good_side, bad_side) =
+            if self.higher_is_better { (v >= self.good, v <= self.bad) } else { (v <= self.good, v >= self.bad) };
+        if good_side {
+            State::Green
+        } else if bad_side {
+            State::Red
+        } else {
+            State::Amber
+        }
+    }
+
+    /// The Threshold column text, e.g. "green 0.9 or more; red 0.5 or less".
+    pub fn text(&self) -> String {
+        if self.higher_is_better {
+            format!("green {} or more; red {} or less", self.good, self.bad)
+        } else {
+            format!("green {} or less; red {} or more", self.good, self.bad)
+        }
+    }
+}
+
+/// The built-in pass@1 limit: green from this value (the threshold text of pass_at_1 below).
+pub const PASS_AT_1_LIMIT: f64 = 0.6;
+
+/// The built-in limit of a metric when `thresholds` has no entry for it.
+pub fn built_in_limit(name: &str) -> Option<f64> {
+    match name {
+        "pass_at_1" => Some(PASS_AT_1_LIMIT),
+        "escalation_rate" => Some(0.1),
+        "schema_fault_rate" => Some(0.05),
+        _ => None,
+    }
+}
+
+/// Reads one entry of `thresholds`. None when a number is missing or not finite, `higher_is_better` is not a
+/// bool, or `good` equals `bad`. The viewer then ignores the entry and keeps the file's own states.
+pub fn parse_limit(v: &Value) -> Option<Limit> {
+    let good = v.get("good")?.as_f64().filter(|x| x.is_finite())?;
+    let bad = v.get("bad")?.as_f64().filter(|x| x.is_finite())?;
+    let higher_is_better = v.get("higher_is_better")?.as_bool()?;
+    (good != bad).then_some(Limit { good, bad, higher_is_better })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CardState {
     Green,
@@ -232,6 +286,8 @@ pub struct Metrics {
     pub scope: Option<String>,
     pub overall: State,
     pub metrics: Vec<Metric>,
+    /// Valid entries of the optional `thresholds` section, by metric name.
+    pub thresholds: BTreeMap<String, Limit>,
     pub system: Value,
     pub cards: Vec<Card>,
     pub executors: Vec<Actor>,
@@ -741,11 +797,16 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
     }
     let health = root.get("health").ok_or_else(|| "no health section".to_string())?;
     let overall = text(health, "overall").ok_or_else(|| "health.overall is missing".to_string())?;
-    let metrics = object(health.get("metrics"))
-        .map(|(name, m)| Metric {
-            name: name.clone(),
-            value: num(m, "value"),
-            state: State::parse(m.get("state").and_then(Value::as_str).unwrap_or("")),
+    let thresholds: BTreeMap<String, Limit> =
+        object(root.get("thresholds")).filter_map(|(name, v)| parse_limit(v).map(|l| (name.clone(), l))).collect();
+    let metrics: Vec<Metric> = object(health.get("metrics"))
+        .map(|(name, m)| {
+            let value = num(m, "value");
+            let mut state = State::parse(m.get("state").and_then(Value::as_str).unwrap_or(""));
+            if let (Some(l), Some(v)) = (thresholds.get(name), value) {
+                state = l.state(v);
+            }
+            Metric { name: name.clone(), value, state }
         })
         .collect();
     let mut cards = Vec::new();
@@ -785,6 +846,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
         scope: text(&root, "scope"),
         overall: State::parse(&overall),
         metrics,
+        thresholds,
         system: root.get("system").cloned().unwrap_or(Value::Null),
         cards,
         executors: actors(root.get("executors")),
@@ -864,6 +926,23 @@ impl Metrics {
     /// The one count of done cards with no ack. Health and Failures both read it, so they agree.
     pub fn done_without_ack(&self) -> Option<f64> {
         self.metrics.iter().find(|m| m.name == "done_without_ack").and_then(|m| m.value)
+    }
+
+    /// The limit line of a metric: its `thresholds` good value when it has one, else the built-in limit. The bar
+    /// tick, its label and the pass@1 trend colour all read this one value.
+    pub fn limit(&self, name: &str) -> Option<f64> {
+        match self.thresholds.get(name) {
+            Some(l) => Some(l.good),
+            None => built_in_limit(name),
+        }
+    }
+
+    /// The Threshold text of a metric: its `thresholds` entry when it has one, else the built-in text.
+    pub fn threshold_text(&self, name: &str) -> String {
+        match self.thresholds.get(name) {
+            Some(l) => l.text(),
+            None => threshold(name).to_string(),
+        }
     }
 
     pub fn ranked_metrics(&self) -> Vec<&Metric> {

@@ -173,6 +173,8 @@ Optional top-level `stages`: an ordered list of stage names (at most 16 are read
 A card whose `wire_stage` matches no name goes to the first column, and its table row shows the first column name and ` ?`, for example `queued ?`.
 Without `stages`, the five default columns are drawn, and `worker` reads as `executor`.
 Optional `format` integer: 1 or 2 is normal. Above 2, the Flow page shows one warning line and still draws the cards.
+Optional top-level `thresholds`: `{"<metric>": {"good": 0.9, "bad": 0.5, "higher_is_better": true}}`. Health uses it for the State and bar colour of that metric, and the Threshold column shows it.
+With `higher_is_better` false, a value at or below `good` is green and at or above `bad` is red. Without an entry the built-in limits apply.
 
 ## Check the files
 

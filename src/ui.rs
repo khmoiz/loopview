@@ -9,7 +9,7 @@ use ratatui::Frame;
 use serde_json::Value;
 
 use crate::app::{App, Page};
-use crate::data::{self, threshold, CardState, Flow, FlowCard, Group, Log, Metrics, State};
+use crate::data::{self, CardState, Flow, FlowCard, Group, Log, Metrics, State};
 use crate::theme::{
     nearest_256, Theme, FLOW_AMBER as AMBER_C, FLOW_DIM as DIM_C, FLOW_LINE as LINE_C, FLOW_OWNER as OWNER_C,
     FLOW_RUN as RUN_C, FLOW_SEL as SEL_C, FLOW_STUCK as STUCK_C, FLOW_TEXT as TEXT_C,
@@ -341,9 +341,6 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 }
 
 const NO_WINDOW: &str = "No window in the file.";
-/// pass@1 limit: green from 0.6 (the threshold text of pass_at_1 in data.rs).
-const PASS_LIMIT: f64 = 0.6;
-
 /// The "Time to complete" block (minutes): one row for cards, one per profile. "no data" when the file has none.
 fn durations(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
     let body = section(f, area, "Time to complete", t);
@@ -385,9 +382,9 @@ fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
         .map(|x| {
             let mut cells = vec![Cell::from(x.name.clone()), Cell::from(value_text(x.value))];
             if bar {
-                cells.push(Cell::from(Line::from(bullet(x, 8, t))));
+                cells.push(Cell::from(Line::from(bullet(x, m.limit(&x.name), 8, t))));
             }
-            cells.push(Cell::from(threshold(&x.name)));
+            cells.push(Cell::from(m.threshold_text(&x.name)));
             cells.push(Cell::from(Line::from(state_span(x.state, t))));
             Row::new(cells)
         })
@@ -419,7 +416,7 @@ const COUNT_CAP: f64 = 100.0;
 /// value. Rates fill to their scale (1, or 0.3 and 0.2 for the two small rates, above their amber limits); counts
 /// fill on a log scale to COUNT_CAP. Value and limit share that scale. Eighth blocks show the part of a cell. A value
 /// past the scale draws `»`. A missing value draws no bar.
-fn bullet(x: &data::Metric, width: usize, t: &Theme) -> Vec<Span<'static>> {
+fn bullet(x: &data::Metric, limit: Option<f64>, width: usize, t: &Theme) -> Vec<Span<'static>> {
     const EIGHTHS: [&str; 7] = ["▏", "▎", "▍", "▌", "▋", "▊", "▉"];
     let Some(v) = x.value else {
         return vec![Span::styled(" ".repeat(width), t.dim())];
@@ -434,17 +431,11 @@ fn bullet(x: &data::Metric, width: usize, t: &Theme) -> Vec<Span<'static>> {
     let over = if rate { v > scale } else { v > COUNT_CAP };
     let frac = if rate { (v / scale).min(1.0) } else { (1.0 + v.min(COUNT_CAP)).ln() / (1.0 + COUNT_CAP).ln() };
     let eighths = (frac * (width * 8) as f64).round() as usize;
-    let limit = match x.name.as_str() {
-        "pass_at_1" => Some(PASS_LIMIT),
-        "escalation_rate" => Some(0.1),
-        "schema_fault_rate" => Some(0.05),
-        _ => None,
-    }
     // The cell that holds the limit on the same scale as the value: floor, so a value at the limit ends in that cell.
-    .map(|l| ((l / scale * width as f64).floor() as usize).min(width - 1));
+    let tick = limit.map(|l| ((l / scale * width as f64).floor() as usize).min(width - 1));
     (0..width)
         .map(|i| {
-            if Some(i) == limit {
+            if Some(i) == tick {
                 Span::styled("┃", t.text())
             } else if over && i == width - 1 {
                 Span::styled("»", t.state(x.state))
@@ -595,8 +586,9 @@ fn health_series(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
             }
         })
         .collect();
+    let limit = m.limit("pass_at_1").unwrap_or(data::PASS_AT_1_LIMIT);
     let pass_style = |v: f64| {
-        t.state(if v >= PASS_LIMIT {
+        t.state(if v >= limit {
             State::Green
         } else if v >= 0.4 {
             State::Amber
@@ -605,7 +597,7 @@ fn health_series(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
         })
     };
     let now = pass.last().copied().unwrap_or(0.0);
-    let now_word = if now >= PASS_LIMIT {
+    let now_word = if now >= limit {
         "green"
     } else if now >= 0.4 {
         "amber"
@@ -625,7 +617,7 @@ fn health_series(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
             vals: pass,
             ymax: 1.0,
             unit: "",
-            limit: Some((PASS_LIMIT, "╌ limit 0.6")),
+            limit: Some((limit, &format!("╌ limit {limit}"))),
             ticks: vec![0.0, 1.0, 0.5],
         },
         t,

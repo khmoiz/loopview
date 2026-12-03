@@ -92,8 +92,9 @@ pub fn check(paths: &Paths, now: i64) -> Vec<Finding> {
     let metrics = load(&mut rep, METRICS, &paths.metrics, Level::Error, &["health", "cards"], data::parse, now);
     let flow = load(&mut rep, FLOW, &paths.flow, Level::Warn, &["board", "cards", "side"], data::parse_flow, now);
     let queue = load(&mut rep, QUEUE, &paths.queue, Level::Warn, &["queues", "cards"], data::parse_queue, now);
-    if let Some((_, m)) = &metrics {
+    if let Some((raw, m)) = &metrics {
         metrics_checks(&mut rep, m);
+        threshold_checks(&mut rep, raw, m);
     }
     if let Some((raw, f)) = &flow {
         flow_checks(&mut rep, raw, f);
@@ -314,6 +315,67 @@ fn metrics_checks(rep: &mut Report, m: &Metrics) {
                 "context.per_role",
                 format!("cost_usd of the roles sums to {parts:.2} but per_card cost_usd is {total:.2}"),
             );
+        }
+    }
+}
+
+/// `thresholds` entries the viewer cannot use. Each one is ignored, and a warning names it.
+fn threshold_checks(rep: &mut Report, raw: &Value, m: &Metrics) {
+    let Some(section) = raw.get("thresholds") else { return };
+    let Some(entries) = section.as_object() else {
+        rep.warn(
+            METRICS,
+            "threshold-shape",
+            "thresholds",
+            "is not an object of metric limits. Fix: key the object by metric name, one entry per metric",
+        );
+        return;
+    };
+    for (name, entry) in entries {
+        if !m.metrics.iter().any(|x| &x.name == name) {
+            rep.warn(METRICS, "threshold-shape", name, "no metric of this name in health.metrics. Fix: rename the key to a metric in health.metrics, or remove the entry");
+        }
+        let Some(o) = entry.as_object() else {
+            rep.warn(
+                METRICS,
+                "threshold-shape",
+                name,
+                "is not an object with good, bad and higher_is_better. Fix: give it those three keys",
+            );
+            continue;
+        };
+        let number = |key: &str| o.get(key).and_then(Value::as_f64);
+        for key in ["good", "bad"] {
+            match o.get(key) {
+                None => {
+                    rep.warn(METRICS, "threshold-shape", name, format!("{key} is missing. Fix: add {key} as a number"))
+                }
+                Some(_) if number(key).is_none() => rep.warn(
+                    METRICS,
+                    "threshold-shape",
+                    name,
+                    format!("{key} is not a number. Fix: write {key} as a JSON number"),
+                ),
+                Some(_) => {}
+            }
+        }
+        if o.get("higher_is_better").and_then(Value::as_bool).is_none() {
+            rep.warn(
+                METRICS,
+                "threshold-shape",
+                name,
+                "higher_is_better is not true or false. Fix: write true or false",
+            );
+        }
+        if let (Some(g), Some(b)) = (number("good"), number("bad")) {
+            if g == b {
+                rep.warn(
+                    METRICS,
+                    "threshold-shape",
+                    name,
+                    "good equals bad; the entry is ignored. Fix: set good and bad to different numbers",
+                );
+            }
         }
     }
 }
