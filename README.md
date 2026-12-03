@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/brand/icon-128.png" width="88" alt="loopview icon"></p>
+
 <h1 align="center"><img src="docs/brand/logo.png" width="720" alt="loopview"></h1>
 
 <p align="center">
@@ -268,6 +270,13 @@ Since the split into its own repo, each change follows one path:
 5. It merges only when CI and all five say PASS. A CHANGES verdict goes back to the worker on the same branch.
 
 The pull requests and their review comments are on the repo.
+
+## Brand
+
+<img src="docs/brand/icon-128.png" width="96" align="left" alt="loopview icon: lv in silver slab letters inside a loop whose corners are the four stage marks">
+
+The logo at the top and this icon are the official loopview brand. The icon is the lv monogram inside the loop, with the four stage marks as its corners: plan ▼, run ▶, review ◆, rework ◀. [docs/brand](docs/brand/README.md) has every size, the favicon, the terminal banner and the colours.
+<br clear="left">
 
 ## License
 
