@@ -10,6 +10,9 @@ use serde_json::Value;
 
 use crate::data::{self, Flow, Metrics, Queue, State};
 
+/// The finding text for a stage name the viewer does not read (past the first MAX_STAGES names).
+const PAST_MSG: &str = "is past the first 16 stages, which the viewer does not read";
+
 const METRICS: &str = "metrics";
 const FLOW: &str = "flow";
 const QUEUE: &str = "queue";
@@ -377,18 +380,34 @@ fn flow_checks(rep: &mut Report, raw: &Value, f: &Flow) {
             );
         }
     }
+    // `f.stages` is already cut to the first MAX_STAGES names, so a name past that cut is read from the file.
+    let raw_stages: Vec<String> = raw
+        .get("stages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(|s| s.chars().filter(|c| !c.is_control()).collect::<String>()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let past_viewer = |stage: &str| raw_stages.iter().position(|s| s == stage).is_some_and(|i| i >= data::MAX_STAGES);
     for c in &f.cards {
-        if !c.stage.is_empty() && !known.contains(&c.stage) && !c.stage.starts_with("blocked") {
-            let msg = match &f.stages {
-                Some(_) => format!("stage \"{}\" is not in stages", short(&c.stage)),
-                None => format!("stage \"{}\" is not a known stage ({})", short(&c.stage), known.join(", ")),
-            };
-            rep.err(FLOW, "stage-known", &c.code, msg);
+        if !c.stage.is_empty() && !c.stage.starts_with("blocked") {
+            if past_viewer(&c.stage) {
+                rep.err(FLOW, "stage-known", &c.code, format!("stage \"{}\" {PAST_MSG}", short(&c.stage)));
+            } else if !known.contains(&c.stage) {
+                let msg = match &f.stages {
+                    Some(_) => format!("stage \"{}\" is not in stages", short(&c.stage)),
+                    None => format!("stage \"{}\" is not a known stage ({})", short(&c.stage), known.join(", ")),
+                };
+                rep.err(FLOW, "stage-known", &c.code, msg);
+            }
         }
         if let Some(list) = &f.stages {
             // The advisor is a side box, and done and queued cards go to their own columns: none need a stage in the list.
             let exempt = c.wire_stage == "advisor" || matches!(c.state.as_str(), "done" | "queued");
-            if !exempt && data::stage_index(list, &c.wire_stage).is_none() {
+            if !exempt && past_viewer(&c.wire_stage) {
+                rep.warn(FLOW, "wire-known", &c.code, format!("wire stage \"{}\" {PAST_MSG}", short(&c.wire_stage)));
+            } else if !exempt && data::stage_index(list, &c.wire_stage).is_none() {
                 rep.warn(
                     FLOW,
                     "wire-known",

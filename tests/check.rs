@@ -358,3 +358,16 @@ fn stage_known_errors_for_a_card_stage_the_file_does_not_name_and_skips_the_list
     assert!(!out.contains("queued, plan"), "the stage list must not be printed in a finding:\n{out}");
     assert_eq!(count(&out, "stage-known"), 1, "{out}");
 }
+
+#[test]
+fn stage_known_says_past_the_first_16_for_a_card_on_the_17th_stage() {
+    // Seventeen names; the card sits on the seventeenth, which the viewer does not read.
+    let names: Vec<String> = (0..17).map(|i| format!("\"s{i}\"")).collect();
+    let list = format!("\"stages\": [{}]", names.join(", "));
+    let out = six_edited("stage_past_16", |b| {
+        b.replace(SIX_LIST, &list).replace("\"stage\": \"test\"", "\"stage\": \"s16\"")
+    });
+    let line = out.lines().find(|l| l.contains("ALPHA-4") && l.contains("(stage-known):")).unwrap_or_default();
+    assert!(line.contains("stage \"s16\" is past the first 16 stages, which the viewer does not read"), "{out}");
+    assert!(!line.contains("is not in stages"), "{out}");
+}
