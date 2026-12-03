@@ -68,6 +68,10 @@ class RuleTests(unittest.TestCase):
         text = triage.render(triage.triage(["src/actions.rs"], RULES))
         self.assertTrue(text.startswith("S4 exec"))
 
+    def test_trust_files_are_s4(self):
+        for path in (".github/review-rules.toml", "scripts/triage.py", "scripts/pr_report.py"):
+            self.assertEqual(triage.triage([path], RULES)["level"], "S4", path)
+
     def test_render_lists_role_model_pairs(self):
         text = triage.render(triage.triage(["src/actions.rs"], RULES))
         self.assertIn("  security: opus", text)
