@@ -49,7 +49,7 @@ Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, 
 
 No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits. `loopview --demo --json` prints the flow data as one JSON object.
 
-CI builds and tests each change on Linux, macOS and Windows for PRs into `main` and for pushes to `main`. For PRs into and pushes to `dev`, CI runs on Linux only.
+CI runs on Linux for every change. Pull requests into `release/*` and tags `v*` also build on macOS and Windows.
 
 ## What it is for
 
@@ -283,6 +283,12 @@ loopview covers a different question. It shows work items as they go through a r
 - Prebuilt binaries on the release page, so that nobody needs a Rust toolchain to try it.
 - An adapter for a second task board, to prove the format is not tied to mine.
 
+## Branches and releases
+
+`main` is the development line. Releases are tags, such as `v0.3.0`. A `release/vX.Y` branch holds patch fixes for that release.
+
+Open pull requests against `main`. For a patch fix to a release, open the pull request against `release/vX.Y`, then copy the fix to `main`.
+
 ## Develop
 
 ```sh
@@ -302,8 +308,8 @@ The agent loop wrote most of this code. It is the same loop that loopview watche
 Since the split into its own repo, each change follows one path:
 
 1. A GitHub issue with the goal, the scope and the acceptance checks.
-2. A worker model builds it on its own branch and opens a pull request with the real check output.
-3. CI runs format, lint and tests on Linux, macOS and Windows for release PRs, and on Linux only for PRs into and pushes to `dev`.
+2. A worker model builds it on its own branch and opens a pull request against `main` with the real check output.
+3. CI runs format, lint and tests on Linux. It also runs them on macOS and Windows for release tags, `release/vX.Y` branches and manual runs.
 4. Five reviewer models read the pull request, one role each: security, UI, AI-written-code smells, software design, and fit to the issue. Each posts one comment that ends in PASS or CHANGES.
 5. It merges only when CI and all five say PASS. A CHANGES verdict goes back to the worker on the same branch.
 
