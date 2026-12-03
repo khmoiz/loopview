@@ -27,6 +27,7 @@
 # timeout_s = 120
 # command = ["claude", "-p", "--tools", "", "Card {code} on board {board} is stuck. In three short lines, say what blocks it and what you need from me."]
 #
+# # The resumed session keeps its tools and full context, so it costs more and can act.
 # [actions.nudge_full]
 # cost = "resumes the card's session with tools, can run for minutes"
 # timeout_s = 600
@@ -41,6 +42,7 @@
 # timeout_s = 120
 # command = ["codex", "exec", "--ephemeral", "-s", "read-only", "Card {code} on board {board} is stuck. In three short lines, say what blocks it and what you need from me."]
 #
+# # The resumed session keeps its tools and full context, so it costs more and can act.
 # [actions.nudge_full]
 # cost = "resumes the card's Codex session, can run for minutes"
 # timeout_s = 600
@@ -55,6 +57,7 @@
 # timeout_s = 120  # untested
 # command = ["gemini", "-p", "Card {code} on board {board} is stuck. In three short lines, say what blocks it and what you need from me."]  # untested
 #
+# # The resumed session keeps its tools and full context, so it costs more and can act.
 # [actions.nudge_full]
 # cost = "resumes the card's Gemini session, can run for minutes"  # untested
 # timeout_s = 600  # untested
@@ -69,6 +72,7 @@
 # timeout_s = 120
 # command = ["hermes", "-z", "Card {code} on board {board} is stuck. In three short lines, say what blocks it and what you need from me."]
 #
+# # The resumed session keeps its tools and full context, so it costs more and can act.
 # [actions.nudge_full]
 # cost = "resumes the card's Hermes session, can run for minutes"
 # timeout_s = 600
