@@ -82,20 +82,12 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
     }
     .to_string();
     // The action hints go before "r reload" when they fit. Without room they are dropped; `?` still lists them.
-    let with_status = |keys: &str| match &app.status {
-        Some(s) => format!("{s} · {keys}"),
-        None => keys.to_string(),
-    };
     let hinted = if matches!(app.page, Page::Flow | Page::Cards) {
         keys.replacen(" · r reload", &format!("{} · r reload", app.action_hints()), 1)
     } else {
         keys.clone()
     };
-    let width = foot.width as usize;
-    let mut foot_text = with_status(&hinted);
-    if foot_text.chars().count() > width {
-        foot_text = with_status(&keys);
-    }
+    let foot_text = footer_text(app.status.as_deref(), &hinted, &keys, foot.width as usize);
     f.render_widget(Paragraph::new(Span::styled(foot_text, t.dim())), foot);
     if let Some(pending) = &app.pending {
         confirm(f, body, pending, t);
@@ -2321,6 +2313,48 @@ fn why_detail(c: &FlowCard, done: &[&str], w: usize, t: &Theme) -> Vec<Line<'sta
         .collect()
 }
 
+/// Hints that always stay on the footer, whatever the status message is.
+const CORE_KEYS: &str = "r reload · q quit";
+
+/// The footer line. Order of loss, as the spec says: the action hints drop first, then the status
+/// is cut at a word with `…`, then the other hints drop. `r reload · q quit` is the last line left.
+fn footer_text(status: Option<&str>, hinted: &str, keys: &str, width: usize) -> String {
+    let Some(s) = status else {
+        return [hinted, keys].into_iter().find(|t| t.chars().count() <= width).unwrap_or(CORE_KEYS).to_string();
+    };
+    let full_fits = |tier: &str| format!("{s} · {tier}").chars().count() <= width;
+    if full_fits(hinted) {
+        return format!("{s} · {hinted}");
+    }
+    if full_fits(keys) {
+        return format!("{s} · {keys}");
+    }
+    for tier in [keys, CORE_KEYS] {
+        let room = width.saturating_sub(tier.chars().count() + 3);
+        if let Some(cut) = cut_words(s, room) {
+            return format!("{cut} · {tier}");
+        }
+    }
+    CORE_KEYS.chars().take(width).collect()
+}
+
+/// Keeps whole words that fit in `max` columns, counting the `…` that marks the cut.
+/// Returns None when not even one word fits.
+fn cut_words(text: &str, max: usize) -> Option<String> {
+    if text.chars().count() <= max {
+        return (max > 0).then(|| text.to_string());
+    }
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        let next = if out.is_empty() { word.to_string() } else { format!("{out} {word}") };
+        if next.chars().count() + 1 > max {
+            break;
+        }
+        out = next;
+    }
+    (!out.is_empty()).then(|| format!("{out}…"))
+}
+
 /// Greedy word wrap. A word longer than the width keeps its own line; the renderer cuts it at the edge.
 fn wrap_words(text: &str, width: usize) -> Vec<String> {
     let mut lines: Vec<String> = vec![String::new()];
@@ -2805,6 +2839,26 @@ mod render_tests {
         assert!(apps.iter().any(|r| r.contains("Error rate")), "Error rate header whole");
         assert!(apps.iter().any(|r| r.contains("Pending")), "Pending header whole");
         assert!(!apps.iter().any(|r| r.contains("Error ra ") || r.contains("Pendin ")), "header cut");
+    }
+
+    #[test]
+    fn footer_keeps_reload_and_quit_with_long_status_at_80x24() {
+        let long = "nudge: not allowed on a run card because the card is still running now";
+        for page in [Page::Cards, Page::Flow] {
+            let metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+            let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
+            app.page = page;
+            app.status = Some(long.to_string());
+            let mut term = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
+            term.draw(|f| draw(f, &app, &Theme::new(false, false))).expect("draw");
+            let buf = term.backend().buffer().clone();
+            let foot: String = (0..80).map(|x| buf[(x, 23)].symbol().to_string()).collect();
+            let foot = foot.trim_end();
+            assert!(foot.contains("r reload") && foot.ends_with("q quit"), "core keys lost: {foot:?}");
+            assert!(foot.contains("nudge:…"), "status not cut at a word with ellipsis: {foot:?}");
+            assert!(!foot.contains("still running now"), "full status shown at 80 columns: {foot:?}");
+            assert!(foot.chars().count() <= 80, "footer too wide: {foot:?}");
+        }
     }
 
     #[test]

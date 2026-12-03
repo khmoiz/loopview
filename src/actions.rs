@@ -365,7 +365,11 @@ impl Pending {
     pub fn confirm_line(&self) -> String {
         match fill(&self.action.argv, &self.values()) {
             Ok(argv) => {
-                let mut line = format!("Run {} with argv {:?}. Cost: {}.", self.name, argv, self.action.cost);
+                let cost = match self.action.cost.trim() {
+                    "" => "not given",
+                    c => c,
+                };
+                let mut line = format!("Run {} with argv {:?}. Cost: {}.", self.name, argv, cost);
                 if self.action.typed {
                     line += &format!(" Type {} and press Enter.", self.code);
                 } else {

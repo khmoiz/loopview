@@ -168,6 +168,7 @@ fn enter_runs_and_any_other_key_cancels() {
     let a = action("[actions.nudge]\ncommand = [\"true\"]\n", "nudge");
     let mut p = Pending::new("nudge", &a, "c1", "C1", "main");
     assert!(p.confirm_line().contains("argv [\"true\"]"));
+    assert!(p.confirm_line().contains("Cost: not given."), "{}", p.confirm_line());
     assert_eq!(p.press(Key::Char('x')), Decision::Cancel);
     let mut p = Pending::new("nudge", &a, "c1", "C1", "main");
     assert_eq!(p.press(Key::Enter), Decision::Run);
