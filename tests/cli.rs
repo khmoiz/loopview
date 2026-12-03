@@ -143,3 +143,20 @@ fn demo_plain_output_equals_the_dev_golden_file() {
         .collect();
     assert_eq!(masked.join("\n"), DEMO_PLAIN_DEV.trim_end_matches('\n'));
 }
+
+#[test]
+fn a_usage_error_prints_no_help_text_even_with_a_help_flag_after() {
+    // clap decides: --help after -- is a positional, and --bogus is an unknown flag. Both exit 2 and print to stderr.
+    for args in [&["--", "--help"][..], &["--bogus", "--help"][..]] {
+        let out = Command::new(BIN).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn short_help_and_version_flags_combine() {
+    let out = Command::new(BIN).arg("-hV").output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8(out.stdout).unwrap().contains("Usage"));
+}
