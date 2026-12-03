@@ -25,6 +25,11 @@ pub fn pick(theme: &Theme) -> &'static str {
     }
 }
 
+/// The splash shows only when colour is on. Under NO_COLOR there is no banner at all.
+pub fn splash_wanted(theme: &Theme) -> bool {
+    theme.colour
+}
+
 /// Width in columns of one line of the bundled banner.ansi, not counting its SGR colour codes (ESC [ ... m).
 /// Only safe for that fixed file: it knows nothing of other escape codes.
 fn visible_width(line: &str) -> usize {
@@ -87,6 +92,13 @@ mod tests {
         assert_eq!(pick(&Theme::new(false, true)), PLAIN, "NO_COLOR gives the plain banner");
         assert_eq!(pick(&Theme::new(true, false)), PLAIN, "no truecolor gives the plain banner");
         assert!(ANSI.contains('\u{1b}') && !PLAIN.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn splash_is_skipped_under_no_colour() {
+        assert!(!splash_wanted(&Theme::new(false, true)), "NO_COLOR: no splash");
+        assert!(!splash_wanted(&Theme::new(false, false)), "NO_COLOR: no splash");
+        assert!(splash_wanted(&Theme::new(true, false)));
     }
 
     #[test]
