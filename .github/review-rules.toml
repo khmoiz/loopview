@@ -1,0 +1,41 @@
+# Severity levels read by scripts/triage.py (tomllib). Keep plain tables only.
+# Each changed file takes the highest level whose paths match it; unmatched files take `default`.
+# A PR into `release_base` takes the top level.
+default = "S2"
+release_base = "main"
+
+[levels.S0]
+name = "docs"
+paths = ["**/*.md", "docs/**"]
+reviewers = ["alignment"]
+qa = ["ste-lint", "links"]
+models = ["haiku"]
+
+[levels.S1]
+name = "tooling"
+paths = ["tests/**", "scripts/**", ".github/**"]
+reviewers = ["software dev", "alignment"]
+qa = ["unit tests"]
+models = ["haiku", "software dev opus"]
+
+[levels.S2]
+name = "screen"
+paths = ["src/ui.rs", "src/theme.rs", "src/banner.rs"]
+reviewers = ["UI/UX", "software dev", "alignment"]
+qa = ["render tests 80x24 and 130x40", "golden", "tmux capture"]
+models = ["haiku", "software dev opus"]
+
+[levels.S3]
+name = "data"
+paths = ["src/data.rs", "src/check.rs", "src/plain.rs"]
+reviewers = ["UI/UX", "software dev", "alignment", "AI dev", "security"]
+qa = ["hostile-input tests", "mutation check"]
+models = ["security and software dev opus"]
+
+[levels.S4]
+name = "exec"
+# Workflows are S4 by path: a path cannot show whether a job has write permission.
+paths = ["src/actions.rs", ".github/workflows/**", "Cargo.toml"]
+reviewers = ["UI/UX", "software dev", "alignment", "AI dev", "security"]
+qa = ["hostile-input tests", "mutation check", "live run with harmless commands"]
+models = ["security and software dev opus"]
