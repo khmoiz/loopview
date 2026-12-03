@@ -5,7 +5,10 @@ edition = "2021"
 description = "Read-only terminal dashboard for a team of coding agents: flow, health, tokens and queues."
 license = "MIT"
 repository = "https://github.com/khmoiz/loopview"
+homepage = "https://github.com/khmoiz/loopview"
 readme = "README.md"
+keywords = ["agents", "dashboard", "tui", "ratatui", "llm"]
+categories = ["command-line-utilities"]
 publish = false
 
 [dependencies]
