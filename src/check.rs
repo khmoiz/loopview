@@ -323,14 +323,47 @@ fn flow_checks(rep: &mut Report, raw: &Value, f: &Flow) {
             format!("format {} is newer than this check reads (1 and 2)", f.format),
         );
     }
+    // Shape checks read the raw file: the parser drops what it cannot use, and these say so.
+    if let Some(v) = raw.get("stages").filter(|v| !v.is_null()) {
+        match v.as_array() {
+            None => rep.warn(
+                FLOW,
+                "stages-shape",
+                "stages",
+                "stages must be a list of stage names; it is not a list, so the default columns are used",
+            ),
+            Some(a) => {
+                if a.len() > data::MAX_STAGES {
+                    rep.err(
+                        FLOW,
+                        "stages-too-many",
+                        "stages",
+                        format!("stages lists {} names; loopview reads at most {}", a.len(), data::MAX_STAGES),
+                    );
+                }
+                if a.iter().any(|s| !s.as_str().is_some_and(|s| !s.is_empty())) {
+                    rep.warn(
+                        FLOW,
+                        "stages-shape",
+                        "stages",
+                        "stages must be a list of non-empty strings; other entries are ignored",
+                    );
+                }
+            }
+        }
+    }
+    if let Some(v) = raw.get("format").filter(|v| !v.is_null()) {
+        if v.as_u64().is_none_or(|n| n == 0) {
+            rep.warn(FLOW, "format-shape", "format", "format must be a positive integer; it is read as 1");
+        }
+    }
     for c in &f.cards {
         if !c.stage.is_empty() && !known.contains(&c.stage) && !c.stage.starts_with("blocked") {
-            rep.err(
-                FLOW,
-                "stage-known",
-                &c.code,
-                format!("stage \"{}\" is not a known stage ({})", c.stage, known.join(", ")),
-            );
+            let msg = match &f.stages {
+                Some(_) => format!("stage \"{}\" is not in stages", c.stage),
+                None => format!("stage \"{}\" is not a known stage ({})", c.stage, known.join(", ")),
+            };
+            rep.err(FLOW, "stage-known", &c.code, msg);
         }
         if let Some(list) = &f.stages {
             if c.wire_stage != "advisor" && data::stage_index(list, &c.wire_stage).is_none() {
@@ -338,11 +371,7 @@ fn flow_checks(rep: &mut Report, raw: &Value, f: &Flow) {
                     FLOW,
                     "wire-known",
                     &c.code,
-                    format!(
-                        "wire stage \"{}\" is not in the file's stages ({}); shown in the first column",
-                        c.wire_stage,
-                        list.join(", ")
-                    ),
+                    format!("wire stage \"{}\" is not in stages; shown in the first column", c.wire_stage),
                 );
             }
         }

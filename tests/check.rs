@@ -214,3 +214,87 @@ fn one_card_is_written_as_1_card() {
     assert!(out.contains("the file lists 1 card"), "{out}");
     assert!(!out.contains("1 cards"), "{out}");
 }
+
+// ---- the stages and format rules, on the six-stage fixture with one edit each ----------------
+
+const SIX: &str = "tests/fixtures/flow_six_stages.json";
+
+/// `--check` on the six-stage flow file after one edit, with no metrics or queue file.
+fn six_edited(name: &str, edit: impl FnOnce(String) -> String) -> String {
+    let body = std::fs::read_to_string(SIX).unwrap();
+    let edited = edit(body.clone());
+    assert_ne!(edited, body, "the edit changed nothing");
+    let dir = scratch(name);
+    let flow = dir.join("flow.json");
+    std::fs::write(&flow, edited).unwrap();
+    run(&["--file", "none", "--flow", flow.to_str().unwrap(), "--queue", "none"]).1
+}
+
+fn count(out: &str, check: &str) -> usize {
+    out.lines().filter(|l| l.contains(&format!("({check}):"))).count()
+}
+
+#[test]
+fn wire_known_warns_once_for_a_wire_stage_the_list_does_not_name() {
+    let out = six_edited("wire_known", |b| b.replace("\"wire_stage\": \"test\"", "\"wire_stage\": \"deploy\""));
+    assert_eq!(count(&out, "wire-known"), 1, "{out}");
+    assert!(finding(&out, "warn", "wire-known"), "{out}");
+    assert_eq!(count(&out, "stage-known"), 0, "stage \"test\" is in the list: {out}");
+}
+
+#[test]
+fn format_known_warns_once_for_a_format_above_2() {
+    let out = six_edited("format_known", |b| b.replace("\"format\": 2", "\"format\": 3"));
+    assert_eq!(count(&out, "format-known"), 1, "{out}");
+    assert!(finding(&out, "warn", "format-known"), "{out}");
+}
+
+#[test]
+fn stage_known_errors_for_a_card_stage_the_file_does_not_name_and_skips_the_list() {
+    let out = six_edited("stage_known", |b| b.replace("\"stage\": \"build\"", "\"stage\": \"nope\""));
+    assert!(finding(&out, "error", "stage-known"), "{out}");
+    assert!(out.contains("is not in stages"), "{out}");
+    assert!(!out.contains("queued, plan"), "the stage list must not be printed in a finding:\n{out}");
+    assert_eq!(count(&out, "stage-known"), 1, "{out}");
+}
+
+#[test]
+fn stages_shape_warns_when_stages_is_not_a_list() {
+    let out = six_edited("stages_not_list", |b| {
+        b.replace(
+            "\"stages\": [\"queued\", \"plan\", \"build\", \"test\", \"review\", \"done\"]",
+            "\"stages\": \"queued,plan,build,test,review,done\"",
+        )
+    });
+    assert!(finding(&out, "warn", "stages-shape"), "{out}");
+}
+
+#[test]
+fn stages_shape_warns_for_a_non_string_entry() {
+    let out = six_edited("stages_entry", |b| b.replace("\"plan\", \"build\"", "\"plan\", 5, \"build\""));
+    assert_eq!(count(&out, "stages-shape"), 1, "{out}");
+    assert!(finding(&out, "warn", "stages-shape"), "{out}");
+}
+
+#[test]
+fn format_shape_warns_when_format_is_not_a_positive_integer() {
+    let out = six_edited("format_shape", |b| b.replace("\"format\": 2", "\"format\": \"3\""));
+    assert_eq!(count(&out, "format-shape"), 1, "{out}");
+    assert!(finding(&out, "warn", "format-shape"), "{out}");
+    assert_eq!(count(&out, "format-known"), 0, "a string format is not a newer format: {out}");
+}
+
+#[test]
+fn stages_too_many_is_an_error_and_the_output_stays_small() {
+    let names: Vec<String> = (0..20_000).map(|i| format!("s{i}")).collect();
+    let list = serde_json::to_string(&names).unwrap();
+    let out = six_edited("stages_too_many", |b| {
+        b.replace(
+            "\"stages\": [\"queued\", \"plan\", \"build\", \"test\", \"review\", \"done\"]",
+            &format!("\"stages\": {list}"),
+        )
+    });
+    assert!(finding(&out, "error", "stages-too-many"), "{out}");
+    assert_eq!(count(&out, "stages-too-many"), 1, "{out}");
+    assert!(out.len() < 2_000, "the output grew with the stage list ({} bytes)", out.len());
+}
