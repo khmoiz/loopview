@@ -308,8 +308,8 @@ The agent loop wrote most of this code. It is the same loop that loopview watche
 Since the split into its own repo, each change follows one path:
 
 1. A GitHub issue with the goal, the scope and the acceptance checks.
-2. A worker model builds it on its own branch and opens a pull request with the real check output.
-3. CI runs format, lint and tests on Linux, and on macOS and Windows for release PRs and release tags.
+2. A worker model builds it on its own branch and opens a pull request against `main` with the real check output.
+3. CI runs format, lint and tests on Linux. It also runs them on macOS and Windows for release tags, `release/vX.Y` branches and manual runs.
 4. Five reviewer models read the pull request, one role each: security, UI, AI-written-code smells, software design, and fit to the issue. Each posts one comment that ends in PASS or CHANGES.
 5. It merges only when CI and all five say PASS. A CHANGES verdict goes back to the worker on the same branch.
 
