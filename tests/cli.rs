@@ -128,6 +128,22 @@ fn demo_deletes_its_temp_folder_at_exit() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// The `--demo --plain` output of the release build of `dev`, with the one clock line masked (`Data age`).
+const DEMO_PLAIN_DEV: &str = include_str!("fixtures/demo_plain_dev.txt");
+
+#[test]
+fn demo_plain_output_equals_the_dev_golden_file() {
+    // The golden file was saved from a release build of origin/dev. Any change to the default five-column output fails here.
+    let out = Command::new(BIN).args(["--demo", "--plain"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout).unwrap();
+    let masked: Vec<String> = text
+        .lines()
+        .map(|l| if l.starts_with("Data age: ") { "Data age: <masked>".to_string() } else { l.to_string() })
+        .collect();
+    assert_eq!(masked.join("\n"), DEMO_PLAIN_DEV.trim_end_matches('\n'));
+}
+
 #[test]
 fn a_usage_error_prints_no_help_text_even_with_a_help_flag_after() {
     // clap decides: --help after -- is a positional, and --bogus is an unknown flag. Both exit 2 and print to stderr.

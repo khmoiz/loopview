@@ -1,11 +1,14 @@
 [package]
 name = "loopview"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Read-only terminal dashboard for a team of coding agents: flow, health, tokens and queues."
 license = "MIT"
 repository = "https://github.com/khmoiz/loopview"
+homepage = "https://github.com/khmoiz/loopview"
 readme = "README.md"
+keywords = ["agents", "dashboard", "tui", "ratatui", "llm"]
+categories = ["command-line-utilities"]
 publish = false
 
 [dependencies]

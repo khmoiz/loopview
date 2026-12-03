@@ -10,6 +10,9 @@ use serde_json::Value;
 
 use crate::data::{self, Flow, Metrics, Queue, State};
 
+/// The finding text for a stage name the viewer does not read (past the first MAX_STAGES names).
+const PAST_MSG: &str = "is past the first 16 stages, which the viewer does not read";
+
 const METRICS: &str = "metrics";
 const FLOW: &str = "flow";
 const QUEUE: &str = "queue";
@@ -89,8 +92,9 @@ pub fn check(paths: &Paths, now: i64) -> Vec<Finding> {
     let metrics = load(&mut rep, METRICS, &paths.metrics, Level::Error, &["health", "cards"], data::parse, now);
     let flow = load(&mut rep, FLOW, &paths.flow, Level::Warn, &["board", "cards", "side"], data::parse_flow, now);
     let queue = load(&mut rep, QUEUE, &paths.queue, Level::Warn, &["queues", "cards"], data::parse_queue, now);
-    if let Some((_, m)) = &metrics {
+    if let Some((raw, m)) = &metrics {
         metrics_checks(&mut rep, m);
+        threshold_checks(&mut rep, raw, m);
     }
     if let Some((raw, f)) = &flow {
         flow_checks(&mut rep, raw, f);
@@ -180,6 +184,15 @@ fn duplicates<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     dup.into_iter().collect()
 }
 
+/// At most 60 characters; a longer value is cut and ends with `…`.
+fn short(t: &str) -> String {
+    if t.chars().count() > 60 {
+        format!("{}…", t.chars().take(59).collect::<String>())
+    } else {
+        t.to_string()
+    }
+}
+
 fn some_text(t: &str) -> Option<&str> {
     (!t.is_empty()).then_some(t)
 }
@@ -194,7 +207,7 @@ fn n_cards(n: u64) -> String {
 }
 
 /// Control characters (Unicode Cc, including ESC, BEL and C1) as visible `\u{..}` escapes.
-fn visible(line: &str) -> String {
+pub fn visible(line: &str) -> String {
     line.chars().map(|c| if c.is_control() { format!("\\u{{{:x}}}", c as u32) } else { c.to_string() }).collect()
 }
 
@@ -306,6 +319,67 @@ fn metrics_checks(rep: &mut Report, m: &Metrics) {
     }
 }
 
+/// `thresholds` entries the viewer cannot use. Each one is ignored, and a warning names it.
+fn threshold_checks(rep: &mut Report, raw: &Value, m: &Metrics) {
+    let Some(section) = raw.get("thresholds") else { return };
+    let Some(entries) = section.as_object() else {
+        rep.warn(
+            METRICS,
+            "threshold-shape",
+            "thresholds",
+            "is not an object of metric limits. Fix: key the object by metric name, one entry per metric",
+        );
+        return;
+    };
+    for (name, entry) in entries {
+        if !m.metrics.iter().any(|x| &x.name == name) {
+            rep.warn(METRICS, "threshold-shape", name, "no metric of this name in health.metrics. Fix: rename the key to a metric in health.metrics, or remove the entry");
+        }
+        let Some(o) = entry.as_object() else {
+            rep.warn(
+                METRICS,
+                "threshold-shape",
+                name,
+                "is not an object with good, bad and higher_is_better. Fix: give it those three keys",
+            );
+            continue;
+        };
+        let number = |key: &str| o.get(key).and_then(Value::as_f64);
+        for key in ["good", "bad"] {
+            match o.get(key) {
+                None => {
+                    rep.warn(METRICS, "threshold-shape", name, format!("{key} is missing. Fix: add {key} as a number"))
+                }
+                Some(_) if number(key).is_none() => rep.warn(
+                    METRICS,
+                    "threshold-shape",
+                    name,
+                    format!("{key} is not a number. Fix: write {key} as a JSON number"),
+                ),
+                Some(_) => {}
+            }
+        }
+        if o.get("higher_is_better").and_then(Value::as_bool).is_none() {
+            rep.warn(
+                METRICS,
+                "threshold-shape",
+                name,
+                "higher_is_better is not true or false. Fix: write true or false",
+            );
+        }
+        if let (Some(g), Some(b)) = (number("good"), number("bad")) {
+            if g == b {
+                rep.warn(
+                    METRICS,
+                    "threshold-shape",
+                    name,
+                    "good equals bad; the entry is ignored. Fix: set good and bad to different numbers",
+                );
+            }
+        }
+    }
+}
+
 fn flow_checks(rep: &mut Report, raw: &Value, f: &Flow) {
     let find = |p: &str| f.cards.iter().find(|c| c.code == p || c.card == p);
     for id in duplicates(f.cards.iter().map(|c| c.card.as_str())) {
@@ -314,14 +388,95 @@ fn flow_checks(rep: &mut Report, raw: &Value, f: &Flow) {
     for code in duplicates(f.cards.iter().map(|c| c.code.as_str())) {
         rep.err(FLOW, "card-codes-unique", &code, "card code appears more than once");
     }
-    for c in &f.cards {
-        if !c.stage.is_empty() && !STAGES.contains(&c.stage.as_str()) && !c.stage.starts_with("blocked") {
-            rep.err(
+    let known: Vec<String> = f.stages.clone().unwrap_or_else(|| STAGES.iter().map(|s| s.to_string()).collect());
+    if f.format > 2 {
+        rep.warn(
+            FLOW,
+            "format-known",
+            "format",
+            format!("format {} is newer than this check reads (1 and 2)", f.format),
+        );
+    }
+    if let Some(v) = raw.get("format").filter(|v| !v.is_null()) {
+        if v.as_u64().is_none_or(|n| n == 0) {
+            rep.warn(FLOW, "format-shape", "format", "format must be a positive integer; it is read as 1");
+        }
+    }
+    // Shape checks read the raw file: the parser drops what it cannot use, and these say so.
+    if let Some(v) = raw.get("stages").filter(|v| !v.is_null()) {
+        match v.as_array() {
+            None => rep.warn(
                 FLOW,
-                "stage-known",
-                &c.code,
-                format!("stage \"{}\" is not a known stage ({})", c.stage, STAGES.join(", ")),
+                "stages-shape",
+                "stages",
+                "stages must be a list of stage names; it is not a list, so the default columns are used",
+            ),
+            Some(a) => {
+                if a.len() > data::MAX_STAGES {
+                    rep.warn(
+                        FLOW,
+                        "stages-too-many",
+                        "stages",
+                        format!("stages lists {} names; loopview reads the first {}", a.len(), data::MAX_STAGES),
+                    );
+                }
+                if a.iter().any(|s| !s.as_str().is_some_and(|s| s.chars().any(|c| !c.is_control()))) {
+                    rep.warn(
+                        FLOW,
+                        "stages-shape",
+                        "stages",
+                        "stages must be a list of non-empty strings; other entries are ignored",
+                    );
+                }
+            }
+        }
+    }
+    if let Some(list) = &f.stages {
+        for s in duplicates(list.iter().map(String::as_str)) {
+            let s = short(&s);
+            rep.warn(
+                FLOW,
+                "stages-unique",
+                &s,
+                format!("stage \"{s}\" appears more than once in stages; only its first column gets cards"),
             );
+        }
+    }
+    // `f.stages` is already cut to the first MAX_STAGES names, so a name past that cut is read from the file.
+    let raw_stages: Vec<String> = raw
+        .get("stages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(|s| s.chars().filter(|c| !c.is_control()).collect::<String>()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let past_viewer = |stage: &str| raw_stages.iter().position(|s| s == stage).is_some_and(|i| i >= data::MAX_STAGES);
+    for c in &f.cards {
+        if !c.stage.is_empty() && !c.stage.starts_with("blocked") {
+            if past_viewer(&c.stage) {
+                rep.err(FLOW, "stage-known", &c.code, format!("stage \"{}\" {PAST_MSG}", short(&c.stage)));
+            } else if !known.contains(&c.stage) {
+                let msg = match &f.stages {
+                    Some(_) => format!("stage \"{}\" is not in stages", short(&c.stage)),
+                    None => format!("stage \"{}\" is not a known stage ({})", short(&c.stage), known.join(", ")),
+                };
+                rep.err(FLOW, "stage-known", &c.code, msg);
+            }
+        }
+        if let Some(list) = &f.stages {
+            // The advisor is a side box, and done and queued cards go to their own columns: none need a stage in the list.
+            let exempt = c.wire_stage == "advisor" || matches!(c.state.as_str(), "done" | "queued");
+            if !exempt && past_viewer(&c.wire_stage) {
+                rep.warn(FLOW, "wire-known", &c.code, format!("wire stage \"{}\" {PAST_MSG}", short(&c.wire_stage)));
+            } else if !exempt && data::stage_index(list, &c.wire_stage).is_none() {
+                rep.warn(
+                    FLOW,
+                    "wire-known",
+                    &c.code,
+                    format!("wire stage \"{}\" is not in stages; shown in the first column", short(&c.wire_stage)),
+                );
+            }
         }
         for p in &c.parents {
             if find(p).is_none() {

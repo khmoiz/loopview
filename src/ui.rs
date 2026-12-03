@@ -9,7 +9,7 @@ use ratatui::Frame;
 use serde_json::Value;
 
 use crate::app::{App, Page};
-use crate::data::{self, threshold, CardState, Flow, FlowCard, Group, Log, Metrics, State};
+use crate::data::{self, CardState, Flow, FlowCard, Group, Log, Metrics, State};
 use crate::theme::{
     nearest_256, Theme, FLOW_AMBER as AMBER_C, FLOW_DIM as DIM_C, FLOW_LINE as LINE_C, FLOW_OWNER as OWNER_C,
     FLOW_RUN as RUN_C, FLOW_SEL as SEL_C, FLOW_STUCK as STUCK_C, FLOW_TEXT as TEXT_C,
@@ -148,6 +148,8 @@ fn no_data(f: &mut Frame, area: Rect, msg: &str, t: &Theme) {
 
 /// A section: a rule with a title, then the body. Returns the body area.
 fn section(f: &mut Frame, area: Rect, title: &str, t: &Theme) -> Rect {
+    // The title keeps the two spaces around it; a long title ends in `…` after a whole word.
+    let title = clip_words(title, (area.width as usize).saturating_sub(2));
     let block = Block::default()
         .borders(Borders::TOP)
         .border_style(t.line())
@@ -252,6 +254,17 @@ fn auto_text(model: &str) -> String {
     }
 }
 
+/// The Worker cell of a finding: "name · role · model" when it fits, else "name · role" cut at a word boundary.
+/// A model cut mid-word (`claude-haik…`) is never shown.
+fn worker_cell(metrics: &Metrics, name: &str, max: usize) -> String {
+    let full = profile_label(metrics, name, usize::MAX);
+    if full.chars().count() <= max {
+        return full;
+    }
+    let role = metrics.profiles.get(name).and_then(|p| p.role.clone()).unwrap_or_else(|| "no data".to_string());
+    clip_words(&format!("{name} · {role}"), max)
+}
+
 /// "name · role · model" in at most `max` columns. The model is cut first; the name stays whole unless it alone does not fit.
 pub fn profile_label(metrics: &Metrics, name: &str, max: usize) -> String {
     let (role, model) = match metrics.profiles.get(name) {
@@ -267,9 +280,9 @@ pub fn profile_label(metrics: &Metrics, name: &str, max: usize) -> String {
     }
     let fixed = name.chars().count() + role.chars().count() + 6; // two " · " separators
     if max > fixed {
-        format!("{name} · {role} · {}", clip(&model, max - fixed))
+        format!("{name} · {role} · {}", clip_words(&model, max - fixed))
     } else {
-        clip(&format!("{name} · {role}"), max)
+        clip_words(&format!("{name} · {role}"), max)
     }
 }
 
@@ -328,9 +341,6 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 }
 
 const NO_WINDOW: &str = "No window in the file.";
-/// pass@1 limit: green from 0.6 (the threshold text of pass_at_1 in data.rs).
-const PASS_LIMIT: f64 = 0.6;
-
 /// The "Time to complete" block (minutes): one row for cards, one per profile. "no data" when the file has none.
 fn durations(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
     let body = section(f, area, "Time to complete", t);
@@ -372,9 +382,9 @@ fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
         .map(|x| {
             let mut cells = vec![Cell::from(x.name.clone()), Cell::from(value_text(x.value))];
             if bar {
-                cells.push(Cell::from(Line::from(bullet(x, 8, t))));
+                cells.push(Cell::from(Line::from(bullet(x, m.limit(&x.name), 8, t))));
             }
-            cells.push(Cell::from(threshold(&x.name)));
+            cells.push(Cell::from(m.threshold_text(&x.name)));
             cells.push(Cell::from(Line::from(state_span(x.state, t))));
             Row::new(cells)
         })
@@ -406,7 +416,7 @@ const COUNT_CAP: f64 = 100.0;
 /// value. Rates fill to their scale (1, or 0.3 and 0.2 for the two small rates, above their amber limits); counts
 /// fill on a log scale to COUNT_CAP. Value and limit share that scale. Eighth blocks show the part of a cell. A value
 /// past the scale draws `»`. A missing value draws no bar.
-fn bullet(x: &data::Metric, width: usize, t: &Theme) -> Vec<Span<'static>> {
+fn bullet(x: &data::Metric, limit: Option<f64>, width: usize, t: &Theme) -> Vec<Span<'static>> {
     const EIGHTHS: [&str; 7] = ["▏", "▎", "▍", "▌", "▋", "▊", "▉"];
     let Some(v) = x.value else {
         return vec![Span::styled(" ".repeat(width), t.dim())];
@@ -421,17 +431,11 @@ fn bullet(x: &data::Metric, width: usize, t: &Theme) -> Vec<Span<'static>> {
     let over = if rate { v > scale } else { v > COUNT_CAP };
     let frac = if rate { (v / scale).min(1.0) } else { (1.0 + v.min(COUNT_CAP)).ln() / (1.0 + COUNT_CAP).ln() };
     let eighths = (frac * (width * 8) as f64).round() as usize;
-    let limit = match x.name.as_str() {
-        "pass_at_1" => Some(PASS_LIMIT),
-        "escalation_rate" => Some(0.1),
-        "schema_fault_rate" => Some(0.05),
-        _ => None,
-    }
     // The cell that holds the limit on the same scale as the value: floor, so a value at the limit ends in that cell.
-    .map(|l| ((l / scale * width as f64).floor() as usize).min(width - 1));
+    let tick = limit.map(|l| ((l / scale * width as f64).floor() as usize).min(width - 1));
     (0..width)
         .map(|i| {
-            if Some(i) == limit {
+            if Some(i) == tick {
                 Span::styled("┃", t.text())
             } else if over && i == width - 1 {
                 Span::styled("»", t.state(x.state))
@@ -582,8 +586,9 @@ fn health_series(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
             }
         })
         .collect();
+    let limit = m.limit("pass_at_1").unwrap_or(data::PASS_AT_1_LIMIT);
     let pass_style = |v: f64| {
-        t.state(if v >= PASS_LIMIT {
+        t.state(if v >= limit {
             State::Green
         } else if v >= 0.4 {
             State::Amber
@@ -592,7 +597,7 @@ fn health_series(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
         })
     };
     let now = pass.last().copied().unwrap_or(0.0);
-    let now_word = if now >= PASS_LIMIT {
+    let now_word = if now >= limit {
         "green"
     } else if now >= 0.4 {
         "amber"
@@ -612,7 +617,7 @@ fn health_series(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
             vals: pass,
             ymax: 1.0,
             unit: "",
-            limit: Some((PASS_LIMIT, "╌ limit 0.6")),
+            limit: Some((limit, &format!("╌ limit {limit}"))),
             ticks: vec![0.0, 1.0, 0.5],
         },
         t,
@@ -907,6 +912,24 @@ fn schema_faults(s: &Value) -> String {
     }
 }
 
+/// A cause name under its bar: the whole name when it fits, else a short form, else a word-cut.
+/// A single word is never cut mid-word (`execut…`): `executor` shows as `exec`.
+fn cause_label(name: &str, w: usize) -> String {
+    if name.chars().count() <= w {
+        return name.to_string();
+    }
+    let short = match name {
+        "executor" => "exec",
+        "orchestrator" => "orch",
+        other => other,
+    };
+    if short.chars().count() <= w {
+        short.to_string()
+    } else {
+        clip_words(name, w)
+    }
+}
+
 fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.cards.is_empty() && app.metrics.system.is_null() {
         return no_data(f, area, NO_METRICS, t);
@@ -914,18 +937,21 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let [top, bottom] = Layout::vertical([Constraint::Percentage(45), Constraint::Min(0)]).areas(area);
     let [left, right] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
     let causes_body = section(f, left, "Rejection causes", t);
+    // Bars are as wide as the space allows (at most 12, the longest cause name), so a label fits its bar.
+    let cause_count = app.metrics.causes.len().max(1);
+    let bar_w = ((causes_body.width as usize + 3) / cause_count).saturating_sub(3).clamp(1, 12);
     let bars: Vec<Bar> = app
         .metrics
         .causes
         .iter()
-        .filter_map(|(name, v)| v.map(|n| Bar::default().value(n).label(Line::from(*name))))
+        .filter_map(|(name, v)| v.map(|n| Bar::default().value(n).label(Line::from(cause_label(name, bar_w)))))
         .collect();
     if bars.is_empty() {
         no_data(f, causes_body, "No data. Causes are not in the metrics file.", t);
     } else {
         let chart = BarChart::default()
             .data(BarGroup::default().bars(&bars))
-            .bar_width(10)
+            .bar_width(bar_w as u16)
             .bar_gap(3)
             .bar_style(t.dim())
             .value_style(t.text());
@@ -946,7 +972,9 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Line::from(format!("Done without ack {}", value_text(app.metrics.done_without_ack()))),
         Line::from(format!("Escalated cards  {escalated}")),
     ];
-    lines.extend(app.metrics.notes.iter().map(|n| Line::styled(format!("Note: {n}"), t.dim())));
+    // A note wider than the panel ends in `…` after a whole word, not cut mid-word.
+    let note_w = audit_body.width as usize;
+    lines.extend(app.metrics.notes.iter().map(|n| Line::styled(clip_words(&format!("Note: {n}"), note_w), t.dim())));
     f.render_widget(Paragraph::new(lines).style(t.text()), audit_body);
     let find_body = section(f, bottom, "Findings (Enter opens the card)", t);
     // The worker gets what the State, Card and Finding columns and their gaps (42 + 3) leave.
@@ -976,7 +1004,7 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 Cell::from(c.id.clone()),
                 Cell::from(finding),
                 Cell::from(
-                    c.executor.as_deref().map_or("no data".to_string(), |n| profile_label(&app.metrics, n, worker_w)),
+                    c.executor.as_deref().map_or("no data".to_string(), |n| worker_cell(&app.metrics, n, worker_w)),
                 ),
             ])
         })
@@ -1007,7 +1035,9 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     // Two 10-column numbers and two gaps leave the rest of the row for the name.
     let to_rows = |rows: &[(String, Option<u64>, Option<u64>)], area: Rect| -> Vec<Row<'static>> {
         let name_w = (area.width as usize).saturating_sub(22);
-        rows.iter().map(|(id, i, o)| row(vec![clip(&app.metrics.name(id), name_w), count(*i), count(*o)])).collect()
+        rows.iter()
+            .map(|(id, i, o)| row(vec![clip_words(&app.metrics.name(id), name_w), count(*i), count(*o)]))
+            .collect()
     };
     let widths = || vec![Constraint::Min(14), Constraint::Length(10), Constraint::Length(10)];
     let cards_body = section(f, cards_a, "Top 10 cards by tokens (Enter opens Cards)", t);
@@ -1185,7 +1215,8 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 fill_body,
                 &["Platform", "Records", "Errors", "Error rate"],
                 rows,
-                vec![Constraint::Min(14), Constraint::Length(9), Constraint::Length(8), Constraint::Length(11)],
+                // 36 columns with the gaps: fits a half-width panel at 80 columns.
+                vec![Constraint::Min(10), Constraint::Length(7), Constraint::Length(6), Constraint::Length(10)],
                 None,
                 t,
             );
@@ -1206,12 +1237,13 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 apply_body,
                 &["Platform", "Applied", "Blocked", "Pending", "Steps"],
                 rows,
+                // 40 columns with the gaps: fits a half-width panel at 80 columns.
                 vec![
-                    Constraint::Min(14),
-                    Constraint::Length(9),
-                    Constraint::Length(9),
-                    Constraint::Length(9),
+                    Constraint::Min(10),
                     Constraint::Length(7),
+                    Constraint::Length(7),
+                    Constraint::Length(7),
+                    Constraint::Length(5),
                 ],
                 None,
                 t,
@@ -1288,76 +1320,78 @@ fn band_of(width: usize) -> Band {
     }
 }
 
-/// The five wire columns. The advisor is a detour line under a step, never a column.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Col {
-    Queued,
-    Plan,
-    Executor,
-    Reviewer,
-    Done,
+/// The wire columns: the file's `stages`, or today's five. The advisor is a detour line under a step, never a column.
+fn stage_names(flow: &Flow) -> Vec<String> {
+    flow.stages.clone().unwrap_or_else(|| data::DEFAULT_STAGES.iter().map(|s| s.to_string()).collect())
 }
 
-const COLS: [Col; 5] = [Col::Queued, Col::Plan, Col::Executor, Col::Reviewer, Col::Done];
-
-/// Where a card's chip sits. Queued cards (and cards paused in the queue) are always in queued, so a running chip
-/// never holds them. A running card sits at its real stage. An owner pause sits where it stopped.
-/// Advisor cards are detours, so they have no column (None).
-fn col_of(c: &FlowCard) -> Option<Col> {
-    match (c.state.as_str(), c.wire_stage.as_str()) {
-        ("done", _) | (_, "done") => Some(Col::Done),
-        ("queued", _) => Some(Col::Queued),
+/// Where a card's chip sits, as an index into the columns. Queued cards (and cards paused in the queue) are always
+/// in queued, so a running chip never holds them. A running card sits at its real stage. An owner pause sits where
+/// it stopped. A wire stage the list does not name falls back to the first column, and so does a done card when the
+/// list has no `done`. Advisor cards are detours, so
+/// they have no column (None). `worker` reads as `executor` only when the file has no `stages`.
+fn col_of(c: &FlowCard, names: &[String], custom: bool) -> Option<usize> {
+    let wire = match c.wire_stage.as_str() {
+        "worker" if !custom => "executor",
+        other => other,
+    };
+    match (c.state.as_str(), wire) {
+        ("done", _) | (_, "done") => Some(data::stage_index(names, "done").unwrap_or(0)),
+        ("queued", _) => Some(data::stage_index(names, "queued").unwrap_or(0)),
         (_, "advisor") => None,
-        (_, "plan") => Some(Col::Plan),
-        (_, "worker") | (_, "executor") => Some(Col::Executor),
-        (_, "reviewer") => Some(Col::Reviewer),
-        _ => Some(Col::Queued),
+        (_, wire) => Some(data::stage_index(names, wire).unwrap_or(0)),
     }
 }
 
-/// The column name. Below 100 columns the names are abbreviated (owner rule: q, pl, exe, rev, ✓).
-fn col_label(c: Col, band: Band) -> &'static str {
-    match (c, band == Band::Compact) {
-        (Col::Queued, false) => "queued",
-        (Col::Queued, true) => "q",
-        (Col::Plan, false) => "▼ plan",
-        (Col::Plan, true) => "▼ pl",
-        (Col::Executor, false) => "executor",
-        (Col::Executor, true) => "exe",
-        (Col::Reviewer, false) => "reviewer",
-        (Col::Reviewer, true) => "rev",
-        (Col::Done, false) => "done",
-        (Col::Done, true) => "✓",
-    }
+/// The column name. Below 100 columns the default names are abbreviated (owner rule: q, pl, exe, rev, ✓).
+/// A file's own names are shown in full; the wire cuts them to the column.
+fn col_label(name: &str, custom: bool, band: Band) -> String {
+    let short = match (name, custom || band != Band::Compact) {
+        ("plan", true) if !custom => "▼ plan",
+        (_, true) => name,
+        ("queued", false) => "q",
+        ("plan", false) => "▼ pl",
+        ("executor", false) => "exe",
+        ("reviewer", false) => "rev",
+        ("done", false) => "✓",
+        _ => name,
+    };
+    short.to_string()
 }
 
 /// Where each wire column starts (x) and how wide it is. The label takes the left edge, then one lead character.
-/// The done column takes the rest. A narrow standard screen gives the executor and reviewer columns less room.
+/// The default five keep their widths: the done column takes the rest, and a narrow standard screen gives the
+/// executor and reviewer columns less room. A file's own list shares the width equally, the last column takes the rest.
 struct Geom {
     label: usize,
-    x: [usize; 5],
-    span: [usize; 5],
+    x: Vec<usize>,
+    span: Vec<usize>,
 }
 
-fn geom(band: Band, w: usize) -> Geom {
+fn geom(band: Band, w: usize, n: usize, custom: bool) -> Geom {
     let label = match band {
         Band::Compact => 10,
         Band::Standard => 12,
         Band::Wide => 20,
     };
     let x0 = label + 1;
-    let (q, p, e, r) = match band {
-        Band::Compact => (20, 10, 14, 14),
-        _ => (27, 14, 32, 32),
+    let span: Vec<usize> = if custom {
+        let each = w.saturating_sub(x0) / n;
+        (0..n).map(|k| if k + 1 == n { w.saturating_sub(x0 + each * (n - 1)) } else { each }).collect()
+    } else {
+        let (q, p, e, r) = match band {
+            Band::Compact => (20, 10, 14, 14),
+            _ => (27, 14, 32, 32),
+        };
+        let spare = w.saturating_sub(x0 + q + p + 12); // the done column keeps 12 columns
+        let (e, r) = if e + r <= spare { (e, r) } else { ((spare / 2).max(4), (spare / 2).max(4)) };
+        vec![q, p, e, r, w.saturating_sub(x0 + q + p + e + r)]
     };
-    let spare = w.saturating_sub(x0 + q + p + 12); // the done column keeps 12 columns
-    let (e, r) = if e + r <= spare { (e, r) } else { ((spare / 2).max(4), (spare / 2).max(4)) };
-    let span = [q, p, e, r, w.saturating_sub(x0 + q + p + e + r)];
-    let mut x = [0; 5];
+    let mut x = Vec::with_capacity(n);
     let mut at = x0;
-    for k in 0..5 {
-        x[k] = at;
-        at += span[k];
+    for s in &span {
+        x.push(at);
+        at += s;
     }
     Geom { label, x, span }
 }
@@ -1430,6 +1464,11 @@ fn blank(w: usize) -> Vec<(char, Style)> {
     vec![(' ', Style::default()); w]
 }
 
+/// The first `n` characters of `s`. A name longer than its column is cut, never wrapped.
+fn cut(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
 fn put(cells: &mut [(char, Style)], x: usize, s: &str, style: Style) {
     for (i, ch) in s.chars().enumerate() {
         if let Some(c) = cells.get_mut(x + i) {
@@ -1480,20 +1519,29 @@ fn short_model(c: &FlowCard) -> String {
 /// The wire: a names row, then one row per lane with its chips and its advisor detours, the legend and the
 /// NEEDS YOU line. Each chip sits in the column of the step where its card is now.
 fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme) -> Vec<Line<'static>> {
-    let g = geom(band, w);
+    let cols = stage_names(flow);
+    let n = cols.len();
+    let custom = flow.stages.is_some();
+    let g = geom(band, w, n, custom);
     let groups: Vec<String> = flow.groups().into_iter().filter(|grp| cards.iter().any(|c| c.group == *grp)).collect();
     let mut out = Vec::new();
     let mut names = blank(w);
-    for k in 0..5 {
-        put(&mut names, g.x[k], col_label(COLS[k], band), t.dim());
+    for k in 0..n {
+        let label = col_label(&cols[k], custom, band);
+        put(&mut names, g.x[k], &cut(&label, g.span[k].saturating_sub(1)), t.dim());
     }
     out.push(to_line(names));
     for grp in &groups {
         let mine: Vec<&FlowCard> = cards.iter().filter(|c| c.group == *grp).copied().collect();
-        let cells: Vec<Vec<&FlowCard>> =
-            (0..5).map(|k| mine.iter().filter(|c| col_of(c) == Some(COLS[k])).copied().collect()).collect();
+        // Each card's column is worked out once, then the cards are sorted into their columns.
+        let mut cells: Vec<Vec<&FlowCard>> = vec![Vec::new(); n];
+        for c in &mine {
+            if let Some(k) = col_of(c, &cols, custom) {
+                cells[k].push(c);
+            }
+        }
         // The wire is lit from the left edge to the last column with a run or stuck card.
-        let lit_upto = (0..5).filter(|&k| cells[k].iter().any(|c| c.state == "run" || c.state == "stuck")).max();
+        let lit_upto = (0..n).filter(|&k| cells[k].iter().any(|c| c.state == "run" || c.state == "stuck")).max();
         let lit = |k: usize| k == 0 || lit_upto.is_some_and(|u| k <= u);
         let wire_fill = |l: bool| (if l { '━' } else { '─' }, if l { paint(t, TEXT_C) } else { paint(t, LINE_C) });
         let label = match band {
@@ -1503,14 +1551,14 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
         let mut line = blank(w);
         put(&mut line, 0, &label, t.text());
         fill(&mut line, g.label, g.x[0] - g.label, wire_fill(true).0, wire_fill(true).1);
-        for k in 0..4 {
+        for k in 0..n - 1 {
             let (ch, st) = wire_fill(lit(k + 1));
             fill(&mut line, g.x[k], g.span[k], ch, st);
         }
-        for k in 0..5 {
+        for k in 0..n {
             let room = g.span[k]
-                + (k + 1..5).take_while(|&j| cells[j].is_empty()).map(|j| g.span[j]).sum::<usize>()
-                    * usize::from(k < 4);
+                + (k + 1..n).take_while(|&j| cells[j].is_empty()).map(|j| g.span[j]).sum::<usize>()
+                    * usize::from(k + 1 < n);
             if let Some((text, worst)) = chip_text(&cells[k], room) {
                 put(&mut line, g.x[k], &text, state_colour(t, &worst));
             }
@@ -1519,7 +1567,7 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
         // Row 2 (not compact): the time in step of the longest-waiting card of each step.
         if band != Band::Compact {
             let mut tm = blank(w);
-            for k in 0..5 {
+            for k in 0..n {
                 if let Some(c) = cells[k].iter().copied().max_by(|a, b| minutes(a).total_cmp(&minutes(b))) {
                     put(&mut tm, g.x[k], &age_text(Some(minutes(c))), t.dim());
                 }
@@ -1529,7 +1577,7 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
         // Rework arc: an open card that has run twice or more loops back under its step.
         let mut arc = blank(w);
         let mut any = false;
-        for k in 0..5 {
+        for k in 0..n {
             for c in cells[k].iter().filter(|c| c.state != "done" && c.runs >= 2) {
                 put(&mut arc, g.x[k], &format!("╰─ rework x{} ─╯", c.runs - 1), state_colour(t, &c.state));
                 any = true;
@@ -1543,7 +1591,11 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
             .iter()
             .filter(|c| c.wire_stage == "advisor" && (c.state == "run" || c.state == "stuck" || c.state == "on_you"))
         {
-            let from = if c.detour_from.as_deref() == Some("reviewer") { 3 } else { 2 };
+            let from = data::stage_index(
+                &cols,
+                if c.detour_from.as_deref() == Some("reviewer") { "reviewer" } else { "executor" },
+            )
+            .unwrap_or(0);
             let mut d = blank(w);
             let text = if band == Band::Compact {
                 format!(
@@ -1573,13 +1625,17 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
             name => format!("{grp} = {name}"),
         })
         .collect();
-    let mut lg = vec![Span::styled(format!(" lanes: {}", legend.join(" · ")), t.dim())];
+    let lanes = format!(" lanes: {}", legend.join(" · "));
+    let mut lg = vec![Span::styled(lanes.clone(), t.dim())];
     if band != Band::Compact {
+        // The owner key takes "      " and "◆" first. The long form only when it fits whole, else the short one, cut at a word.
+        let used = lanes.chars().count() + 7;
+        let long = " owner queue = waits on you, shown where it stopped";
+        let short = " owner queue = waits on you";
+        let text = if used + long.chars().count() <= w { long } else { short };
         lg.push(Span::styled("      ", t.dim()));
         lg.push(Span::styled("◆", paint(t, OWNER_C)));
-        let text =
-            if w < 120 { " owner queue = waits on you" } else { " owner queue = waits on you, shown where it stopped" };
-        lg.push(Span::styled(text, t.dim()));
+        lg.push(Span::styled(clip_words(text, w.saturating_sub(used)), t.dim()));
     }
     out.push(Line::from(lg));
     out.push(needs_line(cards, band == Band::Compact, t));
@@ -1607,8 +1663,9 @@ fn grid(band: Band) -> Vec<(usize, usize)> {
     match band {
         Band::Compact => vec![(13, 1), (14, 1), (8, 1), (10, 1), (8, 1)],
         // Gaps of 1 keep the WHY column wide enough for a whole reason at 100 columns.
+        // Wide Model is 20 so `sonnet (rework step)` fits whole. Standard keeps 17: the v3b mock pins its WHY width.
         Band::Standard => vec![(13, 1), (14, 1), (8, 1), (15, 1), (17, 1), (8, 1)],
-        Band::Wide => vec![(13, 2), (14, 2), (9, 2), (9, 2), (15, 1), (17, 1), (8, 2), (17, 1)],
+        Band::Wide => vec![(13, 2), (14, 2), (9, 2), (9, 2), (15, 1), (20, 1), (8, 2), (17, 1)],
     }
 }
 
@@ -1655,24 +1712,38 @@ fn table_header(band: Band, w: usize, t: &Theme) -> Line<'static> {
 }
 
 /// The stage of a card in the table and the pane: `you` for an owner pause, `advisor` for a detour, else the
-/// wire column. Queued cards have none.
-fn stage_cell(c: &FlowCard) -> String {
+/// column the card is drawn in. Queued cards have none. With a `stages` list the label is the name of the column
+/// `col_of` draws the card in. A wire the list does not name gets a ` ?` mark (see the README); the name is cut
+/// to `width` first so the mark always shows. Without `stages` the five default names are shown as before.
+fn stage_cell(c: &FlowCard, stages: Option<&[String]>, width: usize) -> String {
     match c.state.as_str() {
         "on_you" => "you".to_string(),
         "queued" | "parked" => String::new(),
         _ if c.wire_stage == "advisor" => "advisor".to_string(),
-        _ => match c.wire_stage.as_str() {
-            "worker" | "executor" => "executor".to_string(),
-            "orchestrator" | "owner" => "queued".to_string(),
-            other => other.to_string(),
+        _ => match (stages, c.wire_stage.as_str()) {
+            (Some(list), wire) => {
+                let name = col_of(c, list, true).and_then(|k| list.get(k)).cloned().unwrap_or_default();
+                if data::stage_index(list, wire).is_some() {
+                    name
+                } else {
+                    let cut: String = name.chars().take(width.saturating_sub(2)).collect();
+                    format!("{cut} ?")
+                }
+            }
+            (None, "worker" | "executor") => "executor".to_string(),
+            (None, "orchestrator" | "owner") => "queued".to_string(),
+            (None, other) => other.to_string(),
         },
     }
 }
 
 /// The NEXT cell (wide band): the file's `next_stage`, else the column after the card's own.
-fn next_stage(c: &FlowCard) -> String {
+fn next_stage(c: &FlowCard, stages: Option<&[String]>) -> String {
     if !c.next_stage.is_empty() {
         return c.next_stage.clone();
+    }
+    if let Some(list) = stages {
+        return col_of(c, list, true).and_then(|k| list.get(k + 1)).cloned().unwrap_or_default();
     }
     match c.wire_stage.as_str() {
         "queued" => "plan",
@@ -1770,6 +1841,7 @@ fn why_cell(c: &FlowCard, width: usize, done: &[&str], oldest: bool) -> (String,
 }
 
 /// Rows of one card: its table line, and the action line when the WHY cell cannot hold it.
+#[allow(clippy::too_many_arguments)]
 fn card_lines(
     c: &FlowCard,
     band: Band,
@@ -1777,6 +1849,7 @@ fn card_lines(
     sel: bool,
     oldest: bool,
     done: &[&str],
+    stages: Option<&[String]>,
     t: &Theme,
 ) -> Vec<Line<'static>> {
     let g = grid(band);
@@ -1801,13 +1874,16 @@ fn card_lines(
         (c.code.clone(), emph(t.text())),
     ];
     if band == Band::Wide {
-        cells.push((next_stage(c), t.text()));
+        cells.push((next_stage(c, stages), t.text()));
     }
-    cells.push((stage_cell(c), t.text()));
+    let stage_w = grid(band)[if band == Band::Wide { 3 } else { 2 }].0;
+    cells.push((stage_cell(c, stages, stage_w), t.text()));
     if band != Band::Compact {
         cells.push((c.profile.clone().unwrap_or_default(), t.text()));
     }
-    cells.push((model, model_style));
+    // A label too long for its column is cut at a word boundary, not mid-word.
+    let model_w = grid(band)[if band == Band::Wide { 5 } else { 4 }].0;
+    cells.push((clip_words(&model, model_w), model_style));
     // IN STATE is right-aligned in its column.
     let age = format!("{:>8}", age_text(c.minutes_in_stage));
     cells.push((age, t.text()));
@@ -1857,6 +1933,7 @@ const LEVELS: [Level; 3] = [
 
 /// The table body: run, stuck, on you, then queued. Each group is sorted by the longest time.
 /// Returns the lines and the index of the selected card's first line (None when its row is not drawn).
+#[allow(clippy::too_many_arguments)]
 fn table_body(
     cards: &[&FlowCard],
     band: Band,
@@ -1864,6 +1941,7 @@ fn table_body(
     lvl: Level,
     done: &[&str],
     sel: Option<&str>,
+    stages: Option<&[String]>,
     t: &Theme,
 ) -> (Vec<Line<'static>>, Option<usize>) {
     let groups: Vec<Vec<&FlowCard>> = ["run", "stuck", "on_you", "queued", "parked"]
@@ -1894,7 +1972,7 @@ fn table_body(
                 sel_at = Some(out.len());
             }
             let oldest = oldest_you.as_deref() == Some(c.card.as_str());
-            out.extend(card_lines(c, band, w, is_sel, oldest, done, t));
+            out.extend(card_lines(c, band, w, is_sel, oldest, done, stages, t));
         }
     }
     (out, sel_at)
@@ -1975,7 +2053,7 @@ fn pane_lines(c: &FlowCard, flow: &Flow, done: &[&str], t: &Theme) -> Vec<Line<'
         row(format!("└ {}", clean_title(&c.code, &c.title)), t.dim()),
         row(String::new(), t.text()),
         kv("lane", format!("{} {}", c.group, group_name(flow, &c.group))),
-        kv("stage", stage_cell(c)),
+        kv("stage", stage_cell(c, flow.stages.as_deref(), usize::MAX)),
         kv("model", model),
         kv("profile", c.profile.clone().unwrap_or_default()),
         kv("in state", age_text(c.minutes_in_stage)),
@@ -2002,16 +2080,17 @@ fn table_rows(
     done: &[&str],
     sel: Option<&str>,
     app: &App,
+    stages: Option<&[String]>,
     t: &Theme,
 ) -> (Vec<Line<'static>>, Option<usize>) {
     for lvl in LEVELS {
-        let (rows, at) = table_body(cards, band, w, lvl, done, sel, t);
+        let (rows, at) = table_body(cards, band, w, lvl, done, sel, stages, t);
         if rows.len() <= room {
             app.flow_top.set(0);
             return (rows, at);
         }
     }
-    let (rows, at) = table_body(cards, band, w, LEVELS[LEVELS.len() - 1], done, sel, t);
+    let (rows, at) = table_body(cards, band, w, LEVELS[LEVELS.len() - 1], done, sel, stages, t);
     let mut start = app.flow_top.get().min(rows.len().saturating_sub(room));
     if let Some(i) = at {
         if i < start {
@@ -2049,6 +2128,11 @@ fn flow_page(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize, h
     if app.flow_error.is_some() {
         top.push(Line::from(Span::styled("Last reload failed. Showing the last good read.", paint(t, AMBER_C))));
     }
+    if flow.format > 2 {
+        let text =
+            format!("Flow format {} is newer than this viewer (reads 1 and 2). Showing what it can.", flow.format);
+        top.push(Line::from(Span::styled(text, paint(t, AMBER_C))));
+    }
     top.push(Line::from("")); // the row under the tabs
     top.extend(strip_lines(flow, cards, app, t, w.saturating_sub(1)).into_iter().map(lead));
     if w >= 120 {
@@ -2083,7 +2167,7 @@ fn flow_page(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize, h
         let msg = format!("no open cards · {} done", cards.len());
         (vec![Line::from(Span::styled(msg, t.dim()))], None)
     } else {
-        table_rows(cards, band, tw, body_room, &done, sel_id, app, t)
+        table_rows(cards, band, tw, body_room, &done, sel_id, app, flow.stages.as_deref(), t)
     };
     let mut footer: Vec<Line<'static>> = Vec::new();
     if !all_done {
@@ -2094,7 +2178,16 @@ fn flow_page(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize, h
         dn.sort_by(|a, b| minutes(a).total_cmp(&minutes(b)));
         let budget = room.saturating_sub(1 + body.len() + footer.len());
         for c in dn.into_iter().take(budget) {
-            footer.extend(card_lines(c, band, tw, sel_id == Some(c.card.as_str()), false, &done, t));
+            footer.extend(card_lines(
+                c,
+                band,
+                tw,
+                sel_id == Some(c.card.as_str()),
+                false,
+                &done,
+                flow.stages.as_deref(),
+                t,
+            ));
         }
     }
     let mut left: Vec<Line<'static>> = vec![table_header(band, w, t)];
@@ -2518,6 +2611,25 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let [table_area, legend_area] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(body);
     // At 80 columns Cache write and Per run are dropped; the other columns stay.
     let wide = body.width >= 110;
+    let mut head = vec!["Model", "Runs", "Fresh"];
+    let mut widths = vec![Constraint::Length(18), Constraint::Length(5), Constraint::Length(7)];
+    if wide {
+        head.push("Cache write");
+        widths.push(Constraint::Length(11));
+    }
+    head.extend(["Cache read", "Out", "Hit %"]);
+    widths.extend([Constraint::Length(10), Constraint::Length(7), Constraint::Length(7)]);
+    if wide {
+        head.push("Per run");
+        widths.push(Constraint::Length(7));
+    }
+    head.push("Est. $");
+    widths.push(Constraint::Length(7));
+    head.push("Flags");
+    widths.push(Constraint::Min(10));
+    // The Flags column gets what the fixed columns and their gaps leave; a flag list cut there ends in `…`.
+    let fixed: usize = widths.iter().map(|c| if let Constraint::Length(n) = c { usize::from(*n) } else { 0 }).sum();
+    let flags_w = (table_area.width as usize).saturating_sub(fixed + widths.len() - 1).max(1);
     let rows = app
         .metrics
         .models
@@ -2535,26 +2647,10 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 cells.push(tokens_mean(m.tokens_per_run));
             }
             cells.push(cost(m.est_cost_usd));
-            cells.push(flags);
+            cells.push(clip_words(&flags, flags_w));
             row(cells)
         })
         .collect();
-    let mut head = vec!["Model", "Runs", "Fresh"];
-    let mut widths = vec![Constraint::Length(18), Constraint::Length(5), Constraint::Length(7)];
-    if wide {
-        head.push("Cache write");
-        widths.push(Constraint::Length(11));
-    }
-    head.extend(["Cache read", "Out", "Hit %"]);
-    widths.extend([Constraint::Length(10), Constraint::Length(7), Constraint::Length(7)]);
-    if wide {
-        head.push("Per run");
-        widths.push(Constraint::Length(7));
-    }
-    head.push("Est. $");
-    widths.push(Constraint::Length(7));
-    head.push("Flags");
-    widths.push(Constraint::Min(10));
     table(f, table_area, &head, rows, widths, None, t);
     f.render_widget(
         Paragraph::new(Line::styled(
@@ -2590,4 +2686,52 @@ fn help(f: &mut Frame, area: Rect, t: &Theme) {
         .title(Line::styled(" Keys ", t.dim()))
         .style(Style::default());
     f.render_widget(Paragraph::new(body).block(block), rect);
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+    use crate::app::Page;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn screen(page: Page, w: u16, h: u16) -> Vec<String> {
+        let metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
+        app.page = page;
+        let mut term = Terminal::new(TestBackend::new(w, h)).expect("terminal");
+        let theme = Theme::new(false, false);
+        term.draw(|f| draw(f, &app, &theme)).expect("draw");
+        let buf = term.backend().buffer().clone();
+        (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect()
+    }
+
+    #[test]
+    fn fails_note_is_clipped_with_ellipsis_at_80x24() {
+        let rows = screen(Page::Failures, 80, 24);
+        let note = rows.iter().find(|r| r.contains("Note:")).expect("note row shown");
+        assert!(note.trim_end().ends_with('…'), "note cut without ellipsis: {note:?}");
+        assert!(!note.contains("made up."), "full note should not fit at 80 columns: {note:?}");
+    }
+
+    #[test]
+    fn tokens_titles_and_fill_headers_are_not_cut_mid_word_at_80x24() {
+        let tokens = screen(Page::Tokens, 80, 24);
+        for title in ["Top 10 cards by tokens", "Top 10 jobs by tokens"] {
+            let row = tokens.iter().find(|r| r.contains(title)).expect("title row");
+            assert!(row.trim_end().contains('…'), "title cut without ellipsis: {row:?}");
+        }
+        let apps = screen(Page::Applications, 80, 24);
+        assert!(apps.iter().any(|r| r.contains("Error rate")), "Error rate header whole");
+        assert!(apps.iter().any(|r| r.contains("Pending")), "Pending header whole");
+        assert!(!apps.iter().any(|r| r.contains("Error ra ") || r.contains("Pendin ")), "header cut");
+    }
+
+    #[test]
+    fn model_flags_are_clipped_with_ellipsis_at_80x24() {
+        let rows = screen(Page::Models, 80, 24);
+        let line = rows.iter().find(|r| r.contains("claude-sonnet-5-5")).expect("model row");
+        assert!(line.trim_end().ends_with('…'), "flags cut without ellipsis: {line:?}");
+        assert!(!line.contains("fallback fro "), "flags cut mid-word: {line:?}");
+    }
 }

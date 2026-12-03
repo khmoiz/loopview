@@ -1,0 +1,24 @@
+Overall health: red.
+done_without_ack: 2 (red; threshold green 0)
+escalation_rate: 0.2 (amber; threshold green 0.1 or less; amber 0.25 or less)
+schema_fault_rate: 0.08 (amber; threshold green 0.05 or less; amber 0.15 or less)
+pass_at_1: 0.72 (green; threshold green 0.6 or more; amber 0.4 or more)
+unhooked_actions: 0 (green; threshold green 0; amber 5 or less)
+Data age: <masked>
+Owner queue (waits on you): 1
+  API-20                   orchestrator     owner     5d  [dev] webhook signing key rotation
+Role queues
+  Role               Ready Oldest In flight
+  orchestrator           3     2h         0
+  reviewer-fable         0     0m         0
+  reviewer-sonnet        0     0m         1
+  worker-haiku           2    21m         1
+  worker-sonnet          0     0m         0
+Dead-letter ladder: base 5, higher 2, top 0, advisor 1
+Open cards: 7 = owner 1 + in flight 2 + ready 1 + other 3
+  API-12                   worker-haiku     run      70m  [dev] rate limit the search endpoint
+  WEB-8                    reviewer-sonnet  run       6m  [dev] keyboard focus in the date picker
+  OPS-7                    worker-haiku     queued    6m  [ops] trim the build cache
+  WEB-9                    worker-haiku     deps     21m  [dev] focus ring on the tabs
+  OPS-8                    orchestrator     parked    2h  [ops] rotate the staging certificates
+  API-22                   orchestrator     queued   24m  [dev] migrate the search index

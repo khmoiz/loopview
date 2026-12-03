@@ -111,6 +111,7 @@ Click a screen for full size.
 | `r` | Reload the files |
 | `?` | Show the keys |
 | `q` or `Esc` | Quit |
+| `Ctrl-C` | Quit from any page |
 
 ## How it works
 
@@ -145,7 +146,7 @@ loopview reads these paths, relative to the folder you start it in:
 | `runs/loop/flow/<board>.json` | `--board <name>` or `--flow <path>` | Flow |
 | `runs/loop/live/queue.json` | `--queue <path>` | Queue |
 
-The files in [`demo/`](demo) are complete examples of each. Copy them, replace the values, and have your loop write them on each change. In the demo files, `__GENERATED__` stands for an ISO 8601 time such as `2026-12-01T18:30:00Z`.
+The files in [`demo/`](demo) are complete examples of each. Copy them, replace the values, and have your loop write them on each change. In the demo files, `__GENERATED__` stands for an ISO 8601 time such as `2026-12-01T18:30:00Z`. To make your loop write them, see the [adapter guide](docs/ADAPTER.md).
 
 A flow card needs only a few fields to appear on a lane:
 
@@ -168,6 +169,13 @@ cd your-project
 loopview --board yourboard
 ```
 
+Optional top-level `stages`: an ordered list of stage names (at most 16 are read). Each name is one Flow column, and a card goes to the column whose name equals its `wire_stage` exactly.
+A card whose `wire_stage` matches no name goes to the first column, and its table row shows the first column name and ` ?`, for example `queued ?`.
+Without `stages`, the five default columns are drawn, and `worker` reads as `executor`.
+Optional `format` integer: 1 or 2 is normal. Above 2, the Flow page shows one warning line and still draws the cards.
+Optional top-level `thresholds`: `{"<metric>": {"good": 0.9, "bad": 0.5, "higher_is_better": true}}`. Health uses it for the State and bar colour of that metric, and the Threshold column shows it.
+With `higher_is_better` false, a value at or below `good` is green and at or above `bad` is red. Without an entry the built-in limits apply.
+
 ## Check the files
 
 `loopview --check` reads the same three files, with the same flags, and prints one line per problem:
@@ -175,6 +183,15 @@ loopview --board yourboard
 ```
 error metrics API-1 (total-tokens): total_tokens 111 is not tokens_in 100 + tokens_out 10 = 110
 ```
+
+The stage and format rules are warnings, except `stage-known`:
+
+- `stages-shape`: `stages` is not a list of non-empty strings.
+- `stages-too-many`: `stages` lists more than 16 names; loopview reads the first 16.
+- `stages-unique`: a stage name repeats.
+- `wire-known`: a card's `wire_stage` is not in `stages` (done, queued and advisor cards are exempt).
+- `format-shape`: `format` is not a positive integer.
+- `format-known`: `format` is above 2.
 
 It exits 1 when there is an error and 0 when there are only warnings. It never writes your files and makes no network call. Run `loopview --demo --check` to see a file set that passes. That command writes the demo files to a temp folder and deletes them at exit.
 
