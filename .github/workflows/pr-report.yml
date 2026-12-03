@@ -1,0 +1,43 @@
+name: pr-report
+
+# Sticky PR status comment. Reads only GitHub API data; never runs text from comments.
+# No pull_request_target. PR number reaches the script through env and is validated there.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created, edited]
+  check_suite:
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: read
+
+concurrency:
+  group: pr-report-${{ github.event.pull_request.number || github.event.issue.number || github.event.check_suite.id }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    # Comments on PRs only, and never from bots (our own edits would loop).
+    if: >-
+      (github.event_name != 'issue_comment' ||
+       (github.event.issue.pull_request && github.event.comment.user.type != 'Bot'))
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Post PR status report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || github.event.check_suite.pull_requests[0].number }}
+        run: |
+          case "$PR_NUMBER" in
+            ''|*[!0-9]*) echo "No pull request number for this event; skipping."; exit 0 ;;
+          esac
+          python3 scripts/pr_report.py "$PR_NUMBER" --repo "$REPO" --post

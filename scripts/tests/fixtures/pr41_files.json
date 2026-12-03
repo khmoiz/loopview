@@ -1,0 +1,44 @@
+[
+ {
+  "filename": "README.md",
+  "status": "modified",
+  "additions": 2,
+  "deletions": 0
+ },
+ {
+  "filename": "docs/ADAPTER.md",
+  "status": "modified",
+  "additions": 6,
+  "deletions": 0
+ },
+ {
+  "filename": "src/check.rs",
+  "status": "modified",
+  "additions": 63,
+  "deletions": 1
+ },
+ {
+  "filename": "src/data.rs",
+  "status": "modified",
+  "additions": 84,
+  "deletions": 5
+ },
+ {
+  "filename": "src/plain.rs",
+  "status": "modified",
+  "additions": 8,
+  "deletions": 3
+ },
+ {
+  "filename": "src/ui.rs",
+  "status": "modified",
+  "additions": 10,
+  "deletions": 18
+ },
+ {
+  "filename": "tests/thresholds.rs",
+  "status": "added",
+  "additions": 306,
+  "deletions": 0
+ }
+]

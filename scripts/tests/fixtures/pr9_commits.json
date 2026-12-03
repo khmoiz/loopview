@@ -1,0 +1,26 @@
+[
+ {
+  "sha": "1cfd54d0918d08da4878364427835d53da8f7b1e",
+  "commit": {
+   "message": "feat(flow): columns from the file's stages list\n\nThe Flow page draws one column per name in the file's stages list.\nA card goes to the column whose name equals its wire_stage exactly.\nWithout stages, the five default columns stay. worker reads as executor only then.\nThe format value above 2 gives one warning line."
+  }
+ },
+ {
+  "sha": "9946377a68b73efa270f485e4a30f6aeaeaad408",
+  "commit": {
+   "message": "fix(flow): done card with no done stage goes to column 1\n\nA done card whose stage the stages list does not name now sits in\nthe first column. Document the unmatched wire_stage rule in the README.\nAdd render tests for the done card, an advisor card with a stages list,\nand the six-stage file at 80x24 and 130x40. Add a golden test: the\n--demo --plain output must equal the saved output of origin/dev."
+  }
+ },
+ {
+  "sha": "70e00c19a0be19364dc77143cefcc0e8c5d7b9c8",
+  "commit": {
+   "message": "fix(flow): stage label is the drawn column; cut the name so the ? mark shows"
+  }
+ },
+ {
+  "sha": "250fec6a313ec8e903c0a3dd0e1fa829d8beccd5",
+  "commit": {
+   "message": "docs(readme): say the ? mark follows the column name"
+  }
+ }
+]

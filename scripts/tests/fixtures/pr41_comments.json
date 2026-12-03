@@ -1,0 +1,102 @@
+[
+ {
+  "id": 7370143636,
+  "body": "Security: PASS\nF: src/check.rs:330 A `thresholds` map with 20000 entries gives 20000 warnings (1.5 MB). Cap the warnings per check, for example at 50, and add one \"N more\" line.\nF: src/data.rs:84 `Limit::text` prints 1e308 as 309 digits. Use `{:e}` or round for very large or small limits.\nF: src/plain.rs:55 `--plain` prints raw ESC and BEL bytes from a metric name. This was on `dev` before. Escape control characters as `--check` does.\n",
+  "created_at": "2026-12-03T06:42:44Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/41#issuecomment-7370143636",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7370144616,
+  "body": "AI dev: CHANGES\nB: src/check.rs:326,331,342,348,352 threshold-shape messages name the problem but give no fix. Other --check messages end with \"Fix: ...\". Fix: append a Fix clause to each, for example \"Fix: use a JSON number, not a string\" and \"Fix: set higher_is_better to true or false\".\nF: A missing higher_is_better (case: key absent) shows the same text as a wrong type. Say \"is missing\" for that case.\nF: README and ADAPTER.md do not say limits must be JSON numbers, not strings. Add that to the README line.\n",
+  "created_at": "2026-12-03T06:42:47Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/41#issuecomment-7370144616",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7370145536,
+  "body": "Software dev: PASS\nF: Health overall does not use `thresholds`. A metric can turn red while overall stays green. Track this in a new ticket.\nF: Two commits have the same headline. Squash them on merge.\nX: Windows CI was pending when I checked. Check that it passes before merge.\n",
+  "created_at": "2026-12-03T06:42:50Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/41#issuecomment-7370145536",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7370152171,
+  "body": "UI/UX: CHANGES\nB: src/ui.rs:599, 608 use fixed PASS_LIMIT 0.6 for the pass@1 trend. Health shows \"now 0.692 green\" but the State column says amber (0.72, good 0.9). Fix: read the pass_at_1 limit from Metrics.thresholds, fall back to 0.6, and use it in these lines.\nB: src/ui.rs:438 and 628 draw the bar limit \"┃\" and \"╌ limit 0.6\" at 0.6. The Threshold column says 0.9. Fix: use the same looked-up limit for the marker and label text.\nF: Custom limits on other metrics get no bar marker. Consider drawing one.\nF: Text is not cut at 80x24, 120x34 or 130x40 in my runs. No \"…\" needed here.\nX: Bar and State colours were not checked by eye. The tmux capture had no colour.\n",
+  "created_at": "2026-12-03T06:43:10Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/41#issuecomment-7370152171",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7370158696,
+  "body": "Ticket alignment: PASS\nF: Check whether PASS_LIMIT in src/ui.rs is still used. If not, remove it.\n",
+  "created_at": "2026-12-03T06:43:30Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/41#issuecomment-7370158696",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7370165525,
+  "body": "Orchestrator: the ticket-alignment PASS above is corrected to CHANGES. B: src/ui.rs:438 the Health bar limit tick uses PASS_LIMIT/0.1/0.05, not `thresholds`; ui.rs:599 and :628 (pass@1 panel) still use 0.6. Fix: take the limit from the metric's thresholds, fall back to the built-in values.",
+  "created_at": "2026-12-03T06:43:52Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/41#issuecomment-7370165525",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7370214560,
+  "body": "B1 (one limit per metric): fixed in 1031d0b\nB2 (Fix clause on each threshold-shape message): fixed in 1031d0b",
+  "created_at": "2026-12-03T06:46:22Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/41#issuecomment-7370214560",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7370262176,
+  "body": "Ticket alignment: PASS\nF: README limit line should say limits must be JSON numbers, not strings. Not blocking.\n",
+  "created_at": "2026-12-03T06:48:50Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/41#issuecomment-7370262176",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7370262740,
+  "body": "AI dev: PASS\nF: src/data.rs:804 A limit of 1e400 is silently ignored. No threshold-shape warning. Fix: warn when a number is not finite.\nF: src/check.rs:340 A missing higher_is_better says \"is not true or false\". Fix: say \"is missing\" for the absent case.\nF: README.md:174 Does not say limits must be JSON numbers, not strings. Fix: add that to the line.\n",
+  "created_at": "2026-12-03T06:48:51Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/41#issuecomment-7370262740",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7370271065,
+  "body": "UI/UX: PASS\nF: At 80x24 the Bar column is hidden. The limit tick is not visible there. Show it or say so in the Threshold text.\nF: The 80x24 Threshold text is short enough. No text is cut at 80x24, 120x34 or 130x40 with the custom thresholds.\nX: Bar and state colours were not checked. tmux capture-pane had no colour. Check by eye before merge.\n",
+  "created_at": "2026-12-03T06:49:16Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/41#issuecomment-7370271065",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ }
+]

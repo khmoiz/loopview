@@ -1,0 +1,20 @@
+[
+ {
+  "sha": "32d92ea248565fc77253b13cea4c68727627e0e3",
+  "commit": {
+   "message": "feat(health): thresholds from metrics.json\n\nAdd an optional top-level thresholds section. An entry sets the State and\nbar colour of one metric and the Threshold text. Invalid entries are ignored.\ncheck warns with threshold-shape."
+  }
+ },
+ {
+  "sha": "b7eab29325725b117014127ea37d5ecb38e876f4",
+  "commit": {
+   "message": "merge: origin/dev into feat/thresholds"
+  }
+ },
+ {
+  "sha": "1031d0b8a8aab313c95758d1327c0b04ff8030cb",
+  "commit": {
+   "message": "fix: one limit per metric; threshold-shape messages say how to fix\n\nThe bar tick, its label and the pass@1 trend colour read the same\nlimit: the thresholds entry when present, else the built-in value.\nEvery threshold-shape warning ends with a Fix clause."
+  }
+ }
+]
