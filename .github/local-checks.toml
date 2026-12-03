@@ -26,3 +26,10 @@ run = ["mise", "exec", "--", "cargo", "test", "--locked"]
 paths = ["*.rs", "Cargo.*"]
 stage = "pre-push"
 min_level = "S1"
+
+[[checks]]
+name = "cargo-deny"
+# Same tool and default command as the cargo-deny-action job in ci.yml (advisories, bans, licenses, sources).
+run = ["mise", "exec", "--", "cargo", "deny", "check"]
+paths = ["Cargo.*", "deny.toml"]
+stage = "pre-push"
