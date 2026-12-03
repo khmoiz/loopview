@@ -354,6 +354,9 @@ pub struct Flow {
     pub format: u64,
 }
 
+/// The most stages loopview reads. A longer `stages` list is cut to this, and `--check` reports it.
+pub const MAX_STAGES: usize = 16;
+
 /// The wire columns when the file has no `stages`.
 pub const DEFAULT_STAGES: [&str; 5] = ["queued", "plan", "executor", "reviewer", "done"];
 
@@ -543,7 +546,13 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
         stages: root
             .get("stages")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect::<Vec<String>>())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(|s| s.chars().filter(|c| !c.is_control()).collect::<String>()))
+                    .filter(|s| !s.is_empty())
+                    .take(MAX_STAGES)
+                    .collect::<Vec<String>>()
+            })
             .filter(|s| !s.is_empty()),
         format: uint(&root, "format").unwrap_or(1),
     })

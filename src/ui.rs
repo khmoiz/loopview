@@ -1298,10 +1298,9 @@ fn stage_names(flow: &Flow) -> Vec<String> {
 /// it stopped. A wire stage the list does not name falls back to the first column. Advisor cards are detours, so
 /// they have no column (None).
 fn col_of(c: &FlowCard, names: &[String]) -> Option<usize> {
-    let find = |want: &str| names.iter().position(|s| s == want);
     match (c.state.as_str(), c.wire_stage.as_str()) {
-        ("done", _) | (_, "done") => Some(find("done").unwrap_or(names.len() - 1)),
-        ("queued", _) => Some(find("queued").unwrap_or(0)),
+        ("done", _) | (_, "done") => Some(data::stage_index(names, "done").unwrap_or(names.len() - 1)),
+        ("queued", _) => Some(data::stage_index(names, "queued").unwrap_or(0)),
         (_, "advisor") => None,
         (_, wire) => Some(data::stage_index(names, wire).unwrap_or(0)),
     }
@@ -1496,8 +1495,13 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
     out.push(to_line(names));
     for grp in &groups {
         let mine: Vec<&FlowCard> = cards.iter().filter(|c| c.group == *grp).copied().collect();
-        let cells: Vec<Vec<&FlowCard>> =
-            (0..n).map(|k| mine.iter().filter(|c| col_of(c, &cols) == Some(k)).copied().collect()).collect();
+        // Each card's column is worked out once, then the cards are sorted into their columns.
+        let mut cells: Vec<Vec<&FlowCard>> = vec![Vec::new(); n];
+        for c in &mine {
+            if let Some(k) = col_of(c, &cols) {
+                cells[k].push(c);
+            }
+        }
         // The wire is lit from the left edge to the last column with a run or stuck card.
         let lit_upto = (0..n).filter(|&k| cells[k].iter().any(|c| c.state == "run" || c.state == "stuck")).max();
         let lit = |k: usize| k == 0 || lit_upto.is_some_and(|u| k <= u);
@@ -1665,8 +1669,8 @@ fn table_header(band: Band, w: usize, t: &Theme) -> Line<'static> {
 }
 
 /// The stage of a card in the table and the pane: `you` for an owner pause, `advisor` for a detour, else the
-/// wire column. Queued cards have none.
-fn stage_cell(c: &FlowCard) -> String {
+/// wire column. Queued cards have none. A stage the file's `stages` does not name gets a ` ?` mark (see the README).
+fn stage_cell(c: &FlowCard, stages: Option<&[String]>) -> String {
     match c.state.as_str() {
         "on_you" => "you".to_string(),
         "queued" | "parked" => String::new(),
@@ -1674,7 +1678,10 @@ fn stage_cell(c: &FlowCard) -> String {
         _ => match c.wire_stage.as_str() {
             "worker" | "executor" => "executor".to_string(),
             "orchestrator" | "owner" => "queued".to_string(),
-            other => other.to_string(),
+            other => match stages {
+                Some(list) if data::stage_index(list, other).is_none() => format!("{other} ?"),
+                _ => other.to_string(),
+            },
         },
     }
 }
@@ -1818,7 +1825,7 @@ fn card_lines(
     if band == Band::Wide {
         cells.push((next_stage(c, stages), t.text()));
     }
-    cells.push((stage_cell(c), t.text()));
+    cells.push((stage_cell(c, stages), t.text()));
     if band != Band::Compact {
         cells.push((c.profile.clone().unwrap_or_default(), t.text()));
     }
@@ -1992,7 +1999,7 @@ fn pane_lines(c: &FlowCard, flow: &Flow, done: &[&str], t: &Theme) -> Vec<Line<'
         row(format!("└ {}", clean_title(&c.code, &c.title)), t.dim()),
         row(String::new(), t.text()),
         kv("lane", format!("{} {}", c.group, group_name(flow, &c.group))),
-        kv("stage", stage_cell(c)),
+        kv("stage", stage_cell(c, flow.stages.as_deref())),
         kv("model", model),
         kv("profile", c.profile.clone().unwrap_or_default()),
         kv("in state", age_text(c.minutes_in_stage)),

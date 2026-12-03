@@ -1627,3 +1627,41 @@ fn a_file_without_stages_keeps_the_five_columns() {
     row_with(&rows, &["queued", "plan", "executor", "reviewer", "done"]);
     assert!(rows.iter().all(|r| !r.contains("newer than this viewer")));
 }
+
+/// The invented seven-stage flow: the six-stage file with a deploy step before done.
+const SEVEN_STAGE: &str = include_str!("fixtures/flow_seven_stages.json");
+
+#[test]
+fn seven_stage_file_at_80x24_lists_every_running_stuck_and_owner_card() {
+    // The chips collapse to counts here, so the table under the wire must carry each card and its stage.
+    let rows = page(&app_with_flow(SEVEN_STAGE), 80, 24);
+    for code in ["ALPHA-2", "ALPHA-3", "ALPHA-4", "BETA-1"] {
+        assert!(rows.iter().any(|r| r.contains(code)), "{code} is not on the 80x24 screen:\n{}", rows.join("\n"));
+    }
+    row_with(&rows, &["ALPHA-4", "stuck", "test"]);
+}
+
+#[test]
+fn a_wire_stage_the_list_does_not_name_is_marked_in_the_table() {
+    let json = SIX_STAGE.replace("\"wire_stage\": \"test\"", "\"wire_stage\": \"deploy\"");
+    assert_ne!(json, SIX_STAGE);
+    let rows = page(&app_with_flow(&json), 130, 40);
+    let table = rows.iter().find(|r| r.contains("ALPHA-4") && r.contains("stuck") && !r.contains('[')).cloned();
+    let table = table.unwrap_or_else(|| panic!("no table row for ALPHA-4:\n{}", rows.join("\n")));
+    assert!(table.contains("deploy ?"), "{table}");
+}
+
+#[test]
+fn a_stage_list_longer_than_16_is_cut_and_the_page_renders_fast() {
+    let mut v: serde_json::Value = serde_json::from_str(SIX_STAGE).unwrap();
+    v["stages"] = serde_json::Value::Array((0..20_000).map(|i| serde_json::Value::String(format!("s{i}"))).collect());
+    let json = v.to_string();
+    let flow = data::parse_flow(&json).unwrap();
+    assert_eq!(flow.stages.as_ref().map(Vec::len), Some(16));
+    let mut app = app_from(GOOD);
+    app.flow = Some(flow);
+    let started = std::time::Instant::now();
+    let rows = page(&app, 130, 40);
+    assert!(started.elapsed().as_secs() < 5, "the Flow page took {:?}", started.elapsed());
+    row_with(&rows, &["ALPHA-3"]);
+}
