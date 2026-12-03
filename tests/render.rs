@@ -253,6 +253,17 @@ fn tokens_show_card_codes_and_company_names_at_130_and_80_columns() {
 }
 
 #[test]
+fn tokens_names_are_cut_at_a_word_boundary_at_80x24() {
+    let mut app = app_from(GOOD);
+    app.handle_key(key('6'));
+    let text = screen_text(&app, 80, 24);
+    assert!(!text.contains("pagi…"), "card name cut mid-word: {text}");
+    assert!(!text.contains("Labs · M…"), "job name cut mid-word: {text}");
+    assert!(text.contains("LOOP-42 invented…"), "card name not cut at a word: {text}");
+    assert!(text.contains("Example Labs ·…"), "job name not cut at a word: {text}");
+}
+
+#[test]
 fn selected_job_shows_its_id_in_the_detail_line() {
     let mut app = app_from(GOOD);
     app.handle_key(key('6'));

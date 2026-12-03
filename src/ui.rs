@@ -1043,7 +1043,9 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     // Two 10-column numbers and two gaps leave the rest of the row for the name.
     let to_rows = |rows: &[(String, Option<u64>, Option<u64>)], area: Rect| -> Vec<Row<'static>> {
         let name_w = (area.width as usize).saturating_sub(22);
-        rows.iter().map(|(id, i, o)| row(vec![clip(&app.metrics.name(id), name_w), count(*i), count(*o)])).collect()
+        rows.iter()
+            .map(|(id, i, o)| row(vec![clip_words(&app.metrics.name(id), name_w), count(*i), count(*o)]))
+            .collect()
     };
     let widths = || vec![Constraint::Min(14), Constraint::Length(10), Constraint::Length(10)];
     let cards_body = section(f, cards_a, "Top 10 cards by tokens (Enter opens Cards)", t);
