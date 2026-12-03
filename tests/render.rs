@@ -459,7 +459,8 @@ fn v3b_mock_matches_the_130x40_render_of_the_fixture() {
             _ if got.starts_with(" P2 ") || got.starts_with(" P3 ") => {
                 assert!(got.contains("[✓"), "lane row {}: {got}", i + 1)
             }
-            _ => assert_eq!(squash(got), squash(exp), "row {}", i + 1),
+            // The owner mock predates the ▼ plan mark, so the header is compared without it.
+            _ => assert_eq!(squash(&got.replace("▼ plan", "plan")), squash(exp), "row {}", i + 1),
         }
     }
 }
@@ -1550,4 +1551,12 @@ fn shared_legend_has_its_own_row_at_130x40() {
     let rows = page(&window3_app(), 130, 40);
     let leg = rows.iter().find(|r| r.contains("█ value")).expect("no legend row");
     assert!(!leg.contains("oldest") && !leg.contains('╌'), "the legend shares a row with a chart footer:\n{leg}");
+}
+
+#[test]
+fn flow_plan_header_reads_down_arrow_plan_at_80_columns() {
+    let rows = page(&flow_app(), 80, 40);
+    row_with(&rows, &["▼ pl"]);
+    let marks: usize = rows.iter().map(|r| r.matches('▼').count()).sum();
+    assert_eq!(marks, 1, "▼ is only the plan mark:\n{}", rows.join("\n"));
 }
