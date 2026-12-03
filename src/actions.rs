@@ -21,6 +21,10 @@ const TYPED_CONFIRM: &str = "type the card code";
 const KEYS: [&str; 5] = ["command", "cost", "confirm", "timeout_s", "states"];
 /// Flow states an action may run on when the config does not list `states`.
 const DEFAULT_STATES: [&str; 2] = ["stuck", "blocked"];
+/// Default states for `stop`: a running card can be stopped too.
+const STOP_STATES: [&str; 2] = ["run", "stuck"];
+/// The action that always needs the card code typed, whatever the config says.
+const STOP: &str = "stop";
 
 /// One action as written in the config.
 #[derive(Debug, Clone, PartialEq)]
@@ -155,7 +159,7 @@ fn parse_action(name: &str, body: &toml::Value) -> Result<Action, String> {
         Some(v) => v.as_str().ok_or_else(|| format!("{at} `cost` must be a string"))?.to_string(),
     };
     let typed = match table.get("confirm") {
-        None => false,
+        None => name == STOP,
         Some(v) if v.as_str() == Some(TYPED_CONFIRM) => true,
         Some(_) => return Err(format!("{at} `confirm` must be \"{TYPED_CONFIRM}\" or left out")),
     };
@@ -168,6 +172,7 @@ fn parse_action(name: &str, body: &toml::Value) -> Result<Action, String> {
     };
     let secs = u64::try_from(secs).unwrap_or(DEFAULT_TIMEOUT_S as u64);
     let states = match table.get("states") {
+        None if name == STOP => STOP_STATES.iter().map(|s| s.to_string()).collect(),
         None => DEFAULT_STATES.iter().map(|s| s.to_string()).collect(),
         Some(v) => {
             let items = v.as_array().ok_or_else(|| format!("{at} `states` must be a list of strings"))?;

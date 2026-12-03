@@ -454,12 +454,13 @@ impl App {
         order.get(self.flow_sel.min(order.len().saturating_sub(1))).copied()
     }
 
-    /// The action a key names. Only n, N and R are actions; the config decides which ones exist.
+    /// The action a key names. Only n, N, R and X are actions; the config decides which ones exist.
     fn action_key(key: char) -> Option<&'static str> {
         match key {
             'n' => Some("nudge"),
             'N' => Some("nudge_full"),
             'R' => Some("retry"),
+            'X' => Some("stop"),
             _ => None,
         }
     }
@@ -470,7 +471,7 @@ impl App {
             return String::new();
         };
         let mut out = String::new();
-        for key in ['n', 'N', 'R'] {
+        for key in ['n', 'N', 'R', 'X'] {
             if let Some(name) = Self::action_key(key) {
                 if config.actions.contains_key(name) {
                     out += &format!(" · {key} {}", name.replace('_', " "));
@@ -486,7 +487,7 @@ impl App {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for key in ['n', 'N', 'R'] {
+        for key in ['n', 'N', 'R', 'X'] {
             if let Some(name) = Self::action_key(key) {
                 if config.actions.contains_key(name) {
                     out.push(format!("{key:<19}{} (Flow, Cards; confirm first)", name.replace('_', " ")));
@@ -653,7 +654,7 @@ impl App {
                 self.set_page(Page::ALL[i]);
             }
             KeyCode::Char('0') => self.set_page(Page::Queue),
-            KeyCode::Char(c @ ('n' | 'N' | 'R')) if matches!(self.page, Page::Flow | Page::Cards) => {
+            KeyCode::Char(c @ ('n' | 'N' | 'R' | 'X')) if matches!(self.page, Page::Flow | Page::Cards) => {
                 self.start_action(c);
             }
             KeyCode::Char('r') => self.reload(),
