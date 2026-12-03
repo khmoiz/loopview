@@ -148,6 +148,8 @@ fn no_data(f: &mut Frame, area: Rect, msg: &str, t: &Theme) {
 
 /// A section: a rule with a title, then the body. Returns the body area.
 fn section(f: &mut Frame, area: Rect, title: &str, t: &Theme) -> Rect {
+    // The title keeps the two spaces around it; a long title ends in `…` after a whole word.
+    let title = clip_words(title, (area.width as usize).saturating_sub(2));
     let block = Block::default()
         .borders(Borders::TOP)
         .border_style(t.line())
@@ -252,6 +254,17 @@ fn auto_text(model: &str) -> String {
     }
 }
 
+/// The Worker cell of a finding: "name · role · model" when it fits, else "name · role" cut at a word boundary.
+/// A model cut mid-word (`claude-haik…`) is never shown.
+fn worker_cell(metrics: &Metrics, name: &str, max: usize) -> String {
+    let full = profile_label(metrics, name, usize::MAX);
+    if full.chars().count() <= max {
+        return full;
+    }
+    let role = metrics.profiles.get(name).and_then(|p| p.role.clone()).unwrap_or_else(|| "no data".to_string());
+    clip_words(&format!("{name} · {role}"), max)
+}
+
 /// "name · role · model" in at most `max` columns. The model is cut first; the name stays whole unless it alone does not fit.
 pub fn profile_label(metrics: &Metrics, name: &str, max: usize) -> String {
     let (role, model) = match metrics.profiles.get(name) {
@@ -267,9 +280,9 @@ pub fn profile_label(metrics: &Metrics, name: &str, max: usize) -> String {
     }
     let fixed = name.chars().count() + role.chars().count() + 6; // two " · " separators
     if max > fixed {
-        format!("{name} · {role} · {}", clip(&model, max - fixed))
+        format!("{name} · {role} · {}", clip_words(&model, max - fixed))
     } else {
-        clip(&format!("{name} · {role}"), max)
+        clip_words(&format!("{name} · {role}"), max)
     }
 }
 
@@ -907,6 +920,24 @@ fn schema_faults(s: &Value) -> String {
     }
 }
 
+/// A cause name under its bar: the whole name when it fits, else a short form, else a word-cut.
+/// A single word is never cut mid-word (`execut…`): `executor` shows as `exec`.
+fn cause_label(name: &str, w: usize) -> String {
+    if name.chars().count() <= w {
+        return name.to_string();
+    }
+    let short = match name {
+        "executor" => "exec",
+        "orchestrator" => "orch",
+        other => other,
+    };
+    if short.chars().count() <= w {
+        short.to_string()
+    } else {
+        clip_words(name, w)
+    }
+}
+
 fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.cards.is_empty() && app.metrics.system.is_null() {
         return no_data(f, area, NO_METRICS, t);
@@ -914,18 +945,21 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let [top, bottom] = Layout::vertical([Constraint::Percentage(45), Constraint::Min(0)]).areas(area);
     let [left, right] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
     let causes_body = section(f, left, "Rejection causes", t);
+    // Bars are as wide as the space allows (at most 12, the longest cause name), so a label fits its bar.
+    let cause_count = app.metrics.causes.len().max(1);
+    let bar_w = ((causes_body.width as usize + 3) / cause_count).saturating_sub(3).clamp(1, 12);
     let bars: Vec<Bar> = app
         .metrics
         .causes
         .iter()
-        .filter_map(|(name, v)| v.map(|n| Bar::default().value(n).label(Line::from(*name))))
+        .filter_map(|(name, v)| v.map(|n| Bar::default().value(n).label(Line::from(cause_label(name, bar_w)))))
         .collect();
     if bars.is_empty() {
         no_data(f, causes_body, "No data. Causes are not in the metrics file.", t);
     } else {
         let chart = BarChart::default()
             .data(BarGroup::default().bars(&bars))
-            .bar_width(10)
+            .bar_width(bar_w as u16)
             .bar_gap(3)
             .bar_style(t.dim())
             .value_style(t.text());
@@ -946,7 +980,9 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Line::from(format!("Done without ack {}", value_text(app.metrics.done_without_ack()))),
         Line::from(format!("Escalated cards  {escalated}")),
     ];
-    lines.extend(app.metrics.notes.iter().map(|n| Line::styled(format!("Note: {n}"), t.dim())));
+    // A note wider than the panel ends in `…` after a whole word, not cut mid-word.
+    let note_w = audit_body.width as usize;
+    lines.extend(app.metrics.notes.iter().map(|n| Line::styled(clip_words(&format!("Note: {n}"), note_w), t.dim())));
     f.render_widget(Paragraph::new(lines).style(t.text()), audit_body);
     let find_body = section(f, bottom, "Findings (Enter opens the card)", t);
     // The worker gets what the State, Card and Finding columns and their gaps (42 + 3) leave.
@@ -976,7 +1012,7 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 Cell::from(c.id.clone()),
                 Cell::from(finding),
                 Cell::from(
-                    c.executor.as_deref().map_or("no data".to_string(), |n| profile_label(&app.metrics, n, worker_w)),
+                    c.executor.as_deref().map_or("no data".to_string(), |n| worker_cell(&app.metrics, n, worker_w)),
                 ),
             ])
         })
@@ -1185,7 +1221,8 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 fill_body,
                 &["Platform", "Records", "Errors", "Error rate"],
                 rows,
-                vec![Constraint::Min(14), Constraint::Length(9), Constraint::Length(8), Constraint::Length(11)],
+                // 36 columns with the gaps: fits a half-width panel at 80 columns.
+                vec![Constraint::Min(10), Constraint::Length(7), Constraint::Length(6), Constraint::Length(10)],
                 None,
                 t,
             );
@@ -1206,12 +1243,13 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 apply_body,
                 &["Platform", "Applied", "Blocked", "Pending", "Steps"],
                 rows,
+                // 40 columns with the gaps: fits a half-width panel at 80 columns.
                 vec![
-                    Constraint::Min(14),
-                    Constraint::Length(9),
-                    Constraint::Length(9),
-                    Constraint::Length(9),
+                    Constraint::Min(10),
                     Constraint::Length(7),
+                    Constraint::Length(7),
+                    Constraint::Length(7),
+                    Constraint::Length(5),
                 ],
                 None,
                 t,
@@ -1593,13 +1631,17 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
             name => format!("{grp} = {name}"),
         })
         .collect();
-    let mut lg = vec![Span::styled(format!(" lanes: {}", legend.join(" · ")), t.dim())];
+    let lanes = format!(" lanes: {}", legend.join(" · "));
+    let mut lg = vec![Span::styled(lanes.clone(), t.dim())];
     if band != Band::Compact {
+        // The owner key takes "      " and "◆" first. The long form only when it fits whole, else the short one, cut at a word.
+        let used = lanes.chars().count() + 7;
+        let long = " owner queue = waits on you, shown where it stopped";
+        let short = " owner queue = waits on you";
+        let text = if used + long.chars().count() <= w { long } else { short };
         lg.push(Span::styled("      ", t.dim()));
         lg.push(Span::styled("◆", paint(t, OWNER_C)));
-        let text =
-            if w < 120 { " owner queue = waits on you" } else { " owner queue = waits on you, shown where it stopped" };
-        lg.push(Span::styled(text, t.dim()));
+        lg.push(Span::styled(clip_words(text, w.saturating_sub(used)), t.dim()));
     }
     out.push(Line::from(lg));
     out.push(needs_line(cards, band == Band::Compact, t));
@@ -1627,8 +1669,9 @@ fn grid(band: Band) -> Vec<(usize, usize)> {
     match band {
         Band::Compact => vec![(13, 1), (14, 1), (8, 1), (10, 1), (8, 1)],
         // Gaps of 1 keep the WHY column wide enough for a whole reason at 100 columns.
+        // Wide Model is 20 so `sonnet (rework step)` fits whole. Standard keeps 17: the v3b mock pins its WHY width.
         Band::Standard => vec![(13, 1), (14, 1), (8, 1), (15, 1), (17, 1), (8, 1)],
-        Band::Wide => vec![(13, 2), (14, 2), (9, 2), (9, 2), (15, 1), (17, 1), (8, 2), (17, 1)],
+        Band::Wide => vec![(13, 2), (14, 2), (9, 2), (9, 2), (15, 1), (20, 1), (8, 2), (17, 1)],
     }
 }
 
@@ -1844,7 +1887,9 @@ fn card_lines(
     if band != Band::Compact {
         cells.push((c.profile.clone().unwrap_or_default(), t.text()));
     }
-    cells.push((model, model_style));
+    // A label too long for its column is cut at a word boundary, not mid-word.
+    let model_w = grid(band)[if band == Band::Wide { 5 } else { 4 }].0;
+    cells.push((clip_words(&model, model_w), model_style));
     // IN STATE is right-aligned in its column.
     let age = format!("{:>8}", age_text(c.minutes_in_stage));
     cells.push((age, t.text()));
@@ -2572,6 +2617,25 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let [table_area, legend_area] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(body);
     // At 80 columns Cache write and Per run are dropped; the other columns stay.
     let wide = body.width >= 110;
+    let mut head = vec!["Model", "Runs", "Fresh"];
+    let mut widths = vec![Constraint::Length(18), Constraint::Length(5), Constraint::Length(7)];
+    if wide {
+        head.push("Cache write");
+        widths.push(Constraint::Length(11));
+    }
+    head.extend(["Cache read", "Out", "Hit %"]);
+    widths.extend([Constraint::Length(10), Constraint::Length(7), Constraint::Length(7)]);
+    if wide {
+        head.push("Per run");
+        widths.push(Constraint::Length(7));
+    }
+    head.push("Est. $");
+    widths.push(Constraint::Length(7));
+    head.push("Flags");
+    widths.push(Constraint::Min(10));
+    // The Flags column gets what the fixed columns and their gaps leave; a flag list cut there ends in `…`.
+    let fixed: usize = widths.iter().map(|c| if let Constraint::Length(n) = c { usize::from(*n) } else { 0 }).sum();
+    let flags_w = (table_area.width as usize).saturating_sub(fixed + widths.len() - 1).max(1);
     let rows = app
         .metrics
         .models
@@ -2589,26 +2653,10 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 cells.push(tokens_mean(m.tokens_per_run));
             }
             cells.push(cost(m.est_cost_usd));
-            cells.push(flags);
+            cells.push(clip_words(&flags, flags_w));
             row(cells)
         })
         .collect();
-    let mut head = vec!["Model", "Runs", "Fresh"];
-    let mut widths = vec![Constraint::Length(18), Constraint::Length(5), Constraint::Length(7)];
-    if wide {
-        head.push("Cache write");
-        widths.push(Constraint::Length(11));
-    }
-    head.extend(["Cache read", "Out", "Hit %"]);
-    widths.extend([Constraint::Length(10), Constraint::Length(7), Constraint::Length(7)]);
-    if wide {
-        head.push("Per run");
-        widths.push(Constraint::Length(7));
-    }
-    head.push("Est. $");
-    widths.push(Constraint::Length(7));
-    head.push("Flags");
-    widths.push(Constraint::Min(10));
     table(f, table_area, &head, rows, widths, None, t);
     f.render_widget(
         Paragraph::new(Line::styled(
@@ -2644,4 +2692,52 @@ fn help(f: &mut Frame, area: Rect, t: &Theme) {
         .title(Line::styled(" Keys ", t.dim()))
         .style(Style::default());
     f.render_widget(Paragraph::new(body).block(block), rect);
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+    use crate::app::Page;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn screen(page: Page, w: u16, h: u16) -> Vec<String> {
+        let metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
+        app.page = page;
+        let mut term = Terminal::new(TestBackend::new(w, h)).expect("terminal");
+        let theme = Theme::new(false, false);
+        term.draw(|f| draw(f, &app, &theme)).expect("draw");
+        let buf = term.backend().buffer().clone();
+        (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect()
+    }
+
+    #[test]
+    fn fails_note_is_clipped_with_ellipsis_at_80x24() {
+        let rows = screen(Page::Failures, 80, 24);
+        let note = rows.iter().find(|r| r.contains("Note:")).expect("note row shown");
+        assert!(note.trim_end().ends_with('…'), "note cut without ellipsis: {note:?}");
+        assert!(!note.contains("made up."), "full note should not fit at 80 columns: {note:?}");
+    }
+
+    #[test]
+    fn tokens_titles_and_fill_headers_are_not_cut_mid_word_at_80x24() {
+        let tokens = screen(Page::Tokens, 80, 24);
+        for title in ["Top 10 cards by tokens", "Top 10 jobs by tokens"] {
+            let row = tokens.iter().find(|r| r.contains(title)).expect("title row");
+            assert!(row.trim_end().contains('…'), "title cut without ellipsis: {row:?}");
+        }
+        let apps = screen(Page::Applications, 80, 24);
+        assert!(apps.iter().any(|r| r.contains("Error rate")), "Error rate header whole");
+        assert!(apps.iter().any(|r| r.contains("Pending")), "Pending header whole");
+        assert!(!apps.iter().any(|r| r.contains("Error ra ") || r.contains("Pendin ")), "header cut");
+    }
+
+    #[test]
+    fn model_flags_are_clipped_with_ellipsis_at_80x24() {
+        let rows = screen(Page::Models, 80, 24);
+        let line = rows.iter().find(|r| r.contains("claude-sonnet-5-5")).expect("model row");
+        assert!(line.trim_end().ends_with('…'), "flags cut without ellipsis: {line:?}");
+        assert!(!line.contains("fallback fro "), "flags cut mid-word: {line:?}");
+    }
 }
