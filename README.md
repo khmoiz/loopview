@@ -200,7 +200,7 @@ Each action table takes these keys:
 
 Before a run, loopview shows the exact argv and the cost. Enter runs the action. Any other key cancels. If the action needs a typed card code, the code must match before Enter runs.
 
-The command gets no input, and its output is not shown. Each run adds one line to `~/.local/state/loopview/actions.log` (or `LOOPVIEW_ACTIONS_LOG`): the time, the card, the action, the argv and the result. The log never holds command output.
+The command gets no input, and its output is not shown. Each run adds one line to the actions log (path order below): the time, the card, the action, the argv and the result. The log never holds command output.
 
 Log path order: `LOOPVIEW_ACTIONS_LOG` (a full file path), else `$XDG_STATE_HOME/loopview/actions.log` when `XDG_STATE_HOME` is set and absolute, else `~/.local/state/loopview/actions.log`.
 
