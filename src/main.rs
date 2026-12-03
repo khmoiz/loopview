@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use loopview::app::App;
+use loopview::banner;
 use loopview::check;
 use loopview::theme::Theme;
 use loopview::{data, plain, ui};
@@ -126,6 +127,11 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, theme: &Theme) -> std::io:
 }
 
 fn main() -> ExitCode {
+    // The banner goes above --help and --version (clap prints and exits, so it is printed first). Terminal only.
+    let args: Vec<String> = std::env::args().collect();
+    if std::io::stdout().is_terminal() && banner::asks_for_banner(&args) {
+        banner::print_above_help(Theme::from_env().colour);
+    }
     let mut cli = Cli::parse();
     let mut _demo_dir = None;
     if cli.demo {
@@ -200,6 +206,13 @@ fn view(cli: &Cli) -> ExitCode {
     let mut terminal = ratatui::init();
     // Focus events let the viewer redraw in full when its window comes back (see run). Off again at exit.
     let _ = ratatui::crossterm::execute!(std::io::stdout(), EnableFocusChange);
+    // The splash shows for up to 1 s. A key that ends it is handled as a normal key, so a quit key still quits.
+    if banner::splash_allowed(std::io::stdout().is_terminal(), cli.plain, cli.json, cli.check) {
+        if let Ok(Some(key)) = banner::splash(theme.colour) {
+            app.handle_key(key);
+        }
+        let _ = terminal.clear();
+    }
     let result = run(&mut terminal, &mut app, &theme);
     let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableFocusChange);
     ratatui::restore();
