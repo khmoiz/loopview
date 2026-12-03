@@ -25,7 +25,7 @@
 # [actions.nudge]
 # cost = "one new Claude Code session with no tools, at your model rate"
 # timeout_s = 120
-# `--tools` takes a list, so the prompt goes before it.
+# # `--tools` takes a list, so the prompt goes before it.
 # command = ["claude", "-p", "Card {code} on board {board} is stuck. In three short lines, say what blocks it and what you need from me.", "--tools", ""]
 #
 # # The resumed session keeps its tools and full context, so it costs more and can act.
