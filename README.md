@@ -1,3 +1,5 @@
+![loopview logo: a silver loop with four stages, plan, run, review, rework, around the word loopview](docs/brand/logo.png)
+
 # loopview
 
 [![ci](https://github.com/khmoiz/loopview/actions/workflows/ci.yml/badge.svg)](https://github.com/khmoiz/loopview/actions/workflows/ci.yml)
@@ -19,6 +21,8 @@ loopview --demo
 ```
 
 `--demo` needs no data files. It writes three small JSON files to a new folder in your temp directory, opens them, and deletes the folder at exit. Press `?` for the keys and `q` to quit.
+
+In a terminal, `loopview --help` and `loopview --version` print the banner above their text. The dashboard shows the banner for one second when it opens. Any key ends it. `NO_COLOR` gives the plain banner.
 
 To run from a clone instead:
 
@@ -233,7 +237,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-184 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells: every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
+189 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells: every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
 
 To rebuild the recording, install [VHS](https://github.com/charmbracelet/vhs) and run `cargo build --release && vhs demo.tape`.
 
