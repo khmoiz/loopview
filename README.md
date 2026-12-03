@@ -21,7 +21,7 @@ The recording uses the built-in demo board. Every name and number in it is made 
 You need a recent stable Rust toolchain from [rustup.rs](https://rustup.rs). I build with Rust 1.100.
 
 ```sh
-cargo install --git https://github.com/khmoiz/loopview
+cargo install --git https://github.com/khmoiz/loopview --tag v0.4.0
 loopview --demo
 ```
 
