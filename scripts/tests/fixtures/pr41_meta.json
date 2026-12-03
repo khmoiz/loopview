@@ -1,0 +1,12 @@
+{
+ "number": 41,
+ "title": "feat(health): thresholds from metrics.json",
+ "body": "Closes #22\n- Optional top-level `thresholds` in metrics.json, one entry per metric.\n- An entry sets the State and bar colour; the Threshold column shows it.\n- Invalid entries (non-number, NaN, good equal to bad) are ignored.\n- `--check` warns `threshold-shape` for bad limits or unknown metric names.\n- `--plain` summary shows the same threshold text.\n- Without entries, output is unchanged; golden test passes.\n- Tests in tests/thresholds.rs at 80x24 and 130x40.\n- Docs: ADAPTER.md rule, README field (2 lines).\nNot done:\n- Per-card limits. Colour themes.\n- pass@1 chart and bar limit marks stay at built-in values.",
+ "html_url": "https://github.com/khmoiz/loopview/pull/41",
+ "base": {
+  "ref": "dev"
+ },
+ "head": {
+  "sha": "1031d0b8a8aab313c95758d1327c0b04ff8030cb"
+ }
+}

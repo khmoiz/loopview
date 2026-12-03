@@ -1,4 +1,5 @@
 //! loopview: a read-only terminal view of the loop health metrics.
+pub mod actions;
 pub mod app;
 pub mod banner;
 pub mod check;

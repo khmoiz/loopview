@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clap::error::ErrorKind;
 use clap::Parser;
+use loopview::actions;
 use loopview::app::App;
 use loopview::banner;
 use loopview::check;
@@ -99,6 +100,7 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, theme: &Theme) -> std::io:
     let mut checked = Instant::now();
     while !app.quit {
         app.set_clock(now_epoch());
+        app.poll_action();
         terminal.draw(|f| ui::draw(f, app, theme))?;
         if event::poll(TICK)? {
             match event::read()? {
@@ -201,6 +203,8 @@ fn view(cli: &Cli) -> ExitCode {
     let theme = Theme::from_env();
     let mut app = App::new(metrics, file, cli.board.clone(), now);
     app.text = cli.filter.clone().unwrap_or_default();
+    // Actions are opt-in: only the user's config file turns them on. Read here, not in App::new.
+    app.actions = actions::load(&actions::config_path());
     if let Some(flow) = cli.flow.clone() {
         app.flow_path = flow;
     }

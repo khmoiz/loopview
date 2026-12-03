@@ -1,0 +1,50 @@
+[
+ {
+  "filename": "README.md",
+  "status": "modified",
+  "additions": 5,
+  "deletions": 0
+ },
+ {
+  "filename": "src/data.rs",
+  "status": "modified",
+  "additions": 45,
+  "deletions": 0
+ },
+ {
+  "filename": "src/ui.rs",
+  "status": "modified",
+  "additions": 132,
+  "deletions": 79
+ },
+ {
+  "filename": "tests/cli.rs",
+  "status": "modified",
+  "additions": 16,
+  "deletions": 0
+ },
+ {
+  "filename": "tests/fixtures/demo_plain_dev.txt",
+  "status": "added",
+  "additions": 24,
+  "deletions": 0
+ },
+ {
+  "filename": "tests/fixtures/flow_seven_stages.json",
+  "status": "added",
+  "additions": 23,
+  "deletions": 0
+ },
+ {
+  "filename": "tests/fixtures/flow_six_stages.json",
+  "status": "added",
+  "additions": 23,
+  "deletions": 0
+ },
+ {
+  "filename": "tests/render.rs",
+  "status": "modified",
+  "additions": 212,
+  "deletions": 0
+ }
+]

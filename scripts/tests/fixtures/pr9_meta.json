@@ -1,0 +1,12 @@
+{
+ "number": 9,
+ "title": "feat(flow): columns from the file's stages list",
+ "body": "Closes #8\n\n- Item 1, read at most 16 stages: `src/data.rs` (`MAX_STAGES`, `parse_flow`).\n- Item 2, exact match, no `worker` alias with `stages`: `src/data.rs` (`stage_index`), `src/ui.rs` (`col_of`).\n- Item 3, `advisor` is a side box: `src/ui.rs` (`col_of` returns None).\n- Item 4, table label is the column name: `src/ui.rs` (`stage_cell`).\n- Item 5, no `stages` is unchanged: `src/ui.rs` default path, byte-compare below.\n- Item 6, `format` above 2 gives one warning line: `src/data.rs`, `src/ui.rs` (`flow_page`), README.\n- 80x24 seven-stage capture: test `seven_stage_file_at_80x24_lists_every_running_stuck_and_owner_card` passes.\n- Byte-compare: `loopview --demo --plain` is identical to a release build of `origin/dev` (1438 bytes).\n- Checks: fmt, clippy `-D warnings`, cargo test all pass locally.\nNot done: `--check` rules for these fields (separate ticket). Stage colours.\n",
+ "html_url": "https://github.com/khmoiz/loopview/pull/9",
+ "base": {
+  "ref": "dev"
+ },
+ "head": {
+  "sha": "250fec6a313ec8e903c0a3dd0e1fa829d8beccd5"
+ }
+}

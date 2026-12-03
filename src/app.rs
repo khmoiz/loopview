@@ -1,10 +1,12 @@
 //! Screen state and key handling. Pure: no terminal and no file access except `reload`.
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::actions::{self, Decision, Job, Load, Pending};
 use crate::data::{self, Card, CardState, Flow, FlowCard, Metrics, Queue};
 
 /// Number of tabs. Keys 1 to 9 and 0 jump to them.
@@ -146,6 +148,16 @@ pub struct App {
     /// Counts the reloads that re-read data. The main loop clears the terminal after one: the diff
     /// renderer would otherwise keep its stale buffer.
     pub reloads: u64,
+    /// The actions config: Off without a file, Loaded when it parses, Invalid with the message to show.
+    pub actions: Load,
+    /// The action waiting for the confirm overlay, if any. While set, every key goes to it.
+    pub pending: Option<Pending>,
+    /// Card id to the last action and its result (e.g. `nudge exit 0`). Cleared on the next reload.
+    pub runs: BTreeMap<String, String>,
+    /// The action running on a background thread, if any. Its result lands in `runs` when it ends.
+    pub job: Option<Job>,
+    /// Where action runs are logged (actions::log_path by default).
+    pub actions_log: PathBuf,
     sel: [usize; PAGES],
     history: Vec<(Page, usize)>,
 }
@@ -175,6 +187,11 @@ impl App {
             queue_error: None,
             log_path: data::log_file(),
             reloads: 0,
+            actions: Load::Off,
+            pending: None,
+            runs: BTreeMap::new(),
+            job: None,
+            actions_log: actions::log_path(),
             seen_queue: None,
             group_idx: 0,
             flow_sel: 0,
@@ -273,6 +290,7 @@ impl App {
             return false;
         }
         self.reloads += 1;
+        self.runs.clear();
         let metrics_ok = !metrics_changed || self.read_metrics();
         if flow_changed {
             self.reload_flow();
@@ -398,6 +416,7 @@ impl App {
     /// The `r` key: re-reads both files whether or not they changed.
     pub fn reload(&mut self) {
         self.reloads += 1;
+        self.runs.clear();
         let metrics_ok = self.read_metrics();
         self.reload_flow();
         self.reload_queue();
@@ -419,6 +438,159 @@ impl App {
             .filter(|c| self.flow_done || c.state != "done")
             .filter(|c| self.flow_text(c))
             .count()
+    }
+
+    /// The Flow row the selection is on, in the order the Flow page draws (same lane, text and done list).
+    pub fn selected_flow_card(&self) -> Option<&FlowCard> {
+        let flow = self.flow.as_ref()?;
+        let lane = self.group();
+        let cards: Vec<&FlowCard> = flow
+            .cards
+            .iter()
+            .filter(|c| lane.as_deref().is_none_or(|g| c.group == g))
+            .filter(|c| self.flow_text(c))
+            .collect();
+        let order = crate::ui::flow_order(&cards, self.flow_done);
+        order.get(self.flow_sel.min(order.len().saturating_sub(1))).copied()
+    }
+
+    /// The action a key names. Only n, N, R and X are actions; the config decides which ones exist.
+    fn action_key(key: char) -> Option<&'static str> {
+        match key {
+            'n' => Some("nudge"),
+            'N' => Some("nudge_full"),
+            'R' => Some("retry"),
+            'X' => Some("stop"),
+            _ => None,
+        }
+    }
+
+    /// The key-hint text for the configured actions, e.g. ` · n nudge · R retry`. Empty without a config.
+    pub fn action_hints(&self) -> String {
+        let Load::Loaded(config) = &self.actions else {
+            return String::new();
+        };
+        let mut out = String::new();
+        for key in ['n', 'N', 'R', 'X'] {
+            if let Some(name) = Self::action_key(key) {
+                if config.actions.contains_key(name) {
+                    out += &format!(" · {key} {}", name.replace('_', " "));
+                }
+            }
+        }
+        out
+    }
+
+    /// Help-screen lines for the configured actions, e.g. `n  nudge (Flow and Cards, confirm first)`.
+    pub fn action_help(&self) -> Vec<String> {
+        let Load::Loaded(config) = &self.actions else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for key in ['n', 'N', 'R', 'X'] {
+            if let Some(name) = Self::action_key(key) {
+                if config.actions.contains_key(name) {
+                    out.push(format!("{key:<19}{} (Flow, Cards; confirm first)", name.replace('_', " ")));
+                }
+            }
+        }
+        out
+    }
+
+    /// Card id, card code and Flow state of the card an action would act on. None on other pages.
+    fn action_target(&self) -> Option<(String, String, String)> {
+        match self.page {
+            Page::Flow => self.selected_flow_card().map(|c| (c.card.clone(), c.code.clone(), c.state.clone())),
+            Page::Cards => {
+                let cards = self.visible_cards();
+                let c = cards.get(self.selected())?;
+                let state = self
+                    .flow
+                    .as_ref()
+                    .and_then(|f| f.cards.iter().find(|fc| fc.card == c.id))
+                    .map(|fc| fc.state.clone())
+                    .unwrap_or_default();
+                Some((c.id.clone(), c.code.clone().unwrap_or_else(|| c.id.clone()), state))
+            }
+            _ => None,
+        }
+    }
+
+    /// An action key on the Flow or Cards page: opens the confirm overlay if the config has the action
+    /// and the card is in a state it allows. Otherwise says why in the footer.
+    fn start_action(&mut self, key: char) {
+        let Some(name) = Self::action_key(key) else {
+            return;
+        };
+        let Load::Loaded(config) = &self.actions else {
+            return;
+        };
+        let Some(action) = config.actions.get(name) else {
+            return;
+        };
+        let Some((card, code, state)) = self.action_target() else {
+            self.status = Some(format!("{name}: no card selected"));
+            return;
+        };
+        if state.is_empty() {
+            self.status = Some(format!("{name}: card has no flow state"));
+            return;
+        }
+        if !action.allows(&state) {
+            self.status = Some(format!("{name}: not allowed on a {state} card"));
+            return;
+        }
+        if self.job.is_some() {
+            self.status = Some("an action is already running".to_string());
+            return;
+        }
+        self.pending = Some(Pending::new(name, action, &card, &code, &self.board));
+    }
+
+    /// Routes one key to the confirm overlay. Enter runs (typed confirm: once the code matches); any other key cancels.
+    fn press_pending(&mut self, key: KeyEvent) {
+        let k = match key.code {
+            KeyCode::Enter => actions::Key::Enter,
+            KeyCode::Backspace => actions::Key::Backspace,
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => actions::Key::Other,
+            KeyCode::Char(c) => actions::Key::Char(c),
+            _ => actions::Key::Other,
+        };
+        let Some(pending) = self.pending.as_mut() else {
+            return;
+        };
+        match pending.press(k) {
+            Decision::Wait => {}
+            Decision::Cancel => {
+                self.pending = None;
+                self.status = Some("action cancelled".to_string());
+            }
+            Decision::Run => {
+                let Some(pending) = self.pending.take() else {
+                    return;
+                };
+                let running = format!("running {}…", pending.name);
+                self.status = Some(running.clone());
+                self.runs.insert(pending.card.clone(), running);
+                self.job = Some(Job::start(pending, self.actions_log.clone(), self.now));
+            }
+        }
+    }
+
+    /// Takes the result of a finished action, if one is ready. Called on every loop turn; never blocks.
+    pub fn poll_action(&mut self) {
+        let Some(job) = self.job.as_ref() else {
+            return;
+        };
+        let Ok(outcome) = job.rx.try_recv() else {
+            return;
+        };
+        let Some(job) = self.job.take() else {
+            return;
+        };
+        let label = format!("{} {}", job.name, actions::outcome_label(&outcome));
+        self.status = Some(label.clone());
+        self.runs.insert(job.card.clone(), label);
     }
 
     fn go(&mut self, page: Page) {
@@ -463,6 +635,10 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        if self.pending.is_some() {
+            self.press_pending(key);
+            return;
+        }
         match key.code {
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
@@ -478,6 +654,9 @@ impl App {
                 self.set_page(Page::ALL[i]);
             }
             KeyCode::Char('0') => self.set_page(Page::Queue),
+            KeyCode::Char(c @ ('n' | 'N' | 'R' | 'X')) if matches!(self.page, Page::Flow | Page::Cards) => {
+                self.start_action(c);
+            }
             KeyCode::Char('r') => self.reload(),
             KeyCode::Char('g') if self.page == Page::Flow => {
                 self.group_idx = (self.group_idx + 1) % self.group_options().len();

@@ -3,7 +3,7 @@
 <h1 align="center"><img src="docs/brand/logo.png" width="720" alt="loopview"></h1>
 
 <p align="center">
-A terminal dashboard for a team of coding agents: which task each agent holds,
+A terminal dashboard for a team of coding agents. It shows which task each agent holds,
 what is stuck and why, what waits on you, and what the run costs in tokens.
 </p>
 
@@ -45,15 +45,15 @@ cargo run --release -- --demo
 | Linux | any terminal with UTF-8 | `cargo` needs a C linker: `sudo apt install build-essential` on Debian and Ubuntu. |
 | Windows | Windows Terminal | Use Windows Terminal, not the old console: the screen uses box-drawing and symbol characters. Install Rust with `rustup-init.exe`. |
 
-Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour entry otherwise. Set `NO_COLOR` to a non-empty value to remove colour; every state also has a symbol and a word, so nothing is lost.
+Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour entry otherwise. Set `NO_COLOR` to a non-empty value to turn off colour. Every state also has a symbol and a word, so nothing is lost.
 
-No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits, and `loopview --demo --json` prints the flow data as one JSON object.
+No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits. `loopview --demo --json` prints the flow data as one JSON object.
 
-CI builds and tests each commit on Linux, macOS and Windows.
+CI runs on Linux for every change. Pull requests into `release/*` and tags `v*` also build on macOS and Windows.
 
 ## What it is for
 
-I run a build loop where one large model plans the work as cards on a task board, cheaper models write the code, and reviewer models accept or reject each card. The loop runs for hours without me.
+I run a build loop where one large model plans the work as cards on a task board. Cheaper models write the code, and reviewer models accept or reject each card. The loop runs for hours without me.
 
 A task board shows me where the cards are. It does not show me the things I need to know when I come back:
 
@@ -63,9 +63,9 @@ A task board shows me where the cards are. It does not show me the things I need
 - Which model served each run? Did a profile fall back to another model without telling me?
 - Where did the tokens go?
 
-loopview answers these on one screen. It only reads. It cannot start, stop or change anything in the loop, so it is safe to leave open next to a running system.
+loopview answers these on one screen. It is read only by default: it starts, stops and changes nothing in the loop. You can turn on actions in your own config file, and then it can run the commands you set. See [Actions](#actions-opt-in).
 
-[Use cases](docs/USE-CASES.md) has an example of each answer, and an honest comparison with four related tools: what they do better, and what only loopview shows.
+[Use cases](docs/USE-CASES.md) has an example of each answer, and a comparison with four related tools: what they do better and what only loopview shows.
 
 ## Pages
 
@@ -84,8 +84,8 @@ loopview answers these on one screen. It only reads. It cannot start, stop or ch
 
 <table>
 <tr>
-<td width="50%"><a href="docs/screens/flow.png"><img src="docs/screens/flow.png" alt="Flow page: one lane per card group, stuck and owner-queue cards marked, with the reason and next step below"></a><br><b>Flow</b>: where each card is, and why the stuck ones are stuck</td>
-<td width="50%"><a href="docs/screens/cards.png"><img src="docs/screens/cards.png" alt="Cards page: every card worst first, with the selected card's trail, models, tokens and cost"></a><br><b>Cards</b>: tries, first-pass result and cost per card</td>
+<td width="50%"><a href="docs/screens/flow.png"><img src="docs/screens/flow.png" alt="Flow page: one lane per card group. Stuck cards show the reason and next step."></a><br><b>Flow</b>: where each card is, and why the stuck ones are stuck</td>
+<td width="50%"><a href="docs/screens/cards.png"><img src="docs/screens/cards.png" alt="Cards page: every card, worst first. Each card shows its trail, models, tokens and cost."></a><br><b>Cards</b>: tries, first-pass result and cost per card</td>
 </tr>
 <tr>
 <td width="50%"><a href="docs/screens/fails.png"><img src="docs/screens/fails.png" alt="Fails page: rejection causes as a bar chart, fault counts and findings"></a><br><b>Fails</b>: why reviews reject work</td>
@@ -115,24 +115,24 @@ Click a screen for full size.
 
 ## How it works
 
-[![Architecture: the agent loop's exporter writes three JSON files; loopview's Rust modules read them and draw the terminal pages or print text and JSON; the orchestrator reads that JSON back](docs/architecture.png)](docs/architecture.png)
+[![Architecture: the loop writes three JSON files. loopview reads them and draws the pages. The orchestrator reads the JSON back](docs/architecture.png)](docs/architecture.png)
 
 Click the diagram for full size.
 
-The loop writes JSON files. loopview reads them. That is the whole interface, and it is why the viewer cannot break the thing it watches.
+The loop writes JSON files and loopview reads them. That is the whole interface, so the viewer cannot break what it watches.
 
 - **`data.rs`** parses the three files into plain structs. Every field is optional. A missing section becomes an empty page with one line that says what is missing, not a crash.
 - **`app.rs`** holds the state: the page, the selection, the filter. It checks the files every 2 seconds and reloads when one changes. If a reload fails, it keeps the last good read and says so on screen.
 - **`ui.rs`** draws the pages with [ratatui](https://ratatui.rs). The Flow layout is computed from the terminal width, so it works from 80 columns up.
 - **`plain.rs`** prints the same data as text or JSON for scripts. loopview picks this path by itself when stdout is not a terminal. The orchestrator in my loop reads `loopview --json` this way.
-- **`check.rs`** validates the three files for `--check`, one line per problem.
+- **`check.rs`** checks the three files for `--check`, one line per problem.
 - **`banner.rs`** holds the logo banner for `--help`, `--version` and the one-second splash.
 - **`theme.rs`** picks truecolor, 256 colours or no colour from the environment.
 
-Design choices I would defend:
+Design choices:
 
-- **Read only, no network.** The viewer has no way to change the loop. Its one write is an error log next to the flow file.
-- **Files, not a socket.** The loop already kept its state on disk. Reading files means the viewer works on a finished run as well as a live one, and the tests need no server.
+- **Read only by default, no network.** Without an actions config, the viewer changes nothing in the loop. Its own writes are an error log next to the flow file, and one log line for each action run.
+- **Files, not a socket.** The loop already kept its state on disk. Reading files lets the viewer work on a finished run as well as a live one, and the tests need no server.
 - **Colour never carries meaning alone.** Each state is a symbol, a word and a colour: `● green`, `▲ amber`, `✕ red`. Missing data is `· unknown` in dim text, never a warning.
 - **Four dependencies, pinned.** ratatui, crossterm, clap, serde_json.
 
@@ -177,6 +177,42 @@ Optional top-level `thresholds`: `{"<metric>": {"good": 0.9, "bad": 0.5, "higher
 With `higher_is_better` false, a value at or below `good` is green and at or above `bad` is red. Without an entry the built-in limits apply.
 Overall health is the worst of the file's `health.overall` and every metric state, so one red metric makes overall red.
 
+## Actions (opt-in)
+
+loopview runs no command by default. To let it run one, copy [`docs/actions.example.toml`](docs/actions.example.toml) to `~/.config/loopview/actions.toml`, then uncomment the block for your agent CLI. Set `LOOPVIEW_ACTIONS_CONFIG` to use another file.
+
+Each action has one key:
+
+| Key | Action | Default states | Default timeout |
+|---|---|---|---|
+| `n` | nudge | stuck, blocked | 30 s |
+| `N` | nudge_full | stuck, blocked | 30 s |
+| `R` | retry | stuck, blocked | 30 s |
+| `X` | stop | run, stuck | 30 s |
+
+Each action table takes these keys:
+
+- `command`: required. A list of strings, run with no shell. Placeholders: `{card}`, `{code}`, `{board}`. Any other brace is refused.
+- `cost`: text shown before the run.
+- `confirm`: `"type the card code"`, or left out. `stop` always needs the card code typed.
+- `timeout_s`: from 1 to 600. The command is killed at the timeout.
+- `states`: the flow states where the action shows.
+
+Before a run, loopview shows the exact argv and the cost. Enter runs the action. Any other key cancels. If the action needs a typed card code, the code must match before Enter runs.
+
+The command gets no input, and its output is not shown. Each run adds one line to `~/.local/state/loopview/actions.log` (or `LOOPVIEW_ACTIONS_LOG`): the time, the card, the action, the argv and the result. The log never holds command output.
+
+A config that does not parse turns all actions off, and the screen shows the reason. A missing file means no actions.
+
+### What actions never do
+
+- Run without the config file. A missing file means no actions.
+- Use a shell. Each command is an argv list, run directly.
+- Take a command or an argument from the data files.
+- Run from `--plain`, `--json` or `--check`.
+- Stop a card without the typed card code.
+- Log command output.
+
 ## Check the files
 
 `loopview --check` reads the same three files, with the same flags, and prints one line per problem:
@@ -188,7 +224,7 @@ error metrics API-1 (total-tokens): total_tokens 111 is not tokens_in 100 + toke
 The stage and format rules are warnings, except `stage-known`:
 
 - `stages-shape`: `stages` is not a list of non-empty strings.
-- `stages-too-many`: `stages` lists more than 16 names; loopview reads the first 16.
+- `stages-too-many`: `stages` lists more than 16 names. loopview reads the first 16.
 - `stages-unique`: a stage name repeats.
 - `wire-known`: a card's `wire_stage` is not in `stages` (done, queued and advisor cards are exempt).
 - `format-shape`: `format` is not a positive integer.
@@ -203,18 +239,18 @@ It cannot catch:
 - Wrong model names or wrong prices. loopview has no price table.
 - Stale data, unless the `generated` time is in the future.
 
-The major next step is to recount tokens from the Claude Code and Codex transcripts as a second source, and compare the two.
+Next, recount tokens from the Claude Code and Codex transcripts as a second source, and compare the two.
 
 ## Limits
 
-loopview was built as the monitor for one system, my own agent loop, and it shows.
+It was built as the monitor for one system: my own agent loop.
 
-- The JSON format is that loop's export format. It has no version number and no written schema; the demo files and `tests/fixtures/` are the reference.
+- The JSON format is that loop's export format. It has no version number and no written schema. The demo files and `tests/fixtures/` are the reference.
 - The CVs and Apps pages show resume and job-application data, because that is what the loop was building. On any other project they stay empty.
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.
 
-What it does not do at all:
+What it does not do:
 
 - **It does not find your agents by itself.** It reads no Claude Code or Codex transcripts. If your loop does not write the three files, loopview shows nothing.
 - **It cannot act.** You can see that a card is stuck and what the next step is, but you retry or stop it in another terminal.
@@ -234,11 +270,10 @@ I ran the first three on the machine where my loop runs, and read the source of 
 - [agent-deck](https://github.com/asheshgoplani/agent-deck) starts and manages agent sessions, lists the ones waiting for you, and can run a conductor session that supervises the rest.
 - [AgentBoard](https://github.com/ayandexyz/agent-board) is a Kanban board that runs an agent per ticket in its own git worktree.
 
-loopview covers a different question. It shows work items going through a review pipeline: first-pass rate, rework and its cost, rejection causes, stuck cards with a reason, and what waits on you.
+loopview covers a different question. It shows work items as they go through a review pipeline. The view covers first-pass rate, rework and its cost, rejection causes, stuck cards with a reason, and what waits on you.
 
 ## Future work
 
-- Actions on a stuck card (retry, nudge, stop), each one running a command you set in your own config file. An action with no command set does not appear.
 - Stop signals from Claude Code and Codex hooks, shown when the hook is installed.
 - Reading Claude Code and Codex transcripts directly, with a price table and context window use.
 - Chat with an agent or the orchestrator is out of scope for now.
@@ -248,6 +283,12 @@ loopview covers a different question. It shows work items going through a review
 - Prebuilt binaries on the release page, so that nobody needs a Rust toolchain to try it.
 - An adapter for a second task board, to prove the format is not tied to mine.
 
+## Branches and releases
+
+`main` is the development line. Releases are tags, such as `v0.3.0`. A `release/vX.Y` branch holds patch fixes for that release.
+
+Open pull requests against `main`. For a patch fix to a release, open the pull request against `release/vX.Y`, then copy the fix to `main`.
+
 ## Develop
 
 ```sh
@@ -256,19 +297,19 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-190 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells: every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
+190 tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells. They cover every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
 
 To rebuild the recording, install [VHS](https://github.com/charmbracelet/vhs) and run `cargo build --release && vhs demo.tape`.
 
 ## How it was built
 
-The agent loop wrote most of this code, the same loop that loopview watches. I set the design, picked between layout options, and reviewed the results; worker models wrote the Rust and reviewer models checked each card against its spec.
+The agent loop wrote most of this code. It is the same loop that loopview watches. I set the design, picked between layout options, and reviewed the results. Worker models wrote the Rust, and reviewer models checked each card against its spec.
 
 Since the split into its own repo, each change follows one path:
 
 1. A GitHub issue with the goal, the scope and the acceptance checks.
-2. A worker model builds it on its own branch and opens a pull request with the real check output.
-3. CI runs format, lint and tests on Linux, macOS and Windows.
+2. A worker model builds it on its own branch and opens a pull request against `main` with the real check output.
+3. CI runs format, lint and tests on Linux. It also runs them on macOS and Windows for release tags, `release/vX.Y` branches and manual runs.
 4. Five reviewer models read the pull request, one role each: security, UI, AI-written-code smells, software design, and fit to the issue. Each posts one comment that ends in PASS or CHANGES.
 5. It merges only when CI and all five say PASS. A CHANGES verdict goes back to the worker on the same branch.
 

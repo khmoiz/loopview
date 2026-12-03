@@ -2,12 +2,22 @@
 use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_loopview");
+
+/// A path that never exists. The actions config env var points here, so tests never read the real `~/.config`.
+const NO_ACTIONS_CONFIG: &str = "tests/fixtures/no_such_actions.toml";
+
+/// The binary with the actions config pinned to a missing file: actions are off, as on a clean machine.
+fn bin() -> Command {
+    let mut cmd = Command::new(BIN);
+    cmd.env("LOOPVIEW_ACTIONS_CONFIG", NO_ACTIONS_CONFIG);
+    cmd
+}
 const GOOD: &str = "tests/fixtures/metrics_good.json";
 const FLOW: &str = "tests/fixtures/flow_fixture.json";
 
 #[test]
 fn plain_prints_the_overall_state_and_one_line_per_metric() {
-    let out = Command::new(BIN).args(["--plain", "--file", GOOD]).output().unwrap();
+    let out = bin().args(["--plain", "--file", GOOD]).output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.starts_with("Overall health: red."), "{text}");
@@ -20,24 +30,24 @@ fn plain_prints_the_overall_state_and_one_line_per_metric() {
 #[test]
 fn piped_stdout_is_plain_without_the_flag() {
     // Command::output() pipes stdout, so this is the non-terminal path.
-    let out = Command::new(BIN).args(["--file", GOOD]).output().unwrap();
+    let out = bin().args(["--file", GOOD]).output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8(out.stdout).unwrap().starts_with("Overall health:"));
 }
 
 #[test]
 fn help_and_version_exit_zero() {
-    let help = Command::new(BIN).arg("--help").output().unwrap();
+    let help = bin().arg("--help").output().unwrap();
     assert_eq!(help.status.code(), Some(0));
     assert!(String::from_utf8(help.stdout).unwrap().contains("--plain"));
-    let ver = Command::new(BIN).arg("--version").output().unwrap();
+    let ver = bin().arg("--version").output().unwrap();
     assert_eq!(ver.status.code(), Some(0));
     assert!(String::from_utf8(ver.stdout).unwrap().contains("loopview"));
 }
 
 #[test]
 fn json_prints_one_object_whose_counts_equal_the_fixture_states() {
-    let out = Command::new(BIN).args(["--json", "--file", GOOD, "--flow", FLOW]).output().unwrap();
+    let out = bin().args(["--json", "--file", GOOD, "--flow", FLOW]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8(out.stdout).unwrap();
     assert_eq!(text.lines().count(), 1, "{text}");
@@ -60,8 +70,7 @@ fn json_prints_one_object_whose_counts_equal_the_fixture_states() {
 
 #[test]
 fn json_without_a_flow_file_exits_one_and_names_the_fix() {
-    let out =
-        Command::new(BIN).args(["--json", "--file", GOOD, "--flow", "tests/fixtures/none_flow.json"]).output().unwrap();
+    let out = bin().args(["--json", "--file", GOOD, "--flow", "tests/fixtures/none_flow.json"]).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8(out.stderr).unwrap().contains("demo/flow.json"));
@@ -69,7 +78,7 @@ fn json_without_a_flow_file_exits_one_and_names_the_fix() {
 
 #[test]
 fn missing_file_is_one_stderr_line_with_the_fix() {
-    let out = Command::new(BIN).args(["--plain", "--file", "tests/fixtures/none.json"]).output().unwrap();
+    let out = bin().args(["--plain", "--file", "tests/fixtures/none.json"]).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8(out.stderr).unwrap();
     assert_eq!(err.lines().count(), 1, "{err}");
@@ -79,7 +88,7 @@ fn missing_file_is_one_stderr_line_with_the_fix() {
 #[test]
 fn board_label_defaults_to_main_not_the_read_only_history_name() {
     // The header draws only on a terminal, so check the parsed default shown by --help.
-    let out = Command::new(BIN).arg("--help").output().unwrap();
+    let out = bin().arg("--help").output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("[default: main]"), "{text}");
     assert!(!text.contains("jobhunter-loop"), "{text}");
@@ -87,7 +96,7 @@ fn board_label_defaults_to_main_not_the_read_only_history_name() {
 
 #[test]
 fn truncated_file_exits_one_and_names_the_path() {
-    let out = Command::new(BIN).args(["--plain", "--file", "tests/fixtures/truncated_metrics.txt"]).output().unwrap();
+    let out = bin().args(["--plain", "--file", "tests/fixtures/truncated_metrics.txt"]).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("truncated_metrics.txt") && err.contains("not a metrics file"), "{err}");
@@ -95,32 +104,29 @@ fn truncated_file_exits_one_and_names_the_path() {
 
 #[test]
 fn demo_plain_exits_zero_and_prints_the_summary() {
-    let out = Command::new(BIN).args(["--demo", "--plain"]).output().unwrap();
+    let out = bin().args(["--demo", "--plain"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.starts_with("Overall health:"), "{text}");
     assert!(text.contains("Data age: 0 h"), "demo data must be fresh\n{text}");
     // --demo picks its own files, so a path flag next to it is an error, not silently ignored.
-    let clash = Command::new(BIN).args(["--demo", "--file", "x.json"]).output().unwrap();
+    let clash = bin().args(["--demo", "--file", "x.json"]).output().unwrap();
     assert_eq!(clash.status.code(), Some(2));
 }
 
 #[test]
 fn queue_flag_reads_its_file_and_conflicts_with_demo() {
-    let out = Command::new(BIN)
-        .args(["--plain", "--file", GOOD, "--queue", "tests/fixtures/queue_fixture.json"])
-        .output()
-        .unwrap();
+    let out = bin().args(["--plain", "--file", GOOD, "--queue", "tests/fixtures/queue_fixture.json"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("Owner queue (waits on you): 1"), "{text}");
-    let clash = Command::new(BIN).args(["--demo", "--queue", "x.json"]).output().unwrap();
+    let clash = bin().args(["--demo", "--queue", "x.json"]).output().unwrap();
     assert_eq!(clash.status.code(), Some(2));
 }
 
 #[test]
 fn demo_deletes_its_temp_folder_at_exit() {
-    let child = Command::new(BIN).args(["--demo", "--plain"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+    let child = bin().args(["--demo", "--plain"]).stdout(std::process::Stdio::null()).spawn().unwrap();
     let prefix = format!("loopview-demo-{}-", child.id());
     assert!(child.wait_with_output().unwrap().status.success());
     let left = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten();
@@ -134,7 +140,7 @@ const DEMO_PLAIN_DEV: &str = include_str!("fixtures/demo_plain_dev.txt");
 #[test]
 fn demo_plain_output_equals_the_dev_golden_file() {
     // The golden file was saved from a release build of origin/dev. Any change to the default five-column output fails here.
-    let out = Command::new(BIN).args(["--demo", "--plain"]).output().unwrap();
+    let out = bin().args(["--demo", "--plain"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8(out.stdout).unwrap();
     let masked: Vec<String> = text
@@ -148,7 +154,7 @@ fn demo_plain_output_equals_the_dev_golden_file() {
 fn a_usage_error_prints_no_help_text_even_with_a_help_flag_after() {
     // clap decides: --help after -- is a positional, and --bogus is an unknown flag. Both exit 2 and print to stderr.
     for args in [&["--", "--help"][..], &["--bogus", "--help"][..]] {
-        let out = Command::new(BIN).args(args).output().unwrap();
+        let out = bin().args(args).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(out.stdout.is_empty(), "{args:?}");
     }
@@ -156,7 +162,7 @@ fn a_usage_error_prints_no_help_text_even_with_a_help_flag_after() {
 
 #[test]
 fn short_help_and_version_flags_combine() {
-    let out = Command::new(BIN).arg("-hV").output().unwrap();
+    let out = bin().arg("-hV").output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8(out.stdout).unwrap().contains("Usage"));
 }

@@ -1,0 +1,132 @@
+[
+ {
+  "id": 7364091811,
+  "body": "Security: PASS\nF: src/ui.rs:1440 `cut()` counts chars, not display width. Wide (CJK, emoji) stage names can spill into the next column. Fix: cut by display width.\nF: src/ui.rs:1687 an unmatched `wire_stage` is shown raw as `{wire} ?`. Control characters are not removed there, as they are for `stages`. Fix: filter them the same way.\nX: Windows CI was still pending when I checked.\n",
+  "created_at": "2026-12-03T01:13:11Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364091811",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7364092953,
+  "body": "AI dev: CHANGES\nB: src/ui.rs:1306 A done card whose stage is not in the list goes to the last column. Its label shows \"done ?\". Fix: send it to column 1 (index 0), as the ticket says.\nB: README.md:166 Does not say that an unmatched card goes to column 1 with \" ?\". An agent cannot know this from the README. Fix: add: \"A card whose wire_stage names no column goes to column 1 and shows ` ?`.\"\nF: Advisor detour starts at column 0 when the list has no executor or reviewer. Make it visible or document it.\nF: Stages list with 16+ names, and format as a string or float, are not covered by a README example. Add one example.\nX: Did not run the binary or the CI matrix; reviewed the diff and the README only.\n",
+  "created_at": "2026-12-03T01:13:14Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364092953",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7364093916,
+  "body": "Software dev: PASS\nF: src/ui.rs:1305 A card with state `done` but another `wire_stage` is drawn in the done column, but `stage_cell` labels it with its wire stage. Use `col_of` for the label too.\nF: src/ui.rs:1306 With no `done` in `stages`, a done card goes to the last column, not column 1. Document it or use column 1.\nF: The default path keeps the five-column logic by code reading. No test compares output byte-for-byte with `dev`.\nX: Windows CI is still pending.\n",
+  "created_at": "2026-12-03T01:13:17Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364093916",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7364103869,
+  "body": "UI/UX: CHANGES\nB: README.md:166 README does not say what the ` ?` mark means or that an unmatched card goes to column 1. src/ui.rs stage_cell doc says 'see the README'. Fix: add one line: 'A card whose wire_stage no name matches goes to the first column and its table row shows ` ?`.'\nF: Long stage names are cut in the names row with no hint (six_stages 80x24: 'a_very_l'). Show full name in table/pane; consider a cut mark.\nF: Chips at 80x24 with seven stages show a count ('[▶ 1]') not the card id; a stranger cannot tell which card is which there.\nX: Unmatched-card ' ?' row not seen on screen: the only probe card was done and sits in the done list. Stage 16+ cut and 20,000-stage timing not run.\n",
+  "created_at": "2026-12-03T01:13:48Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364103869",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7364114384,
+  "body": "Ticket alignment: CHANGES\nB: tests/render.rs:1577 No test with `advisor` and a `stages` list. Fix: add a test that the advisor card has no column and its detour line is drawn.\nB: tests/render.rs:1577 Six-stage file has no test at 80x24 or 130x40. Fix: add both sizes to the six-stage test.\nB: tests/render.rs:1610 No test compares a no-`stages` file with `dev` byte for byte. Fix: add a golden-output test built from `dev`.\nF: Seven-stage 130x40 test covers presence only, not column order.\nF: Labels are not checked for a file's own names longer than the column.\nX: Windows CI and fmt/clippy/test passed on this clone; the byte comparison with dev was not run.\n",
+  "created_at": "2026-12-03T01:14:21Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364114384",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7364152596,
+  "body": "Round-1 blockers, fixed in 9946377:\nB1 (src/ui.rs done card, column 1): fixed in 9946377. Test fails without the fix.\nB2 (README unmatched wire_stage): fixed in 9946377.\nB3 (advisor with stages list): fixed in 9946377.\nB4 (six-stage at 80x24 and 130x40): fixed in 9946377.\nB5 (golden --demo --plain vs origin/dev): fixed in 9946377. Golden file: tests/fixtures/demo_plain_dev.txt; the Data age line is masked.\nChecks: fmt, clippy -D warnings, test all pass locally.\n",
+  "created_at": "2026-12-03T01:16:20Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364152596",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7364167239,
+  "body": "AI dev: CHANGES\nB: src/ui.rs:1680 A done card gets its label from `wire_stage`, not from its column. With `stages`, a done card with wire `reviewer` is drawn in the done column but labelled `reviewer`. Ticket item 4 is not met. Fix: in stage_cell, take the label from col_of(c, list, true), as the round-1 follow-up said.\nF: Add a test: done card, wire `reviewer`, list with and without `done`. Check the label equals the drawn column.\nF: The README line on done cards without a `done` stage is missing. Add it.\nX: Windows and Ubuntu CI were still pending at 9946377. Did not run the binary; checked by code reading.\n",
+  "created_at": "2026-12-03T01:17:07Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364167239",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7364171589,
+  "body": "UI/UX: CHANGES\nB: src/ui.rs stage_cell (Stage column of the table row) cuts the unmatched mark. A card with wire_stage 'nomatch' shows 'nomatch…' at 80x24 and 130x40; the ' ?' is not visible. Fix: keep ' ?' inside the cell width (cut the wire name first, then append ' ?').\nF: Model column shows '? (not recorded)' too, so a reader may mix up the two ? marks. Use a different text for missing model.\nF: The done-card unmatched case (round-1 B1) was not probed on screen; the probe card was a run card.\nX: Windows CI still pending at head 9946377a.\n",
+  "created_at": "2026-12-03T01:17:21Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364171589",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7364195115,
+  "body": "Ticket alignment: PASS\nF: src/ui.rs cut() counts chars, not display width. Wide stage names can spill into the next column. Cut by display width.\nF: tests/render.rs has no test for a stage list longer than the column width at 80x24. Add one.\nX: I did not build dev myself. The golden test relies on tests/fixtures/demo_plain_dev.txt from the author.\n",
+  "created_at": "2026-12-03T01:18:34Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364195115",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7364233800,
+  "body": "fixed in 70e00c1",
+  "created_at": "2026-12-03T01:20:36Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364233800",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7364246856,
+  "body": "AI dev: PASS\nF: README.md:166 Add one line for a done card when the list has no `done`: it goes to column 1.\nX: Did not run the binary at 70e00c1; checked the round-2 fixes by code reading (ui.rs:1680 label from col_of, ui.rs:1691 ` ?` kept inside the cell).\n",
+  "created_at": "2026-12-03T01:21:16Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364246856",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7364251104,
+  "body": "UI/UX: CHANGES\nB: README.md:167 Says the ` ?` follows the wire name. The screen shows the column name plus ` ?` (for example `queued ?`), as ticket item 4 requires. Fix: change to \"its table row shows the name of its column and ` ?`\".\nF: Model column also shows `? (not recorded)`. A reader can mix up the two ? marks.\nF: Done card with a wire stage not in the list was not probed on screen.\nX: Windows CI was still pending at 70e00c1. Did not run the 20,000-stage timing.\nRound-2 fixed: unmatched ` ?` now visible at 80x24 and 130x40 (`queued ?`).\n",
+  "created_at": "2026-12-03T01:21:29Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364251104",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ },
+ {
+  "id": 7364255732,
+  "body": "UI/UX round-3 blocker (README.md:167) fixed in 250fec6. Docs only.",
+  "created_at": "2026-12-03T01:21:43Z",
+  "html_url": "https://github.com/khmoiz/loopview/pull/9#issuecomment-7364255732",
+  "user": {
+   "login": "khmoiz",
+   "type": "User"
+  }
+ }
+]

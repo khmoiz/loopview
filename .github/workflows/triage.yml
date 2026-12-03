@@ -1,0 +1,50 @@
+name: triage
+
+# Sets one sev:S0..sev:S4 label from the PR's changed paths.
+# Trust: the job checks out the PR's BASE sha, so scripts/triage.py, scripts/pr_report.py
+# and .github/review-rules.toml come from the base branch, never from the PR. The PR's
+# file list (and each file's previous_filename on renames) comes from the GitHub API.
+# pull_request only: no pull_request_target, no code from the PR is run.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write  # GITHUB_TOKEN needs this to create missing sev:* labels
+
+concurrency:
+  group: triage-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Set severity label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          case "$PR_NUMBER" in
+            ''|*[!0-9]*) echo "No pull request number; skipping."; exit 0 ;;
+          esac
+          # Fork PRs get a read-only GITHUB_TOKEN, so the label write would fail.
+          if [ "$HEAD_REPO" != "$REPO" ]; then
+            echo "Fork PR from $HEAD_REPO. GITHUB_TOKEN cannot write here. Skipping the sev label."
+            exit 0
+          fi
+          # Bootstrap: the PR that adds triage.py has a base without it.
+          if [ ! -f scripts/triage.py ]; then
+            echo "The base branch has no scripts/triage.py yet. Skipping the sev label."
+            exit 0
+          fi
+          python3 scripts/triage.py "$PR_NUMBER" --repo "$REPO" --label
