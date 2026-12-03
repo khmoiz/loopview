@@ -123,7 +123,7 @@ fn json_health_is_red_when_the_flow_file_has_no_health_and_a_metric_is_red() {
     let dir = scratch("json_no_health");
     let mut flow: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string("tests/fixtures/flow_fixture.json").unwrap()).unwrap();
-    flow.as_object_mut().unwrap().remove("health");
+    flow["side"].as_object_mut().unwrap().remove("health");
     let flow_path = dir.join("flow.json");
     std::fs::write(&flow_path, flow.to_string()).unwrap();
     let metrics = dir.join("metrics.json");
