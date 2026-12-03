@@ -46,10 +46,21 @@ fn visible_width(line: &str) -> usize {
     width
 }
 
+/// The text printed above help or version: None under NO_COLOR, so no banner at all.
+fn above_help(theme: &Theme) -> Option<&'static str> {
+    if !theme.colour {
+        return None;
+    }
+    Some(pick(theme))
+}
+
 /// Prints the banner above the help or version text. Call only on a terminal.
 pub fn print_above_help(theme: &Theme) {
+    let Some(text) = above_help(theme) else {
+        return;
+    };
     let mut out = std::io::stdout();
-    let _ = writeln!(out, "{}", pick(theme));
+    let _ = writeln!(out, "{text}");
     let _ = out.flush();
 }
 
@@ -99,6 +110,13 @@ mod tests {
         assert!(!splash_wanted(&Theme::new(false, true)), "NO_COLOR: no splash");
         assert!(!splash_wanted(&Theme::new(false, false)), "NO_COLOR: no splash");
         assert!(splash_wanted(&Theme::new(true, false)));
+    }
+
+    #[test]
+    fn help_banner_is_skipped_under_no_colour() {
+        assert_eq!(above_help(&Theme::new(false, true)), None, "NO_COLOR: no banner above help");
+        assert_eq!(above_help(&Theme::new(false, false)), None, "NO_COLOR: no banner above help");
+        assert_eq!(above_help(&Theme::new(true, true)), Some(ANSI));
     }
 
     #[test]
