@@ -72,6 +72,19 @@ class RuleTests(unittest.TestCase):
         for path in (".github/review-rules.toml", "scripts/triage.py", "scripts/pr_report.py"):
             self.assertEqual(triage.triage([path], RULES)["level"], "S4", path)
 
+    def test_workflow_file_takes_higher_level_than_tooling(self):
+        # .github/** is S1 and .github/workflows/** is S4; the higher level must win.
+        self.assertEqual(triage.file_level(".github/workflows/x.yml", RULES), "S4")
+        self.assertEqual(triage.triage([".github/workflows/x.yml"], RULES)["level"], "S4")
+
+    def test_renamed_file_matches_previous_filename(self):
+        items = [{"filename": "docs/moved.md", "previous_filename": "src/actions.rs"}]
+        self.assertEqual(triage.triage(triage.changed_paths(items), RULES)["level"], "S4")
+
+    def test_plain_file_has_no_previous_name(self):
+        items = [{"filename": "README.md"}]
+        self.assertEqual(triage.changed_paths(items), ["README.md"])
+
     def test_render_lists_role_model_pairs(self):
         text = triage.render(triage.triage(["src/actions.rs"], RULES))
         self.assertIn("  security: opus", text)

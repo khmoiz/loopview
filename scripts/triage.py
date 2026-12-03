@@ -153,6 +153,16 @@ def git_changed(base):
     return [ln for ln in proc.stdout.splitlines() if ln]
 
 
+def changed_paths(file_items):
+    """Every path a PR touches: the new name, and the old name for renames."""
+    out = []
+    for item in file_items:
+        out.append(item["filename"])
+        if item.get("previous_filename"):
+            out.append(item["previous_filename"])
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("pr", nargs="?", type=pr_report.validate_pr)
@@ -171,7 +181,7 @@ def main(argv=None):
     try:
         if args.pr:
             base = json.loads(pr_report.gh_api(f"repos/{args.repo}/pulls/{args.pr}"))["base"]["ref"]
-            files = [f["filename"] for f in pr_report.gh_list(f"repos/{args.repo}/pulls/{args.pr}/files")]
+            files = changed_paths(pr_report.gh_list(f"repos/{args.repo}/pulls/{args.pr}/files"))
         else:
             base = args.base
             files = git_changed(base)
