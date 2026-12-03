@@ -761,7 +761,7 @@ fn table_labels_a_worker_card_worker_when_the_list_names_worker() {
 fn table_marks_a_worker_card_unknown_when_the_list_names_neither_worker_nor_executor() {
     let app = app_with_flow(&worker_card_flow(r#"["queued","plan","build","done"]"#));
     let rows = page(&app, 130, 40);
-    row_with(&rows, &["▶ run", "ALPHA-1", "worker ?"]);
+    row_with(&rows, &["▶ run", "ALPHA-1", "queued ?"]);
     assert!(!rows.iter().any(|r| r.contains("ALPHA-1") && r.contains("executor")), "{}", rows.join("\n"));
 }
 
@@ -1671,7 +1671,7 @@ fn a_wire_stage_the_list_does_not_name_is_marked_in_the_table() {
     let rows = page(&app_with_flow(&json), 130, 40);
     let table = rows.iter().find(|r| r.contains("ALPHA-4") && r.contains("stuck") && !r.contains('[')).cloned();
     let table = table.unwrap_or_else(|| panic!("no table row for ALPHA-4:\n{}", rows.join("\n")));
-    assert!(table.contains("deploy ?"), "{table}");
+    assert!(table.contains("queued ?"), "{table}");
 }
 
 #[test]
@@ -1735,4 +1735,31 @@ fn six_stage_file_draws_its_own_columns_at_80x24_and_130x40() {
         assert!(at(names, "queued") < at(names, "plan") && at(names, "plan") < at(names, "build"), "{names}");
         assert!(at(names, "build") < at(names, "test") && at(names, "test") < at(names, "review"), "{names}");
     }
+}
+
+#[test]
+fn stage_label_is_the_column_the_card_is_drawn_in() {
+    // A done card whose wire is `reviewer`: the list names reviewer, but the card is drawn in done.
+    let card = r#"{"card":"t_r1","code":"ALPHA-7","group":"ALPHA","title":"[dev] invented reviewer done card","state":"done","wire_stage":"reviewer","stage":"reviewer","status":"done","in_stage_minutes":3,"parents":[],"profile":"worker-haiku","served_model":"claude-haiku-5-5"}"#;
+    let mut app = app_with_flow(&stages_flow(r#"["queued","plan","executor","reviewer","done"]"#, card));
+    app.handle_key(key('d'));
+    let rows = page(&app, 130, 40);
+    let header = rows[row_with(&rows, &["Card", "Stage"])].clone();
+    let card_row = rows[row_with(&rows, &["ALPHA-7", "done"])].clone();
+    let x = at(&header, "Stage");
+    let cell: String = card_row.chars().skip(x).take(8).collect();
+    assert!(cell.starts_with("done"), "stage cell must read done\n{header}\n{card_row}");
+}
+
+#[test]
+fn unmatched_wire_keeps_the_question_mark_after_a_cut_name() {
+    // The wire `nomatch_stage` is not in the list, so the card is drawn in the first column with a ` ?` mark.
+    let card = r#"{"card":"t_u1","code":"BETA-3","group":"BETA","title":"[dev] invented unmatched card","state":"run","wire_stage":"nomatch_stage","stage":"nomatch_stage","status":"running","in_stage_minutes":4,"parents":[],"profile":"worker-haiku","served_model":"claude-haiku-5-5"}"#;
+    let app = app_with_flow(&stages_flow(r#"["triagequeue","plan","executor","reviewer"]"#, card));
+    let (w80, w130) = (page(&app, 80, 24), page(&app, 130, 40));
+    let table =
+        |rows: &[String]| rows.iter().find(|r| r.contains("BETA-3") && !r.contains('[')).cloned().unwrap_or_default();
+    let (r80, r130) = (table(&w80), table(&w130));
+    assert!(r80.contains("triage ?"), "80x24 must cut the name and keep the mark\n{r80}");
+    assert!(r130.contains("triage ?"), "130x40 must cut the name and keep the mark\n{r130}");
 }

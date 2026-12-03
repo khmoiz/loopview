@@ -1674,19 +1674,24 @@ fn table_header(band: Band, w: usize, t: &Theme) -> Line<'static> {
 }
 
 /// The stage of a card in the table and the pane: `you` for an owner pause, `advisor` for a detour, else the
-/// column the card is drawn in. Queued cards have none. With a `stages` list the label is the list's name for
-/// that column (the same lookup as `data::stage_index`). A wire the list does not name falls back to the first
-/// column and gets a ` ?` mark (see the README). Without `stages` the five default names are shown as before.
-fn stage_cell(c: &FlowCard, stages: Option<&[String]>) -> String {
+/// column the card is drawn in. Queued cards have none. With a `stages` list the label is the name of the column
+/// `col_of` draws the card in. A wire the list does not name gets a ` ?` mark (see the README); the name is cut
+/// to `width` first so the mark always shows. Without `stages` the five default names are shown as before.
+fn stage_cell(c: &FlowCard, stages: Option<&[String]>, width: usize) -> String {
     match c.state.as_str() {
         "on_you" => "you".to_string(),
         "queued" | "parked" => String::new(),
         _ if c.wire_stage == "advisor" => "advisor".to_string(),
         _ => match (stages, c.wire_stage.as_str()) {
-            (Some(list), wire) => match data::stage_index(list, wire) {
-                Some(k) => list[k].clone(),
-                None => format!("{wire} ?"),
-            },
+            (Some(list), wire) => {
+                let name = col_of(c, list, true).and_then(|k| list.get(k)).cloned().unwrap_or_default();
+                if data::stage_index(list, wire).is_some() {
+                    name
+                } else {
+                    let cut: String = name.chars().take(width.saturating_sub(2)).collect();
+                    format!("{cut} ?")
+                }
+            }
             (None, "worker" | "executor") => "executor".to_string(),
             (None, "orchestrator" | "owner") => "queued".to_string(),
             (None, other) => other.to_string(),
@@ -1833,7 +1838,8 @@ fn card_lines(
     if band == Band::Wide {
         cells.push((next_stage(c, stages), t.text()));
     }
-    cells.push((stage_cell(c, stages), t.text()));
+    let stage_w = grid(band)[if band == Band::Wide { 3 } else { 2 }].0;
+    cells.push((stage_cell(c, stages, stage_w), t.text()));
     if band != Band::Compact {
         cells.push((c.profile.clone().unwrap_or_default(), t.text()));
     }
@@ -2007,7 +2013,7 @@ fn pane_lines(c: &FlowCard, flow: &Flow, done: &[&str], t: &Theme) -> Vec<Line<'
         row(format!("└ {}", clean_title(&c.code, &c.title)), t.dim()),
         row(String::new(), t.text()),
         kv("lane", format!("{} {}", c.group, group_name(flow, &c.group))),
-        kv("stage", stage_cell(c, flow.stages.as_deref())),
+        kv("stage", stage_cell(c, flow.stages.as_deref(), usize::MAX)),
         kv("model", model),
         kv("profile", c.profile.clone().unwrap_or_default()),
         kv("in state", age_text(c.minutes_in_stage)),
