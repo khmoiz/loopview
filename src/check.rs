@@ -207,7 +207,7 @@ fn n_cards(n: u64) -> String {
 }
 
 /// Control characters (Unicode Cc, including ESC, BEL and C1) as visible `\u{..}` escapes.
-fn visible(line: &str) -> String {
+pub fn visible(line: &str) -> String {
     line.chars().map(|c| if c.is_control() { format!("\\u{{{:x}}}", c as u32) } else { c.to_string() }).collect()
 }
 
