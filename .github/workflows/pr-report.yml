@@ -31,11 +31,11 @@ jobs:
       (github.event_name != 'issue_comment' ||
        (github.event.issue.pull_request && github.event.comment.user.type != 'Bot'))
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: khmoiz/software-factory
           ref: b23b24fbf66b542d2b9b3809418dd76a5a1b61d9  # v0.1.0
