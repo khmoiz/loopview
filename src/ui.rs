@@ -573,7 +573,18 @@ fn bars_panel(f: &mut Frame, area: Rect, b: &Bars, t: &Theme) {
     }
     // Footer: the axis words on the left, the limit words on the right (never on the bars).
     let left = format!("{}oldest -> now", " ".repeat(YAXIS));
-    let right = b.limit.map(|(_, name)| name).unwrap_or("");
+    // A narrow panel drops the gloss after " = " first ("╌ limit 1 = one try" becomes "╌ limit 1"), then clips at a
+    // word, so the legend is never cut mid-word.
+    let room = (xrow.width as usize).saturating_sub(left.chars().count());
+    let full = b.limit.map(|(_, name)| name).unwrap_or("");
+    let short = full.split(" = ").next().unwrap_or(full);
+    let right = if full.chars().count() <= room {
+        full.to_string()
+    } else if short.chars().count() <= room {
+        short.to_string()
+    } else {
+        clip_words(full, room)
+    };
     let gap = (xrow.width as usize).saturating_sub(left.chars().count() + right.chars().count());
     f.render_widget(
         Paragraph::new(Line::from(vec![

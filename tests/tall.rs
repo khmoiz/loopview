@@ -54,3 +54,16 @@ fn every_tall_page_keeps_its_title_at_120x34_and_80x24() {
         }
     }
 }
+
+/// At 120x34 the left panel is narrower: the tries legend keeps its value and never ends mid-word.
+#[test]
+fn health_tries_legend_at_120x34_is_not_cut_mid_word() {
+    let app = demo_app(Page::Health);
+    let mut term = Terminal::new(TestBackend::new(120, 34)).unwrap();
+    term.draw(|f| ui::draw(f, &app, &Theme::new(true, false))).unwrap();
+    let buf = term.backend().buffer().clone();
+    let rows: Vec<String> =
+        buf.content().chunks(120).map(|row| row.iter().map(|c| c.symbol()).collect::<String>()).collect();
+    assert!(rows.iter().any(|r| r.contains("╌ limit 1")), "tries legend missing:\n{}", rows.join("\n"));
+    assert!(!rows.iter().any(|r| r.contains("one tr")), "tries legend cut:\n{}", rows.join("\n"));
+}
