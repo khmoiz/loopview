@@ -8,31 +8,25 @@ use ratatui::crossterm::style::Print;
 use ratatui::crossterm::terminal::{Clear, ClearType};
 use ratatui::crossterm::{queue, terminal};
 
+use crate::theme::Theme;
+
 const ANSI: &str = include_str!("../docs/brand/banner.ansi");
 const PLAIN: &str = include_str!("../docs/brand/banner.txt");
 /// How long the splash stays up unless a key ends it.
 const SPLASH: Duration = Duration::from_secs(1);
 
-/// The colour banner only on a terminal with colour on (NO_COLOR unset). Otherwise the plain banner.
-pub fn pick(tty: bool, colour: bool) -> &'static str {
-    if tty && colour {
+/// The colour banner only with truecolor and colour on (NO_COLOR unset). Otherwise the plain banner.
+/// Callers show a banner only on a terminal.
+pub fn pick(theme: &Theme) -> &'static str {
+    if theme.truecolor && theme.colour {
         ANSI
     } else {
         PLAIN
     }
 }
 
-/// The splash runs only on the dashboard: terminal stdout, and not --plain, --json or --check.
-pub fn splash_allowed(tty: bool, plain: bool, json: bool, check: bool) -> bool {
-    tty && !plain && !json && !check
-}
-
-/// True when the arguments ask for help or the version (the two places the banner is shown).
-pub fn asks_for_banner(args: &[String]) -> bool {
-    args.iter().skip(1).any(|a| matches!(a.as_str(), "-h" | "--help" | "-V" | "--version"))
-}
-
-/// Width in columns of one banner line, not counting colour codes (ESC [ ... m).
+/// Width in columns of one line of the bundled banner.ansi, not counting its SGR colour codes (ESC [ ... m).
+/// Only safe for that fixed file: it knows nothing of other escape codes.
 fn visible_width(line: &str) -> usize {
     let mut width = 0;
     let mut in_code = false;
@@ -48,17 +42,17 @@ fn visible_width(line: &str) -> usize {
 }
 
 /// Prints the banner above the help or version text. Call only on a terminal.
-pub fn print_above_help(colour: bool) {
+pub fn print_above_help(theme: &Theme) {
     let mut out = std::io::stdout();
-    let _ = writeln!(out, "{}", pick(true, colour));
+    let _ = writeln!(out, "{}", pick(theme));
     let _ = out.flush();
 }
 
 /// Draws the banner centred for up to 1 s. Returns the key that ended it early, if any.
-/// It changes no app state: the caller hands that key to the app as a normal key press.
-pub fn splash(colour: bool) -> std::io::Result<Option<KeyEvent>> {
+/// The caller passes that key to App::splash_key, which consumes it.
+pub fn splash(theme: &Theme) -> std::io::Result<Option<KeyEvent>> {
     let (cols, rows) = terminal::size()?;
-    let text = pick(true, colour);
+    let text = pick(theme);
     let lines: Vec<&str> = text.lines().collect();
     let width = lines.iter().map(|l| visible_width(l)).max().unwrap_or(0);
     let top = usize::from(rows).saturating_sub(lines.len()) / 2;
@@ -88,29 +82,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn colour_banner_only_on_a_terminal_with_colour() {
-        assert_eq!(pick(true, true), ANSI);
-        assert_eq!(pick(true, false), PLAIN, "NO_COLOR gives the plain banner");
-        assert_eq!(pick(false, true), PLAIN, "piped output gives the plain banner");
+    fn colour_banner_only_with_truecolor_and_colour() {
+        assert_eq!(pick(&Theme::new(true, true)), ANSI);
+        assert_eq!(pick(&Theme::new(false, true)), PLAIN, "NO_COLOR gives the plain banner");
+        assert_eq!(pick(&Theme::new(true, false)), PLAIN, "no truecolor gives the plain banner");
         assert!(ANSI.contains('\u{1b}') && !PLAIN.contains('\u{1b}'));
-    }
-
-    #[test]
-    fn no_splash_on_the_plain_paths() {
-        assert!(splash_allowed(true, false, false, false));
-        assert!(!splash_allowed(true, true, false, false), "--plain");
-        assert!(!splash_allowed(true, false, true, false), "--json");
-        assert!(!splash_allowed(true, false, false, true), "--check");
-        assert!(!splash_allowed(false, false, false, false), "stdout not a terminal");
-    }
-
-    #[test]
-    fn banner_shows_only_for_help_and_version_flags() {
-        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(asks_for_banner(&args(&["loopview", "--help"])));
-        assert!(asks_for_banner(&args(&["loopview", "-V"])));
-        assert!(!asks_for_banner(&args(&["loopview", "--demo"])));
-        assert!(!asks_for_banner(&args(&["--help"])), "the program name is not a flag");
     }
 
     #[test]

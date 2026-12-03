@@ -5,7 +5,7 @@ loopview · jobhunter · live · flow 15:33:42
  ENGINE ✓ 15:32 · no errors · last release P2-B5 · 3 queued cards held for parents  │  WATCH ✓ 15:23 · no open alerts
  MEMORY ✓ 59% free · workers start above 10% · local LLM asleep · 3 agents use 3.1 GB
 
-       queued                     plan          executor                        reviewer                        done
+       queued                   ▼ plan          executor                        reviewer                        done
  LOOP ━[· 1 queued]─────────────────────────────────────────────────────────────────────────────────────────────[✓ 2 done]
  P2   ━[· 1 queued  ■ P2-F3 paused]━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[! P2-RENDER, P2-B5 stuck]──────[✓ 3 done]
  P3   ━[· 7 queued  ■ 2 paused]━━━━━━━━━━━━━━━━━[▶ P3-GATE, P3-FLOW-DATA2]──────────────────────────────────────[✓ 17 done]

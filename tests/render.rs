@@ -166,6 +166,19 @@ fn q_and_esc_quit_and_question_mark_shows_keys() {
     assert!(app.quit);
 }
 
+#[test]
+fn a_key_that_ends_the_splash_changes_no_state_unless_it_quits() {
+    let mut app = app_from(GOOD);
+    let (page, sel, text, help) = (app.page, app.selected(), app.text.clone(), app.show_help);
+    app.splash_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.splash_key(key('2'));
+    app.splash_key(key('?'));
+    assert!(!app.quit);
+    assert_eq!((app.page, app.selected(), app.text.clone(), app.show_help), (page, sel, text, help));
+    app.splash_key(key('q'));
+    assert!(app.quit, "q quits at once");
+}
+
 fn rows(app: &App, theme: &Theme, w: u16, h: u16) -> String {
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
     term.draw(|f| ui::draw(f, app, theme)).unwrap();
@@ -459,8 +472,7 @@ fn v3b_mock_matches_the_130x40_render_of_the_fixture() {
             _ if got.starts_with(" P2 ") || got.starts_with(" P3 ") => {
                 assert!(got.contains("[✓"), "lane row {}: {got}", i + 1)
             }
-            // The owner mock predates the ▼ plan mark, so the header is compared without it.
-            _ => assert_eq!(squash(&got.replace("▼ plan", "plan")), squash(exp), "row {}", i + 1),
+            _ => assert_eq!(squash(got), squash(exp), "row {}", i + 1),
         }
     }
 }
