@@ -742,6 +742,29 @@ fn table_names_the_stage_as_executor_or_you_and_shows_the_profile() {
     row_with(&rows, &["◆ owner queue", "P2-F3", "you", "default", "4d 14h", "paused: resume or archive? ▲ oldest"]);
 }
 
+/// One running card whose wire stage is `worker`, on a file whose `stages` list is `stages`.
+fn worker_card_flow(stages: &str) -> String {
+    format!(
+        r#"{{"format":2,"board":"forge","generated":"2026-11-16T10:00:00-05:00","stages":{stages},"cards":[{{"card":"t_w1","code":"ALPHA-1","group":"ALPHA","title":"[dev] invented worker card","state":"run","wire_stage":"worker","stage":"worker","status":"running","in_stage_minutes":4,"parents":[],"profile":"worker-haiku","served_model":"claude-haiku-5-5"}}],"side":{{}}}}"#
+    )
+}
+
+#[test]
+fn table_labels_a_worker_card_worker_when_the_list_names_worker() {
+    let app = app_with_flow(&worker_card_flow(r#"["queued","plan","worker","executor","done"]"#));
+    let rows = page(&app, 130, 40);
+    row_with(&rows, &["▶ run", "ALPHA-1", "worker"]);
+    assert!(!rows.iter().any(|r| r.contains("ALPHA-1") && r.contains("executor")), "{}", rows.join("\n"));
+}
+
+#[test]
+fn table_marks_a_worker_card_unknown_when_the_list_names_neither_worker_nor_executor() {
+    let app = app_with_flow(&worker_card_flow(r#"["queued","plan","build","done"]"#));
+    let rows = page(&app, 130, 40);
+    row_with(&rows, &["▶ run", "ALPHA-1", "queued ?"]);
+    assert!(!rows.iter().any(|r| r.contains("ALPHA-1") && r.contains("executor")), "{}", rows.join("\n"));
+}
+
 #[test]
 fn stuck_and_on_you_rows_show_their_cause_and_action() {
     let rows = page(&flow_app(), 130, 40);
@@ -1550,4 +1573,193 @@ fn shared_legend_has_its_own_row_at_130x40() {
     let rows = page(&window3_app(), 130, 40);
     let leg = rows.iter().find(|r| r.contains("█ value")).expect("no legend row");
     assert!(!leg.contains("oldest") && !leg.contains('╌'), "the legend shares a row with a chart footer:\n{leg}");
+}
+
+// ---- Flow columns from the file's own `stages` list -------------------------------------------
+
+/// The invented six-stage flow: queued, plan, build, test, review, done.
+const SIX_STAGE: &str = include_str!("fixtures/flow_six_stages.json");
+
+/// Column index of a word in a row, counted in characters (the wire has multi-byte marks).
+fn at(row: &str, part: &str) -> usize {
+    let i = row.find(part).unwrap_or_else(|| panic!("no {part:?} in {row:?}"));
+    row[..i].chars().count()
+}
+
+#[test]
+fn six_stage_file_draws_its_own_columns_at_80_120_and_160() {
+    for w in [80u16, 120, 160] {
+        let rows = page(&app_with_flow(SIX_STAGE), w, 40);
+        let names = row_with(&rows, &["queued", "plan", "build", "test", "review", "done"]);
+        let names = &rows[names];
+        assert!(!names.contains("executor") && !names.contains("reviewer"), "{names}");
+        // Each run card sits in its own column, in order.
+        let lane = &rows[row_with(&rows, &["ALPHA", "[▶ ALPHA-2]"])];
+        assert!(at(lane, "ALPHA-2") < at(lane, "ALPHA-3"), "{lane}");
+        assert!(
+            at(names, "plan") <= at(lane, "ALPHA-2") && at(lane, "ALPHA-2") < at(names, "build"),
+            "{names}\n{lane}"
+        );
+        assert!(
+            at(names, "build") <= at(lane, "ALPHA-3") && at(lane, "ALPHA-3") < at(names, "test"),
+            "{names}\n{lane}"
+        );
+    }
+}
+
+#[test]
+fn seven_stage_file_draws_seven_columns_at_80_120_and_160() {
+    let json = SIX_STAGE.replace(
+        "\"stages\": [\"queued\", \"plan\", \"build\", \"test\", \"review\", \"done\"]",
+        "\"stages\": [\"queued\", \"plan\", \"build\", \"test\", \"review\", \"deploy\", \"done\"]",
+    );
+    assert_ne!(json, SIX_STAGE);
+    for w in [80u16, 120, 160] {
+        let rows = page(&app_with_flow(&json), w, 40);
+        let names = &rows[row_with(&rows, &["queued", "plan", "build", "test", "review"])];
+        // The seventh name is cut to its column, never wrapped onto another row.
+        assert!(names.contains("deploy") || names.contains("deplo"), "{names}");
+        assert!(names.contains("done") || names.contains("don"), "{names}");
+        // Every row holds the page: nothing wraps past the screen width.
+        assert!(rows.iter().all(|r| r.chars().count() <= usize::from(w)), "{w} columns:\n{}", rows.join("\n"));
+    }
+}
+
+#[test]
+fn a_wire_stage_the_list_does_not_name_is_shown_in_the_first_column() {
+    let json = SIX_STAGE.replace("\"wire_stage\": \"test\"", "\"wire_stage\": \"deploy\"");
+    assert_ne!(json, SIX_STAGE);
+    let rows = page(&app_with_flow(&json), 130, 40);
+    let names = &rows[row_with(&rows, &["queued", "plan", "build"])];
+    let lane = &rows[row_with(&rows, &["ALPHA-4"])];
+    assert!(at(lane, "ALPHA-4") < at(names, "plan"), "{names}\n{lane}");
+}
+
+#[test]
+fn a_format_above_2_gives_one_warning_line_and_still_shows_the_cards() {
+    let json = SIX_STAGE.replace("\"format\": 2", "\"format\": 3");
+    let rows = page(&app_with_flow(&json), 130, 40);
+    row_with(&rows, &["Flow format 3 is newer than this viewer", "Showing what it can."]);
+    row_with(&rows, &["ALPHA-3"]);
+    assert_eq!(rows.iter().filter(|r| r.contains("newer than this viewer")).count(), 1);
+}
+
+#[test]
+fn a_file_without_stages_keeps_the_five_columns() {
+    let rows = page(&flow_app(), 130, 40);
+    row_with(&rows, &["queued", "plan", "executor", "reviewer", "done"]);
+    assert!(rows.iter().all(|r| !r.contains("newer than this viewer")));
+}
+
+/// The invented seven-stage flow: the six-stage file with a deploy step before done.
+const SEVEN_STAGE: &str = include_str!("fixtures/flow_seven_stages.json");
+
+#[test]
+fn seven_stage_file_at_80x24_lists_every_running_stuck_and_owner_card() {
+    // The chips collapse to counts here, so the table under the wire must carry each card and its stage.
+    let rows = page(&app_with_flow(SEVEN_STAGE), 80, 24);
+    for code in ["ALPHA-2", "ALPHA-3", "ALPHA-4", "BETA-1"] {
+        assert!(rows.iter().any(|r| r.contains(code)), "{code} is not on the 80x24 screen:\n{}", rows.join("\n"));
+    }
+    row_with(&rows, &["ALPHA-4", "stuck", "test"]);
+}
+
+#[test]
+fn a_wire_stage_the_list_does_not_name_is_marked_in_the_table() {
+    let json = SIX_STAGE.replace("\"wire_stage\": \"test\"", "\"wire_stage\": \"deploy\"");
+    assert_ne!(json, SIX_STAGE);
+    let rows = page(&app_with_flow(&json), 130, 40);
+    let table = rows.iter().find(|r| r.contains("ALPHA-4") && r.contains("stuck") && !r.contains('[')).cloned();
+    let table = table.unwrap_or_else(|| panic!("no table row for ALPHA-4:\n{}", rows.join("\n")));
+    assert!(table.contains("queued ?"), "{table}");
+}
+
+#[test]
+fn a_stage_list_longer_than_16_is_cut_and_the_page_renders_fast() {
+    let mut v: serde_json::Value = serde_json::from_str(SIX_STAGE).unwrap();
+    v["stages"] = serde_json::Value::Array((0..20_000).map(|i| serde_json::Value::String(format!("s{i}"))).collect());
+    let json = v.to_string();
+    let flow = data::parse_flow(&json).unwrap();
+    assert_eq!(flow.stages.as_ref().map(Vec::len), Some(16));
+    let mut app = app_from(GOOD);
+    app.flow = Some(flow);
+    let started = std::time::Instant::now();
+    let rows = page(&app, 130, 40);
+    assert!(started.elapsed().as_secs() < 5, "the Flow page took {:?}", started.elapsed());
+    row_with(&rows, &["ALPHA-3"]);
+}
+
+// ---- Round-1 blockers on PR #9: unmatched stages, advisor with a list, six stages at two sizes ----
+
+/// A flow file with the given `stages` JSON and card objects (invented data).
+fn stages_flow(stages: &str, cards: &str) -> String {
+    format!(
+        r#"{{"format":2,"board":"forge","generated":"2026-11-16T10:00:00-05:00","stages":{stages},"cards":[{cards}],"side":{{}}}}"#
+    )
+}
+
+const DONE_CARD_NO_DONE_STAGE: &str = r#"{"card":"t_d1","code":"ALPHA-9","group":"ALPHA","title":"[dev] invented done card","state":"done","wire_stage":"done","stage":"done","status":"done","in_stage_minutes":3,"parents":[],"profile":"worker-haiku","served_model":"claude-haiku-5-5"}"#;
+
+#[test]
+fn done_card_whose_list_has_no_done_goes_to_the_first_column_with_a_mark() {
+    let app = app_with_flow(&stages_flow(r#"["queued","plan","build","review"]"#, DONE_CARD_NO_DONE_STAGE));
+    let rows = page(&app, 130, 40);
+    let names = rows[row_with(&rows, &["queued", "plan", "build", "review"])].clone();
+    let lane = rows[row_with(&rows, &["ALPHA", "[✓ 1 done]"])].clone();
+    let chip = at(&lane, "[✓ 1 done]");
+    assert!(chip < at(&names, "plan"), "done card must sit in the first column\n{names}\n{lane}");
+}
+
+#[test]
+fn advisor_card_with_a_stages_list_has_no_column_and_its_detour_is_drawn() {
+    let advisor = r#"{"card":"t_v1","code":"P3-FLOW-DESIGN","group":"P3","title":"[dev] invented advisor run","state":"run","wire_stage":"advisor","stage":"advisor","status":"running","detour_from":"executor","in_stage_minutes":3,"parents":[],"profile":"reviewer-fable","served_model":"claude-fable-5-2"}"#;
+    let app = app_with_flow(&stages_flow(r#"["queued","plan","executor","reviewer","done"]"#, advisor));
+    let rows = page(&app, 130, 40);
+    let names = rows[row_with(&rows, &["queued", "plan", "executor", "reviewer", "done"])].clone();
+    let detour = rows[row_with(&rows, &["↺ advisor detour: ▶ P3-FLOW-DESIGN"])].clone();
+    assert_eq!(detour.find('↺').map(|b| detour[..b].chars().count()), Some(at(&names, "executor")), "{detour}");
+    let wire_rows: Vec<&String> = rows.iter().filter(|r| r.starts_with(" P3 ")).collect();
+    assert!(
+        !wire_rows.iter().any(|r| r.contains("P3-FLOW-DESIGN") && !r.contains("↺")),
+        "advisor card must not sit in a column\n{}",
+        rows.join("\n")
+    );
+}
+
+#[test]
+fn six_stage_file_draws_its_own_columns_at_80x24_and_130x40() {
+    for (w, h) in [(80u16, 24u16), (130, 40)] {
+        let rows = page(&app_with_flow(SIX_STAGE), w, h);
+        let names = &rows[row_with(&rows, &["queued", "plan", "build", "test", "review", "done"])];
+        assert!(!names.contains("executor") && !names.contains("reviewer"), "{w}x{h}\n{names}");
+        assert!(at(names, "queued") < at(names, "plan") && at(names, "plan") < at(names, "build"), "{names}");
+        assert!(at(names, "build") < at(names, "test") && at(names, "test") < at(names, "review"), "{names}");
+    }
+}
+
+#[test]
+fn stage_label_is_the_column_the_card_is_drawn_in() {
+    // A done card whose wire is `reviewer`: the list names reviewer, but the card is drawn in done.
+    let card = r#"{"card":"t_r1","code":"ALPHA-7","group":"ALPHA","title":"[dev] invented reviewer done card","state":"done","wire_stage":"reviewer","stage":"reviewer","status":"done","in_stage_minutes":3,"parents":[],"profile":"worker-haiku","served_model":"claude-haiku-5-5"}"#;
+    let mut app = app_with_flow(&stages_flow(r#"["queued","plan","executor","reviewer","done"]"#, card));
+    app.handle_key(key('d'));
+    let rows = page(&app, 130, 40);
+    let header = rows[row_with(&rows, &["Card", "Stage"])].clone();
+    let card_row = rows[row_with(&rows, &["ALPHA-7", "done"])].clone();
+    let x = at(&header, "Stage");
+    let cell: String = card_row.chars().skip(x).take(8).collect();
+    assert!(cell.starts_with("done"), "stage cell must read done\n{header}\n{card_row}");
+}
+
+#[test]
+fn unmatched_wire_keeps_the_question_mark_after_a_cut_name() {
+    // The wire `nomatch_stage` is not in the list, so the card is drawn in the first column with a ` ?` mark.
+    let card = r#"{"card":"t_u1","code":"BETA-3","group":"BETA","title":"[dev] invented unmatched card","state":"run","wire_stage":"nomatch_stage","stage":"nomatch_stage","status":"running","in_stage_minutes":4,"parents":[],"profile":"worker-haiku","served_model":"claude-haiku-5-5"}"#;
+    let app = app_with_flow(&stages_flow(r#"["triagequeue","plan","executor","reviewer"]"#, card));
+    let (w80, w130) = (page(&app, 80, 24), page(&app, 130, 40));
+    let table =
+        |rows: &[String]| rows.iter().find(|r| r.contains("BETA-3") && !r.contains('[')).cloned().unwrap_or_default();
+    let (r80, r130) = (table(&w80), table(&w130));
+    assert!(r80.contains("triage ?"), "80x24 must cut the name and keep the mark\n{r80}");
+    assert!(r130.contains("triage ?"), "130x40 must cut the name and keep the mark\n{r130}");
 }

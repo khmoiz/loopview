@@ -348,6 +348,21 @@ pub struct Flow {
     pub health: Option<(String, String)>,
     /// The system block. None when the file has none.
     pub system: Option<System>,
+    /// The file's `stages`: the wire columns in order. None when the file has none (today's five).
+    pub stages: Option<Vec<String>>,
+    /// The file's `format` (1 when absent). Above 2, the viewer still reads what it can.
+    pub format: u64,
+}
+
+/// The most stages loopview reads. A longer `stages` list is cut to this.
+pub const MAX_STAGES: usize = 16;
+
+/// The wire columns when the file has no `stages`.
+pub const DEFAULT_STAGES: [&str; 5] = ["queued", "plan", "executor", "reviewer", "done"];
+
+/// The column of a wire stage in `stages`. Exact match only. None when the list has no such stage.
+pub fn stage_index(stages: &[String], wire: &str) -> Option<usize> {
+    stages.iter().position(|s| s == wire)
 }
 
 /// The memory gate, the local LLM and the agents, as the flow file names them. A null field is None.
@@ -527,6 +542,18 @@ pub fn parse_flow(input: &str) -> Result<Flow, String> {
         }),
         health,
         system: root.get("system").filter(|s| s.is_object()).map(system_of),
+        stages: root
+            .get("stages")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(|s| s.chars().filter(|c| !c.is_control()).collect::<String>()))
+                    .filter(|s| !s.is_empty())
+                    .take(MAX_STAGES)
+                    .collect::<Vec<String>>()
+            })
+            .filter(|s| !s.is_empty()),
+        format: uint(&root, "format").filter(|&n| n > 0).unwrap_or(1),
     })
 }
 
@@ -1046,5 +1073,23 @@ mod tests {
         let input = r#"{"health": {"overall": "green", "metrics": {}}, "durations": {"profiles": {}}}"#;
         let d = parse(input).unwrap().durations.unwrap();
         assert!(d.cards.is_none() && d.profiles.is_empty());
+    }
+
+    #[test]
+    fn worker_takes_its_own_column_when_the_list_names_worker() {
+        let stages: Vec<String> = ["queued", "plan", "worker", "executor", "done"].map(String::from).to_vec();
+        assert_eq!(stage_index(&stages, "worker"), Some(2));
+    }
+
+    #[test]
+    fn worker_has_no_column_when_the_list_has_no_worker() {
+        let stages: Vec<String> = ["queued", "plan", "executor", "done"].map(String::from).to_vec();
+        assert_eq!(stage_index(&stages, "worker"), None);
+    }
+
+    #[test]
+    fn format_zero_is_read_as_one() {
+        let f = parse_flow(r#"{"board": "b", "format": 0, "cards": []}"#).unwrap();
+        assert_eq!(f.format, 1);
     }
 }
