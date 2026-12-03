@@ -243,6 +243,14 @@ fn wire_known_warns_once_for_a_wire_stage_the_list_does_not_name() {
 }
 
 #[test]
+fn stages_unique_warns_once_and_names_the_repeated_stage() {
+    let out = six_edited("stages_unique", |b| b.replace("\"plan\", \"build\"", "\"plan\", \"build\", \"build\""));
+    assert_eq!(count(&out, "stages-unique"), 1, "{out}");
+    assert!(finding(&out, "warn", "stages-unique"), "{out}");
+    assert!(out.contains("\"build\" appears more than once"), "{out}");
+}
+
+#[test]
 fn format_known_warns_once_for_a_format_above_2() {
     let out = six_edited("format_known", |b| b.replace("\"format\": 2", "\"format\": 3"));
     assert_eq!(count(&out, "format-known"), 1, "{out}");

@@ -162,7 +162,7 @@ A loop with other steps names them in the flow file. These two fields are option
 
 | Field | Meaning |
 |---|---|
-| `stages` | A list of stage names, in column order, at most 16 (a longer list is cut to 16 and `--check` reports an error). The Flow page draws one column per name and places each card by its `wire_stage`. A card whose `wire_stage` is not in the list is shown in the first column, `--check` warns about it, and its stage in the table has a ` ?` after the name. Without `stages`, the page has the five columns queued, plan, executor, reviewer and done. A `stages` that is not a list of names is ignored, with a `--check` warning. |
+| `stages` | A list of stage names, in column order, at most 16 (a longer list is cut to 16 and `--check` reports an error). The Flow page draws one column per name and places each card by its `wire_stage`. A card whose `wire_stage` is not in the list is shown in the first column, `--check` warns about it, and its stage in the table has a ` ?` after the name. Without `stages`, the page has the five columns queued, plan, executor, reviewer and done. A `stages` that is not a list of names is ignored, with a `--check` warning. A name that appears twice in `stages` gets a `--check` warning (`stages-unique`) that names it, because only its first column gets cards. |
 | `format` | The format of the file, as an integer. loopview reads format 1 (no `stages`) and format 2 (with `stages`). A higher number gives one warning line, and the viewer still shows what it can. Default 1. A `format` that is not a positive integer gets a `--check` warning and is read as 1. |
 
 ```json

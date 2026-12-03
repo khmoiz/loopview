@@ -352,6 +352,16 @@ fn flow_checks(rep: &mut Report, raw: &Value, f: &Flow) {
             }
         }
     }
+    if let Some(list) = &f.stages {
+        for s in duplicates(list.iter().map(String::as_str)) {
+            rep.warn(
+                FLOW,
+                "stages-unique",
+                &s,
+                format!("stage \"{s}\" appears more than once in stages; only its first column gets cards"),
+            );
+        }
+    }
     if let Some(v) = raw.get("format").filter(|v| !v.is_null()) {
         if v.as_u64().is_none_or(|n| n == 0) {
             rep.warn(FLOW, "format-shape", "format", "format must be a positive integer; it is read as 1");
