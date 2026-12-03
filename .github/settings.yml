@@ -41,3 +41,54 @@ branches:
       allow_force_pushes: false
       allow_deletions: false
       restrictions: null
+  # Kept release branch: patch fixes only, by PR, all three systems.
+  - name: release/v0.1
+    protection:
+      required_pull_request_reviews:
+        required_approving_review_count: 0
+      required_status_checks:
+        strict: true
+        contexts:
+          - "build (ubuntu-latest)"
+          - "build (macos-latest)"
+          - "build (windows-latest)"
+          - "secrets / gitleaks"
+          - "secrets / trufflehog"
+      enforce_admins: true
+      allow_force_pushes: false
+      allow_deletions: false
+      restrictions: null
+  # Kept release branch: patch fixes only, by PR, all three systems.
+  - name: release/v0.2
+    protection:
+      required_pull_request_reviews:
+        required_approving_review_count: 0
+      required_status_checks:
+        strict: true
+        contexts:
+          - "build (ubuntu-latest)"
+          - "build (macos-latest)"
+          - "build (windows-latest)"
+          - "secrets / gitleaks"
+          - "secrets / trufflehog"
+      enforce_admins: true
+      allow_force_pushes: false
+      allow_deletions: false
+      restrictions: null
+  # Kept release branch: patch fixes only, by PR, all three systems.
+  - name: release/v0.3
+    protection:
+      required_pull_request_reviews:
+        required_approving_review_count: 0
+      required_status_checks:
+        strict: true
+        contexts:
+          - "build (ubuntu-latest)"
+          - "build (macos-latest)"
+          - "build (windows-latest)"
+          - "secrets / gitleaks"
+          - "secrets / trufflehog"
+      enforce_admins: true
+      allow_force_pushes: false
+      allow_deletions: false
+      restrictions: null
