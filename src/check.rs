@@ -376,6 +376,7 @@ fn flow_checks(rep: &mut Report, raw: &Value, f: &Flow) {
             rep.err(FLOW, "stage-known", &c.code, msg);
         }
         if let Some(list) = &f.stages {
+            // The advisor is a side box, not a column, so it never needs a stage in the list.
             if c.wire_stage != "advisor" && data::stage_index(list, &c.wire_stage).is_none() {
                 rep.warn(
                     FLOW,

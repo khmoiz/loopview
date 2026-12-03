@@ -243,6 +243,14 @@ fn wire_known_warns_once_for_a_wire_stage_the_list_does_not_name() {
 }
 
 #[test]
+fn wire_known_does_not_warn_for_an_advisor_wire_stage_the_list_does_not_name() {
+    let out =
+        six_edited("wire_known_advisor", |b| b.replace("\"wire_stage\": \"test\"", "\"wire_stage\": \"advisor\""));
+    assert_eq!(count(&out, "wire-known"), 0, "advisor is a side box, not a column: {out}");
+    assert_eq!(count(&out, "stage-known"), 0, "{out}");
+}
+
+#[test]
 fn stages_unique_warns_once_and_names_the_repeated_stage() {
     let out = six_edited("stages_unique", |b| b.replace("\"plan\", \"build\"", "\"plan\", \"build\", \"build\""));
     assert_eq!(count(&out, "stages-unique"), 1, "{out}");
