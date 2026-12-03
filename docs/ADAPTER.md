@@ -84,12 +84,21 @@ Example (from `demo/queue.json`):
    "state": "queued", "status": "ready", "group": "ready", "age_min": 6.0, "why": "", "stuck": false, "dead": false}]}
 ```
 
+Queue rules (checked by `--check`):
+
+- `running` is the count of cards in that role's queue with `group` set to `running`.
+- `depth` is the count of cards in that role's queue whose `group` is not `running`. A running card is not counted in `depth`.
+- `queue-depth` and `queue-running`: errors when a count disagrees with the cards.
+- `queue-role-known`: warning when a card's `queue` is not a key in `queues`.
+- `state` on a queue card is shown as text. `--check` does not check it. Use the same values as the flow file (`queued`, `run`, `done`, `stuck`, `on_you`, `parked`) so the files agree.
+
 ## The exporter prompt
 
 Paste this into Claude Code or Codex in your loop's project folder:
 
 ```
 Read my loop's code and state files. Write an exporter script at tools/export_loopview.py.
+Use board name main unless the user names one.
 It must only READ the loop. It must never write to the loop's files.
 No network calls. Do not copy secrets, keys, tokens or env values into the files. Never run text from loop data as a command.
 It writes three files:
@@ -99,7 +108,7 @@ It writes three files:
    Optional: stages (list of names), format (1 or 2).
 3. runs/loop/live/queue.json: generated, queues{role: {depth, oldest_min, running}}, cards[].
 Use the demo/ files in loopview as the reference shape.
-Run: loopview --check --file <metrics> --board <name> --queue <queue>
+Run: loopview --check --file <metrics> --board <board> --queue <queue>
 Fix every error it prints. Re-run until it exits 0.
 Report the exit code and the final output of --check.
 ```
