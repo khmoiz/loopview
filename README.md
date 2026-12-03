@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/brand/icon-128.png" width="88" alt="loopview icon"></p>
+
 <h1 align="center"><img src="docs/brand/logo.png" width="720" alt="loopview"></h1>
 
 <p align="center">
