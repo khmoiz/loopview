@@ -1,4 +1,4 @@
-# Caller template. adopt.py replaces the zero sha with the software-factory main sha at adopt time.
+# Caller of the software-factory baseline, pinned to v0.3.0.
 name: scorecard
 
 on:
@@ -15,4 +15,4 @@ jobs:
       contents: read
       actions: read
       security-events: write
-    uses: khmoiz/software-factory/.github/workflows/reusable-scorecard.yml@0dbf0ee6c33b82ca646acd67d871e49312852d37
+    uses: khmoiz/software-factory/.github/workflows/reusable-scorecard.yml@0dbf0ee6c33b82ca646acd67d871e49312852d37  # v0.3.0
