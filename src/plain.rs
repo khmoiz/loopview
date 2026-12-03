@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::app::App;
-use crate::data::{self, threshold, Metrics, Queue, QueueCard, STATES};
+use crate::data::{self, Metrics, Queue, QueueCard, STATES};
 
 /// The wire columns of the Flow page, in order. A card on another wire stage is listed under its own name.
 const LANES: [&str; 6] = ["queued", "plan", "worker", "reviewer", "done", "advisor"];
@@ -51,8 +51,13 @@ pub fn summary(m: &Metrics, now: i64) -> String {
     let mut out = format!("Overall health: {}.\n", m.overall.word());
     for metric in m.ranked_metrics() {
         let value = metric.value.map_or("no data".to_string(), |v| v.to_string());
-        out +=
-            &format!("{}: {} ({}; threshold {})\n", metric.name, value, metric.state.word(), threshold(&metric.name));
+        out += &format!(
+            "{}: {} ({}; threshold {})\n",
+            metric.name,
+            value,
+            metric.state.word(),
+            m.threshold_text(&metric.name)
+        );
     }
     match m.age_hours(now) {
         Some(h) if h > 24 => out += &format!("Data age: {h} h (older than 24 h; rewrite the metrics file)\n"),

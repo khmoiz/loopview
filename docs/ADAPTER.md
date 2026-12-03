@@ -28,6 +28,12 @@ Example (from `demo/metrics.json`):
  "cards": [{"card": "t_api01", "code": "API-1", "tries": 1, "done": true}]}
 ```
 
+Optional `thresholds` (object of `{good, bad, higher_is_better}` per metric) sets the Health State and bar colour; without it the built-in limits apply.
+
+Metrics rules (checked by `--check`):
+
+- `threshold-shape`: warning. A `thresholds` entry has a non-number limit, `good` equal to `bad`, or a metric name that `health.metrics` does not list. The entry is ignored.
+
 ### 2. Flow: `runs/loop/flow/<board>.json` (`--board` or `--flow`)
 
 Feeds the Flow page.

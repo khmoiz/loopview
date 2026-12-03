@@ -9,7 +9,7 @@ use ratatui::Frame;
 use serde_json::Value;
 
 use crate::app::{App, Page};
-use crate::data::{self, threshold, CardState, Flow, FlowCard, Group, Log, Metrics, State};
+use crate::data::{self, CardState, Flow, FlowCard, Group, Log, Metrics, State};
 use crate::theme::{
     nearest_256, Theme, FLOW_AMBER as AMBER_C, FLOW_DIM as DIM_C, FLOW_LINE as LINE_C, FLOW_OWNER as OWNER_C,
     FLOW_RUN as RUN_C, FLOW_SEL as SEL_C, FLOW_STUCK as STUCK_C, FLOW_TEXT as TEXT_C,
@@ -387,7 +387,7 @@ fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
             if bar {
                 cells.push(Cell::from(Line::from(bullet(x, 8, t))));
             }
-            cells.push(Cell::from(threshold(&x.name)));
+            cells.push(Cell::from(m.threshold_text(&x.name)));
             cells.push(Cell::from(Line::from(state_span(x.state, t))));
             Row::new(cells)
         })
