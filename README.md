@@ -63,7 +63,7 @@ A task board shows me where the cards are. It does not show me the things I need
 - Which model served each run? Did a profile fall back to another model without telling me?
 - Where did the tokens go?
 
-loopview answers these on one screen. It is read only by default: it starts, stops and changes nothing in the loop. You can turn on actions in your own config file, and then it can run the commands you set. See [Actions](#actions).
+loopview answers these on one screen. It is read only by default: it starts, stops and changes nothing in the loop. You can turn on actions in your own config file, and then it can run the commands you set. See [Actions](#actions-opt-in).
 
 [Use cases](docs/USE-CASES.md) has an example of each answer, and a comparison with four related tools: what they do better and what only loopview shows.
 
@@ -177,7 +177,7 @@ Optional top-level `thresholds`: `{"<metric>": {"good": 0.9, "bad": 0.5, "higher
 With `higher_is_better` false, a value at or below `good` is green and at or above `bad` is red. Without an entry the built-in limits apply.
 Overall health is the worst of the file's `health.overall` and every metric state, so one red metric makes overall red.
 
-## Actions
+## Actions (opt-in)
 
 loopview runs no command by default. To let it run one, copy [`docs/actions.example.toml`](docs/actions.example.toml) to `~/.config/loopview/actions.toml`, then uncomment the block for your agent CLI. Set `LOOPVIEW_ACTIONS_CONFIG` to use another file.
 
@@ -193,16 +193,25 @@ Each action has one key:
 Each action table takes these keys:
 
 - `command`: required. A list of strings, run with no shell. Placeholders: `{card}`, `{code}`, `{board}`. Any other brace is refused.
-- `cost`: text shown on the confirm line.
+- `cost`: text shown before the run.
 - `confirm`: `"type the card code"`, or left out. `stop` always needs the card code typed.
 - `timeout_s`: from 1 to 600. The command is killed at the timeout.
 - `states`: the flow states where the action shows.
 
-Before a run, loopview shows the exact argv and the cost. Enter runs the action. Any other key cancels. For a typed confirm, the code must match before Enter runs.
+Before a run, loopview shows the exact argv and the cost. Enter runs the action. Any other key cancels. If the action needs a typed card code, the code must match before Enter runs.
 
 The command gets no input, and its output is not shown. Each run adds one line to `~/.local/state/loopview/actions.log` (or `LOOPVIEW_ACTIONS_LOG`): the time, the card, the action, the argv and the result. The log never holds command output.
 
 A config that does not parse turns all actions off, and the screen shows the reason. A missing file means no actions.
+
+### What actions never do
+
+- Run without the config file. A missing file means no actions.
+- Use a shell. Each command is an argv list, run directly.
+- Take a command or an argument from the data files.
+- Run from `--plain`, `--json` or `--check`.
+- Stop a card without the typed card code.
+- Log command output.
 
 ## Check the files
 
