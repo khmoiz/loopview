@@ -16,7 +16,7 @@ These files are the official loopview brand. Use them as they are; do not redraw
 
 ## The parts
 
-- **Loop:** a heavy silver line with gold corner nodes in the logo. In the icon the four stage marks are the corners.
+- **Loop:** a heavy silver line with round gold corner nodes. In the logo and the social card the lines run into each node. In the terminal banner the node is `●` in its own cell, so a small gap above or below it stays: a terminal cannot draw across cells. In the icon the four stage marks are the corners.
 - **Stage marks, in loop order:** plan ▼ `#5B9BFF`, run ▶ `#5FD0D8`, review ◆ `#B487FF`, rework ◀ `#E79AC0`.
 - **Word:** box-drawing letters in two-tone silver: mid `#A2AAB5`, bright band `#E3E8EE`, darker foot `#8694A2`.
 - **Gold:** `#D9B566`, for nodes and accents only.
