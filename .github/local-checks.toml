@@ -1,0 +1,28 @@
+# Local check hooks for loopview. Source: software-factory baseline/hooks/checks.toml (Rust example).
+# Commands match .github/workflows/ci.yml. Tool versions come from mise.toml and rust-toolchain.toml.
+factory_ref = "637c717bcd236ee4c58a275c7bad10d7f2e537c4"
+
+[[checks]]
+name = "fmt"
+run = ["mise", "exec", "--", "cargo", "fmt", "--check"]
+paths = ["*.rs"]
+stage = "pre-commit"
+
+[[checks]]
+name = "gitleaks"
+run = ["mise", "exec", "--", "gitleaks", "git", "--pre-commit", "--staged"]
+paths = ["**"]
+stage = "pre-commit"
+
+[[checks]]
+name = "clippy"
+run = ["mise", "exec", "--", "cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"]
+paths = ["*.rs", "Cargo.*"]
+stage = "pre-push"
+
+[[checks]]
+name = "test"
+run = ["mise", "exec", "--", "cargo", "test", "--locked"]
+paths = ["*.rs", "Cargo.*"]
+stage = "pre-push"
+min_level = "S1"
