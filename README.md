@@ -143,7 +143,7 @@ loopview reads these paths, relative to the folder you start it in:
 | `runs/loop/flow/<board>.json` | `--board <name>` or `--flow <path>` | Flow |
 | `runs/loop/live/queue.json` | `--queue <path>` | Queue |
 
-The files in [`demo/`](demo) are complete examples of each. Copy them, replace the values, and have your loop write them on each change. In the demo files, `__GENERATED__` stands for an ISO 8601 time such as `2026-12-01T18:30:00Z`.
+The files in [`demo/`](demo) are complete examples of each. Copy them, replace the values, and have your loop write them on each change. In the demo files, `__GENERATED__` stands for an ISO 8601 time such as `2026-12-01T18:30:00Z`. To make your loop write them, see the [adapter guide](docs/ADAPTER.md).
 
 A flow card needs only a few fields to appear on a lane:
 
