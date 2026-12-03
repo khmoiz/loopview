@@ -1,6 +1,6 @@
 [package]
 name = "loopview"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Read-only terminal dashboard for a team of coding agents: flow, health, tokens and queues."
 license = "MIT"

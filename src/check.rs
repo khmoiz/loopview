@@ -93,7 +93,7 @@ pub fn check(paths: &Paths, now: i64) -> Vec<Finding> {
     let flow = load(&mut rep, FLOW, &paths.flow, Level::Warn, &["board", "cards", "side"], data::parse_flow, now);
     let queue = load(&mut rep, QUEUE, &paths.queue, Level::Warn, &["queues", "cards"], data::parse_queue, now);
     if let Some((raw, m)) = &metrics {
-        metrics_checks(&mut rep, m);
+        metrics_checks(&mut rep, raw, m);
         threshold_checks(&mut rep, raw, m);
     }
     if let Some((raw, f)) = &flow {
@@ -215,8 +215,10 @@ fn list(set: &BTreeSet<&str>) -> String {
     set.iter().copied().collect::<Vec<_>>().join(", ")
 }
 
-fn metrics_checks(rep: &mut Report, m: &Metrics) {
-    if m.overall == State::Unknown {
+fn metrics_checks(rep: &mut Report, raw: &Value, m: &Metrics) {
+    // Read the file's own word: the merged overall hides a bad word when a metric is amber or red.
+    let word = raw.get("health").and_then(|h| h.get("overall")).and_then(Value::as_str).unwrap_or("");
+    if State::parse(word) == State::Unknown {
         rep.warn(METRICS, "overall-state", "health.overall", "not green, amber or red");
     }
     for id in duplicates(m.cards.iter().map(|c| c.id.as_str())) {
