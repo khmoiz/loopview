@@ -234,3 +234,46 @@ fn check_flags_a_broken_config_and_passes_a_good_one() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(!text.contains("(actions)"), "{text}");
 }
+
+/// Turns the `# BLOCK <name>` ... `# END <name>` blocks named in `on` into live TOML.
+/// Every other line stays as it is.
+fn uncomment_blocks(text: &str, on: &[&str]) -> String {
+    let mut out = String::new();
+    let mut active = false;
+    for line in text.lines() {
+        if let Some(name) = line.strip_prefix("# BLOCK ") {
+            active = on.contains(&name);
+        } else if line == "# END" || line.starts_with("# END ") {
+            active = false;
+        } else if active {
+            out.push_str(line.strip_prefix("# ").unwrap_or(line.trim_start_matches('#')));
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn example_config_parses_for_every_cli() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/actions.example.toml")).unwrap();
+    // One action name can appear once per file, so each CLI block is checked
+    // on its own, with the loop block that holds retry and stop.
+    let want = [("claude", "claude"), ("codex", "codex"), ("gemini", "gemini"), ("hermes", "hermes")];
+    for (block, program) in want {
+        let dir = scratch(&format!("example_{block}"));
+        let path = dir.join("actions.toml");
+        std::fs::write(&path, uncomment_blocks(&text, &[block, "loop"])).unwrap();
+        let config = match actions::load(&path) {
+            Load::Loaded(config) => config,
+            other => panic!("{block} block: {other:?}"),
+        };
+        for name in ["nudge", "nudge_full", "retry", "stop"] {
+            assert!(config.actions.contains_key(name), "{block} block lacks {name}");
+        }
+        assert_eq!(config.actions["nudge"].argv[0], program, "{block}");
+        assert_eq!(config.actions["nudge_full"].argv[0], program, "{block}");
+        assert!(config.actions["stop"].typed, "stop must need the card code typed");
+    }
+}

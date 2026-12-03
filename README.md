@@ -63,7 +63,7 @@ A task board shows me where the cards are. It does not show me the things I need
 - Which model served each run? Did a profile fall back to another model without telling me?
 - Where did the tokens go?
 
-loopview answers these on one screen. It only reads: it cannot start, stop or change anything in the loop, so you can leave it open beside a running system.
+loopview answers these on one screen. It is read only by default: it starts, stops and changes nothing in the loop. You can turn on actions in your own config file, and then it can run the commands you set. See [Actions](#actions-opt-in).
 
 [Use cases](docs/USE-CASES.md) has an example of each answer, and a comparison with four related tools: what they do better and what only loopview shows.
 
@@ -131,7 +131,7 @@ The loop writes JSON files and loopview reads them. That is the whole interface,
 
 Design choices:
 
-- **Read only, no network.** The viewer has no way to change the loop. Its one write is an error log next to the flow file.
+- **Read only by default, no network.** Without an actions config, the viewer changes nothing in the loop. Its own writes are an error log next to the flow file, and one log line for each action run.
 - **Files, not a socket.** The loop already kept its state on disk. Reading files lets the viewer work on a finished run as well as a live one, and the tests need no server.
 - **Colour never carries meaning alone.** Each state is a symbol, a word and a colour: `● green`, `▲ amber`, `✕ red`. Missing data is `· unknown` in dim text, never a warning.
 - **Four dependencies, pinned.** ratatui, crossterm, clap, serde_json.
@@ -176,6 +176,42 @@ Optional `format` integer: 1 or 2 is normal. Above 2, the Flow page shows one wa
 Optional top-level `thresholds`: `{"<metric>": {"good": 0.9, "bad": 0.5, "higher_is_better": true}}`. Health uses it for the State and bar colour of that metric, and the Threshold column shows it.
 With `higher_is_better` false, a value at or below `good` is green and at or above `bad` is red. Without an entry the built-in limits apply.
 Overall health is the worst of the file's `health.overall` and every metric state, so one red metric makes overall red.
+
+## Actions (opt-in)
+
+loopview runs no command by default. To let it run one, copy [`docs/actions.example.toml`](docs/actions.example.toml) to `~/.config/loopview/actions.toml`, then uncomment the block for your agent CLI. Set `LOOPVIEW_ACTIONS_CONFIG` to use another file.
+
+Each action has one key:
+
+| Key | Action | Default states | Default timeout |
+|---|---|---|---|
+| `n` | nudge | stuck, blocked | 30 s |
+| `N` | nudge_full | stuck, blocked | 30 s |
+| `R` | retry | stuck, blocked | 30 s |
+| `X` | stop | run, stuck | 30 s |
+
+Each action table takes these keys:
+
+- `command`: required. A list of strings, run with no shell. Placeholders: `{card}`, `{code}`, `{board}`. Any other brace is refused.
+- `cost`: text shown before the run.
+- `confirm`: `"type the card code"`, or left out. `stop` always needs the card code typed.
+- `timeout_s`: from 1 to 600. The command is killed at the timeout.
+- `states`: the flow states where the action shows.
+
+Before a run, loopview shows the exact argv and the cost. Enter runs the action. Any other key cancels. If the action needs a typed card code, the code must match before Enter runs.
+
+The command gets no input, and its output is not shown. Each run adds one line to `~/.local/state/loopview/actions.log` (or `LOOPVIEW_ACTIONS_LOG`): the time, the card, the action, the argv and the result. The log never holds command output.
+
+A config that does not parse turns all actions off, and the screen shows the reason. A missing file means no actions.
+
+### What actions never do
+
+- Run without the config file. A missing file means no actions.
+- Use a shell. Each command is an argv list, run directly.
+- Take a command or an argument from the data files.
+- Run from `--plain`, `--json` or `--check`.
+- Stop a card without the typed card code.
+- Log command output.
 
 ## Check the files
 
@@ -238,7 +274,6 @@ loopview covers a different question. It shows work items as they go through a r
 
 ## Future work
 
-- Actions on a stuck card (retry, nudge, stop), each one running a command you set in your own config file. An action with no command set does not appear.
 - Stop signals from Claude Code and Codex hooks, shown when the hook is installed.
 - Reading Claude Code and Codex transcripts directly, with a price table and context window use.
 - Chat with an agent or the orchestrator is out of scope for now.

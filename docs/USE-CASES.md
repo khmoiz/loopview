@@ -4,7 +4,7 @@ loopview is for one situation: you run several coding agents as a pipeline, with
 
 In my setup a large model plans the work as cards on a task board. Cheaper models take one card each and write the code. Reviewer models accept or reject each card, and a rejected card goes back for rework. This runs for hours.
 
-When I come back, the board tells me where the cards are. It does not tell me whether the pipeline is working. loopview does, on one screen. It cannot change anything.
+When I come back, the board tells me where the cards are. It does not tell me whether the pipeline is working. loopview does, on one screen. It changes nothing by default. Actions run only when you set them up in your own config file.
 
 Every example below is from the built-in demo board. Run `loopview --demo` to see the same screen. The names and numbers are made up.
 
@@ -132,4 +132,4 @@ Two more things exist elsewhere in a different form:
 
 - **Your loop has no export.** loopview reads three JSON files in its own format. Today only my loop writes them. The files in [`demo/`](../demo) are the reference if you want to write an exporter.
 - **You want cost and tokens for plain Claude Code or Codex sessions.** Use agtop or agent-top. They need no setup and their prices are real list prices.
-- **You want to start, stop or steer agents.** Use agent-deck or AgentBoard. loopview is read only on purpose.
+- **You want to start, stop or steer agents.** Use agent-deck or AgentBoard. loopview is read only by default, and its actions are opt-in, each one a command you set.
