@@ -1,5 +1,9 @@
 # loopview brand
 
+![loopview logo](logo.png)
+
+<img src="icon-256.png" width="128" alt="loopview icon"> <img src="icon-64.png" width="64" alt="loopview icon, 64 px"> <img src="icon-32.png" width="32" alt="loopview icon, 32 px"> <img src="favicon-16.png" width="16" alt="loopview favicon, 16 px">
+
 These files are the official loopview brand. Use them as they are; do not redraw or restyle them.
 
 | File | Use |
