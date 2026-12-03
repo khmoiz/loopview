@@ -1,0 +1,40 @@
+name: review-gate
+
+# Merge gate caller. Calls khmoiz/software-factory reusable-review-gate.yml. Event driven: no schedule.
+# Caller copy: copy to .github/workflows/review-gate.yml. adopt.py replaces the zero sha with the factory main sha.
+# adopt.py sets require_status to local/checks for private repos (free plan: no branch protection there).
+# The orchestrator merges only with: gate.py <pr> ... && gh pr merge.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created, edited]
+  check_suite:
+    types: [completed]
+  status:
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  statuses: read
+
+concurrency:
+  group: review-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.check_suite.id || github.event.sha }}
+  cancel-in-progress: false  # the gate takes seconds; queue runs so the check never shows cancelled
+
+jobs:
+  gate:
+    # Comments on PRs only, and never from bots.
+    if: >-
+      (github.event_name != 'issue_comment' ||
+       (github.event.issue.pull_request && github.event.comment.user.type != 'Bot'))
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    uses: khmoiz/software-factory/.github/workflows/reusable-review-gate.yml@f7d7826108fa7515fc4e3a85fdfa099b8789d989  # v0.5.0
+    with:
+      require_status: ""  # adopt.py sets local/checks for private repos
