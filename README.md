@@ -302,6 +302,7 @@ It was built as the monitor for one system: my own agent loop.
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.
 - Session health matches agent processes by working folder, on macOS and Linux. On Windows it shows `no data`.
+- `--watch` reacts to file changes. An agent that exits writes no file, so its `session_gone` event can come up to 10 minutes late, at the next age check. The hook sink (planned for v0.10.0) reports exits when they happen.
 
 What it does not do:
 
