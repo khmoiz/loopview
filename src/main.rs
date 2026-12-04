@@ -11,7 +11,7 @@ use loopview::banner;
 use loopview::check;
 use loopview::procs;
 use loopview::theme::Theme;
-use loopview::{claude, codex};
+use loopview::{claude, codex, gitinfo, ratelimit};
 use loopview::{data, mcp, plain, ui, watch};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
@@ -200,7 +200,8 @@ fn view(cli: &Cli) -> ExitCode {
     let ingest = sources.iter().any(|(_, i)| i.is_some()).then(|| {
         let mut all: Vec<_> = sources.iter().flat_map(|(_, i)| i.iter().flat_map(|i| i.sessions.clone())).collect();
         all.sort_by_key(|s| std::cmp::Reverse(s.last_record));
-        claude::Ingest { sessions: all, ..Default::default() }
+        let rate_limits = sources.iter().flat_map(|(_, i)| i.iter().flat_map(|i| i.rate_limits.clone())).collect();
+        claude::Ingest { sessions: all, rate_limits, ..Default::default() }
     });
     // --demo is a session source too: its sessions come from the demo file (see below).
     let sessions_on = ingest.is_some() || cli.demo;
@@ -257,8 +258,11 @@ fn view(cli: &Cli) -> ExitCode {
         // Fixed times and health from the file, so the demo screens stay the same.
         metrics.sessions = claude::demo_sessions(DEMO_SESSIONS);
         metrics.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+        metrics.rate_limits = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v, now)).unwrap_or_default();
     } else {
+        metrics.rate_limits = ingest.as_ref().map(|i| i.rate_limits.clone()).unwrap_or_default();
         metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
+        gitinfo::fill(&mut metrics.sessions);
         set_health(&mut metrics.sessions, now);
     }
     if cli.json {
@@ -385,10 +389,14 @@ fn watch(cli: &Cli) -> ExitCode {
         return ExitCode::from(2);
     }
     let read = || {
-        let mut all: Vec<_> = claude_dir.iter().flat_map(|d| claude::read_dir(d).sessions).collect();
-        all.extend(codex_dir.iter().flat_map(|d| codex::read_dir(d).sessions));
+        let mut all = Vec::new();
+        let mut rates = std::collections::BTreeMap::new();
+        for i in claude_dir.iter().map(|d| claude::read_dir(d)).chain(codex_dir.iter().map(|d| codex::read_dir(d))) {
+            all.extend(i.sessions);
+            rates.extend(i.rate_limits);
+        }
         set_health(&mut all, now_epoch());
-        all
+        (all, rates)
     };
     match watch::run(&dirs, read, now_epoch, &mut std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,

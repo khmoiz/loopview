@@ -11,7 +11,7 @@
     "time": { "type": "integer", "description": "Unix time in seconds when loopview saw the change." },
     "event": {
       "enum": ["session_started", "health_changed", "session_gone", "looping", "rate_limit_reached"],
-      "description": "session_started: a new session id. health_changed: health moved, not to gone. session_gone: health moved to gone, or the transcript file is gone (to is null). looping and rate_limit_reached: reserved, no producer yet."
+      "description": "session_started: a new session id. health_changed: health moved, not to gone. session_gone: health moved to gone, or the transcript file is gone (to is null). looping: health moved to looping (one tool keeps failing). rate_limit_reached: a source's newest limit snapshot now names a reached limit; session is the newest session of that source, from is null, to is the limit type. It fires again only after the limit clears or its type changes."
     },
     "session": { "type": "string", "description": "Session id." },
     "source": { "enum": ["claude", "codex"] },

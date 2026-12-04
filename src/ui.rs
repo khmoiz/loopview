@@ -42,7 +42,7 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         let text = format!("Actions off, {msg}");
         f.render_widget(Paragraph::new(Span::styled(text, paint(t, AMBER_C))), warn);
     }
-    let mut title = header(app, t);
+    let mut title = header(app, t, head.width as usize);
     if !app.text.is_empty() {
         title.spans.push(Span::styled(" · ", t.dim()));
         title.spans.push(Span::styled(format!("filter: {} (Backspace clears)", app.text), t.text()));
@@ -131,7 +131,7 @@ fn confirm(f: &mut Frame, area: Rect, p: &Pending, t: &Theme) {
     f.render_widget(Paragraph::new(lines).block(block), rect);
 }
 
-fn header(app: &App, t: &Theme) -> Line<'static> {
+fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
     if let (Page::Flow, Some(flow)) = (app.page, app.flow.as_ref()) {
         return flow_header(flow, app, t);
     }
@@ -152,9 +152,51 @@ fn header(app: &App, t: &Theme) -> Line<'static> {
         spans.push(Span::styled(" · metrics ", t.dim()));
         spans.push(Span::styled(date, t.text()));
     }
+    // The rate-limit segment goes before the state, and only when the whole header still fits in `w`.
+    let state = state_span(app.metrics.overall, t);
+    let room = w.saturating_sub(Line::from(spans.clone()).width() + state.width() + 3);
+    spans.extend(rate_spans(app, t, room));
     spans.push(Span::styled(" · ", t.dim()));
-    spans.push(state_span(app.metrics.overall, t));
+    spans.push(state);
     Line::from(spans)
+}
+
+/// The header's limit segment for the first source with a snapshot: `· 5h 42% resets 15:40 · wk 13% resets Dec 04`.
+/// It tries the long form, then the short one (no reset times). Empty when neither fits in `room` columns, or when
+/// there is no snapshot. A reached limit is drawn in the error colour.
+/// Narrowest width that shows the Sessions Branch column.
+const BRANCH_MIN_WIDTH: usize = 120;
+
+fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
+    let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
+    let Some(r) = app.metrics.rate_limits.values().next().map(|r| r.at(rate_now)) else { return Vec::new() };
+    let generated = &app.metrics.generated;
+    // An old snapshot is still within its window but can be low: usage only grows until the reset. Say how old it is.
+    let age = crate::ratelimit::age_label(rate_now - r.time).map(|s| (s, data_age(rate_now - r.time, t).1));
+    for full in [true, false] {
+        let segs = crate::ratelimit::segments(&r, generated, full);
+        if segs.is_empty() {
+            continue;
+        }
+        let age_w = age.as_ref().map_or(0, |(s, _)| s.chars().count() + 1);
+        let width = segs.iter().map(|(s, _)| s.chars().count()).sum::<usize>() + 3 * (segs.len() - 1) + age_w;
+        if width + 3 <= room {
+            let mut out = vec![Span::styled(" · ", t.dim())];
+            for (i, (text, reached)) in segs.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(Span::styled(" · ", t.dim()));
+                }
+                let style = if reached { paint(t, STUCK_C) } else { t.text() };
+                out.push(Span::styled(text, style));
+            }
+            if let Some((text, style)) = age.clone() {
+                out.push(Span::raw(" "));
+                out.push(Span::styled(text, style));
+            }
+            return out;
+        }
+    }
+    Vec::new()
 }
 
 /// Seconds of data age after which the Flow header turns amber (two engine cycles) and red (five cycles).
@@ -1569,8 +1611,13 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let body = section(f, area, &format!("Agent sessions (sort: {})", app.session_sort.label()), t);
     // Session is 11 wide from 100 columns up, else 8: narrow screens keep the 15-wide Model column for Codex names.
     let session_w: usize = if body.width >= 100 { 11 } else { 8 };
+    // The Branch column shows from 120 columns up. Its 20 columns and gap come out of the tools column.
+    let wide = body.width as usize >= BRANCH_MIN_WIDTH;
+    let branch_w = if wide { 21 } else { 0 };
     // The seven fixed columns (49 plus Session) and their seven gaps take the rest; the tools column gets what is left.
-    let tools_w = (body.width as usize).saturating_sub(49 + session_w + 7).max(8);
+    let tools_w = (body.width as usize).saturating_sub(49 + session_w + 7 + branch_w).max(8);
+    // Numeric columns align right: Turns, Tools, Errors, Peak prompt.
+    let right: &[usize] = if wide { &[3, 4, 5, 6] } else { &[2, 3, 4, 5] };
     let tree = crate::claude::nest(&app.visible_sessions());
     let rows = tree
         .iter()
@@ -1585,19 +1632,20 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .map(|(n, c)| format!("{} {c}", clip(n, tools_w.saturating_sub(c.to_string().len() + 2))))
                 .collect::<Vec<_>>();
             let shown = whole_entries(&tools, tools_w);
-            let row = row_right(
-                vec![
-                    session_cell(s, child.then_some(last), &m.sessions, session_w),
-                    clip(short_claude(s.model.as_deref()), 15),
-                    s.turns.to_string(),
-                    s.tool_calls.to_string(),
-                    s.tool_errors.to_string(),
-                    count(Some(s.peak_prompt_tokens)),
-                    s.health.unwrap_or("-").to_string(),
-                    clip(&shown, tools_w),
-                ],
-                &[2, 3, 4, 5],
-            );
+            let mut cells: Vec<String> = vec![session_cell(s, child.then_some(last), &m.sessions, session_w)];
+            if wide {
+                cells.push(clip(s.branch.as_deref().unwrap_or("-"), 20));
+            }
+            cells.extend([
+                clip(short_claude(s.model.as_deref()), 15),
+                s.turns.to_string(),
+                s.tool_calls.to_string(),
+                s.tool_errors.to_string(),
+                count(Some(s.peak_prompt_tokens)),
+                s.health.unwrap_or("-").to_string(),
+                clip(&shown, tools_w),
+            ]);
+            let row = row_right(cells, right);
             // A looping session is the one to stop or nudge: the whole row takes the error colour.
             if s.health == Some("looping") {
                 row.style(t.state(State::Red))
@@ -1606,8 +1654,13 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             }
         })
         .collect();
-    let widths = vec![
-        Constraint::Length(session_w as u16),
+    let mut widths = vec![Constraint::Length(session_w as u16)];
+    let mut names = vec!["Session"];
+    if wide {
+        widths.push(Constraint::Length(20));
+        names.push("Branch");
+    }
+    widths.extend([
         Constraint::Length(15),
         Constraint::Length(5),
         Constraint::Length(5),
@@ -1615,17 +1668,9 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Constraint::Length(11),
         Constraint::Length(7),
         Constraint::Min(8),
-    ];
-    table_right(
-        f,
-        body,
-        &["Session", "Model", "Turns", "Tools", "Errors", "Peak prompt", "Health", "Top tools"],
-        rows,
-        widths,
-        Some(app.selected()),
-        t,
-        &[2, 3, 4, 5],
-    );
+    ]);
+    names.extend(["Model", "Turns", "Tools", "Errors", "Peak prompt", "Health", "Top tools"]);
+    table_right(f, body, &names, rows, widths, Some(app.selected()), t, right);
 }
 
 /// The Session cell: a child is indented under its parent, a parent shows its child count.
@@ -3381,6 +3426,69 @@ mod render_tests {
         let rows: Vec<String> = (0..24).map(|y| (0..80).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect();
         let row = rows.iter().find(|r| r.contains("WEB-9")).expect("card row shown");
         assert!(row.trim_end().ends_with("focus ring on…"), "title cut mid-word: {row:?}");
+    }
+
+    /// The demo app with its invented Codex limits and sessions loaded, as `--demo` builds them.
+    fn demo_with_limits(reached: bool) -> App {
+        let mut metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        let root: serde_json::Value = serde_json::from_str(include_str!("../demo/sessions.json")).expect("demo json");
+        metrics.rate_limits = crate::ratelimit::demo(&root, 1_800_000_000);
+        if reached {
+            for r in metrics.rate_limits.values_mut() {
+                r.reached = Some("primary".into());
+            }
+        }
+        metrics.sessions = crate::claude::demo_sessions(include_str!("../demo/sessions.json"));
+        App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0)
+    }
+
+    fn rows_of(mut app: App, page: Page, w: u16, h: u16, colour: bool) -> (Vec<String>, ratatui::buffer::Buffer) {
+        app.page = page;
+        let mut term = Terminal::new(TestBackend::new(w, h)).expect("terminal");
+        term.draw(|f| draw(f, &app, &Theme::new(colour, false))).expect("draw");
+        let buf = term.backend().buffer().clone();
+        let rows = (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect();
+        (rows, buf)
+    }
+
+    #[test]
+    fn header_shows_codex_headroom_and_stays_within_80_columns() {
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 80, 24, false);
+        let head = rows[0].trim_end();
+        assert!(head.contains("5h 42%"), "5h window missing: {head:?}");
+        assert!(head.contains("wk 13%"), "weekly window missing: {head:?}");
+        assert!(head.chars().count() <= 80, "header wider than 80: {head:?}");
+    }
+
+    #[test]
+    fn header_drops_reset_times_before_it_overflows() {
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 80, 24, false);
+        let head = rows[0].trim_end();
+        assert!(!head.contains("resets"), "long form shown at 80 columns: {head:?}");
+        let (wide, _) = rows_of(demo_with_limits(false), Page::Cards, 160, 40, false);
+        assert!(wide[0].contains("resets"), "long form missing at 160 columns: {:?}", wide[0]);
+    }
+
+    #[test]
+    fn reached_limit_header_uses_error_colour() {
+        let (_, buf) = rows_of(demo_with_limits(true), Page::Cards, 80, 24, true);
+        let want = paint(&Theme::new(true, false), STUCK_C).fg;
+        let cell = (0..80u16).find(|&x| buf[(x, 0)].symbol() == "5").expect("5h text on row 0");
+        assert_eq!(buf[(cell, 0)].fg, want.expect("error colour"), "reached limit not in error colour");
+    }
+
+    #[test]
+    fn sessions_branch_column_only_in_wide_band() {
+        let (narrow, _) = rows_of(demo_with_limits(false), Page::Sessions, 80, 24, false);
+        assert!(!narrow.iter().any(|r| r.contains("Branch")), "Branch shown at 80 columns");
+        let (mid, _) = rows_of(demo_with_limits(false), Page::Sessions, 119, 40, false);
+        assert!(!mid.iter().any(|r| r.contains("Branch")), "Branch shown at 119 columns");
+        let (line, _) = rows_of(demo_with_limits(false), Page::Sessions, 130, 40, false);
+        assert!(line.iter().any(|r| r.contains("Branch")), "Branch missing at 130 columns");
+        let (wide, _) = rows_of(demo_with_limits(false), Page::Sessions, 160, 40, false);
+        assert!(wide.iter().any(|r| r.contains("Branch")), "Branch missing at 160 columns");
+        assert!(wide.iter().any(|r| r.contains("feat/rate-headroom")), "demo branch missing");
+        assert!(wide.iter().any(|r| r.contains("4e1c9a2")), "detached sha missing");
     }
 
     #[test]
