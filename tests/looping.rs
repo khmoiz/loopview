@@ -109,6 +109,109 @@ fn codex_three_failed_commands_loop_and_a_success_resets() {
     assert!(!s.looping);
 }
 
+/// Invented Codex records. `call:<name>:<id>`, `fail:<id>` / `pass:<id>` (a command with that item id),
+/// `out:<id>` (a tool output), `usage` (ends one request).
+fn codex_script(steps: &[&str]) -> String {
+    let mut out = String::new();
+    let mut n = 0;
+    for step in steps {
+        let mut p = step.split(':');
+        let line = match (p.next().unwrap(), p.next(), p.next()) {
+            ("call", Some(name), Some(id)) => format!(
+                r#"{{"timestamp":"2026-01-02T10:01:00Z","type":"response_item","payload":{{"type":"function_call","name":"{name}","call_id":"{id}"}}}}"#
+            ),
+            ("out", Some(id), _) => format!(
+                r#"{{"timestamp":"2026-01-02T10:01:00Z","type":"response_item","payload":{{"type":"custom_tool_call_output","call_id":"{id}"}}}}"#
+            ),
+            (k @ ("fail" | "pass"), Some(id), _) => format!(
+                r#"{{"timestamp":"2026-01-02T10:01:01Z","type":"event_msg","payload":{{"type":"item_completed","item":{{"type":"CommandExecution","id":"{id}","exit_code":{}}}}}}}"#,
+                if k == "fail" { 1 } else { 0 }
+            ),
+            ("usage", ..) => {
+                n += 1;
+                format!(
+                    r#"{{"timestamp":"2026-01-02T10:01:02Z","type":"token_usage_record","payload":{{"response_id":"r{n}","usage":{{"input_tokens":1,"output_tokens":1}}}}}}"#
+                )
+            }
+            _ => panic!("bad step {step}"),
+        };
+        out += &line;
+        out.push('\n');
+    }
+    out
+}
+
+fn codex_loops(steps: &[&str]) -> bool {
+    codex::read_file(std::io::Cursor::new(codex_script(steps)), "x").0.looping
+}
+
+#[test]
+fn codex_any_successful_tool_output_ends_the_run() {
+    let fail = |i: &str| [format!("call:shell:s{i}"), format!("fail:s{i}"), format!("out:s{i}"), "usage".into()];
+    let mut steps: Vec<String> = [fail("1"), fail("2")].concat();
+    // A successful apply_patch output between the failures: no command, no failure under it.
+    steps.extend(["call:apply_patch:p1".into(), "out:p1".into(), "usage".into()]);
+    steps.extend(fail("3"));
+    let refs: Vec<&str> = steps.iter().map(String::as_str).collect();
+    assert!(!codex_loops(&refs));
+    // Without the apply_patch step the same three failures loop: the output of a failed call does not reset.
+    let steps: Vec<String> = [fail("1"), fail("2"), fail("3")].concat();
+    assert!(codex_loops(&steps.iter().map(String::as_str).collect::<Vec<_>>()));
+}
+
+#[test]
+fn codex_names_the_failed_call_by_call_id_not_the_newest_call() {
+    // Two calls per request; the first (shell) fails, the newest call is a different tool each time.
+    // By call_id: shell fails 3 times -> looping. By newest call: 3 different tools -> no loop.
+    let steps = [
+        "call:shell:a1",
+        "call:read_a:a2",
+        "fail:a1",
+        "usage",
+        "call:shell:b1",
+        "call:read_b:b2",
+        "fail:b1",
+        "usage",
+        "call:shell:c1",
+        "call:read_c:c2",
+        "fail:c1",
+        "usage",
+    ];
+    assert!(codex_loops(&steps));
+    // The second call fails: named by its id too.
+    let steps = [
+        "call:read_a:a1",
+        "call:shell:a2",
+        "fail:a2",
+        "usage",
+        "call:read_b:b1",
+        "call:shell:b2",
+        "fail:b2",
+        "usage",
+        "call:read_c:c1",
+        "call:shell:c2",
+        "fail:c2",
+        "usage",
+    ];
+    assert!(codex_loops(&steps));
+    // No id match: the newest call names the failure (the old rule), so 3 different tools do not loop.
+    let steps = [
+        "call:shell:a1",
+        "call:read_a:a2",
+        "fail:zz",
+        "usage",
+        "call:shell:b1",
+        "call:read_b:b2",
+        "fail:zz",
+        "usage",
+        "call:shell:c1",
+        "call:read_c:c2",
+        "fail:zz",
+        "usage",
+    ];
+    assert!(!codex_loops(&steps));
+}
+
 fn run(args: &[&str]) -> (Option<i32>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_loopview")).args(args).output().unwrap();
     (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())

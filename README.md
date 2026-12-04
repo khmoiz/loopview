@@ -300,6 +300,7 @@ It was built as the monitor for one system: my own agent loop.
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.
 - Session health matches agent processes by working folder, on macOS and Linux. On Windows it shows `no data`.
+- A run of failing test commands while you write tests can show `looping`. It clears on the next success.
 
 What it does not do:
 

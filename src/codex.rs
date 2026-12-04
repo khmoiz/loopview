@@ -1,6 +1,6 @@
 //! Reads Codex CLI transcripts (`<dir>/**/*.jsonl`, one session per file) into the shared session model.
 //! Read only. Keeps counts, token numbers and tool names; never prompt, code or command text.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,6 +14,8 @@ pub fn default_dir() -> PathBuf {
 
 /// `YYYY/MM/DD` is three levels; one more allows a little slack.
 const MAX_DEPTH: u32 = 4;
+/// Open tool calls kept per session to name a failed command by its call_id. Past this the map starts over.
+const OPEN_MAX: usize = 256;
 
 /// Collects `*.jsonl` files under `dir`. Symlinks are skipped, so a link cannot pull in files from outside.
 fn files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
@@ -56,8 +58,11 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
     // Tool calls and errors since the last usage record belong to the next request.
     let mut pending: (Vec<Arc<str>>, bool) = (Vec::new(), false);
     let mut streak = crate::claude::Streak::default();
-    // The name of the newest tool call: the command results below carry no tool name.
+    // The name of the newest tool call: the fallback when a command result matches no call_id.
     let mut last_tool: Arc<str> = Arc::from("?");
+    let mut last_id = String::new();
+    // Open calls: call_id to tool name and "a command under it failed". Small: cleared past OPEN_MAX.
+    let mut open: HashMap<String, (Arc<str>, bool)> = HashMap::new();
     let bad = for_each_object(r, |v| {
         let p = v.get("payload");
         let get = |k: &str| p.and_then(|p| p.get(k));
@@ -95,8 +100,19 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
                 s.tool_calls += 1;
                 *s.tools.entry(name.to_string()).or_default() += 1;
                 last_tool = Arc::from(name);
+                last_id = text("call_id").unwrap_or("").to_string();
+                if open.len() >= OPEN_MAX {
+                    open.clear();
+                }
+                open.insert(last_id.clone(), (last_tool.clone(), false));
                 if !pending.0.iter().any(|t| &**t == name) {
                     pending.0.push(last_tool.clone());
+                }
+            }
+            // A tool output carries no failure flag: it ends the run unless a command under that call failed.
+            "response_item" if text("type").is_some_and(|t| t.ends_with("_call_output")) => {
+                if let Some((_, false)) = text("call_id").and_then(|id| open.remove(id)) {
+                    streak.ok();
                 }
             }
             "event_msg" if text("type") == Some("item_completed") => {
@@ -106,8 +122,18 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
                 if is_cmd && code.is_some_and(|c| c != 0) {
                     s.tool_errors += 1;
                     pending.1 = true;
+                    // Name the call by its id; the newest call only when no id matches.
+                    let id = item.and_then(|i| i.get("id")).and_then(Value::as_str).filter(|id| open.contains_key(*id));
+                    let id = id.map_or_else(|| last_id.clone(), str::to_string);
+                    let name = match open.get_mut(&id) {
+                        Some((n, failed)) => {
+                            *failed = true;
+                            n.clone()
+                        }
+                        None => last_tool.clone(),
+                    };
                     // The request this call belongs to is pushed at the next usage record.
-                    streak.fail(&last_tool, Some(s.requests.len()));
+                    streak.fail(&name, Some(s.requests.len()));
                 } else if is_cmd && code.is_some() {
                     streak.ok();
                 }

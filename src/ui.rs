@@ -1517,7 +1517,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     let title = format!("Session {} requests (Bksp back)", s.id.chars().take(8).collect::<String>());
     let body = section(f, area, &title, t);
     // Five fixed columns and five gaps; the tools column gets the rest.
-    let tools_w = (body.width as usize).saturating_sub(8 + 13 + 8 + 7 + 3 + 5).max(8);
+    let tools_w = (body.width as usize).saturating_sub(8 + 13 + 8 + 7 + 7 + 5).max(8);
     let rows = s
         .requests
         .iter()
@@ -1530,9 +1530,11 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
                     clip(short_claude(r.model.as_deref()), 13),
                     count(Some(r.prompt)),
                     count(Some(r.output)),
-                    match (r.repeat, r.error) {
-                        (true, _) => "rep",
-                        (_, true) => "err",
+                    // `rep` adds to `err`, never hides it: a loop row is still a failed request.
+                    match (r.error, r.repeat) {
+                        (true, true) => "err rep",
+                        (false, true) => "rep",
+                        (true, false) => "err",
                         _ => "-",
                     }
                     .to_string(),
@@ -1547,7 +1549,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
         Constraint::Length(13),
         Constraint::Length(8),
         Constraint::Length(7),
-        Constraint::Length(3),
+        Constraint::Length(7),
         Constraint::Min(8),
     ];
     let head = ["Time", "Model", "Prompt", "Output", "Err", "Tools"];
@@ -3312,6 +3314,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "1 to 9, 0          jump to a page",
         "S                  Sessions (with --claude-code)",
         "Health  looping · alive · stalled >10m · gone · - old",
+        "Err     err failed · rep failed in the loop",
         "Up / Down, j / k   move the selection",
         "Enter              open the selected row",
         "Backspace          clear filter, else go back",
