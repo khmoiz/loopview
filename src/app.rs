@@ -9,8 +9,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::actions::{self, Decision, Job, Load, Pending};
 use crate::data::{self, Card, CardState, Flow, FlowCard, Metrics, Queue};
 
-/// Number of tabs. Keys 1 to 9 and 0 jump to them.
-pub const PAGES: usize = 10;
+/// Number of tabs. Keys 1 to 9 and 0 jump to them; S jumps to Sessions, shown only with transcript data.
+pub const PAGES: usize = 11;
 
 /// Seconds the footer shows "reloaded HH:MM:SS" after a reload.
 pub const RELOAD_SHOWN_SECS: i64 = 3;
@@ -30,6 +30,7 @@ pub enum Page {
     Applications,
     Models,
     Queue,
+    Sessions,
 }
 
 impl Page {
@@ -44,6 +45,7 @@ impl Page {
         Page::Applications,
         Page::Models,
         Page::Queue,
+        Page::Sessions,
     ];
 
     pub fn index(self) -> usize {
@@ -62,6 +64,7 @@ impl Page {
             Page::Applications => "8 Apps",
             Page::Models => "9 Models",
             Page::Queue => "0 Queue",
+            Page::Sessions => "S Sessions",
         }
     }
 }
@@ -218,11 +221,22 @@ impl App {
         opts[self.group_idx % opts.len()].clone()
     }
 
+    /// The tabs shown: Sessions only when transcripts were read.
+    pub fn pages(&self) -> Vec<Page> {
+        Page::ALL.into_iter().filter(|p| *p != Page::Sessions || !self.metrics.sessions.is_empty()).collect()
+    }
+
     /// Reads the metrics file. A failed read keeps the last good metrics and logs the error (not shown on the screen).
+    /// An empty path is ingest-only (`--claude-code` alone): there is no file to read.
     fn read_metrics(&mut self) -> bool {
+        if self.path.as_os_str().is_empty() {
+            return false;
+        }
         self.seen_metrics = data::mtime(&self.path);
         match data::load(&self.path) {
-            Ok(m) => {
+            Ok(mut m) => {
+                // shortcut: transcripts are read once at start, not on reload; re-read them on reload when asked.
+                m.sessions = std::mem::take(&mut self.metrics.sessions);
                 self.metrics = m;
                 true
             }
@@ -647,13 +661,18 @@ impl App {
             KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = !self.show_help,
             _ if self.show_help => {}
-            KeyCode::Tab => self.set_page(Page::ALL[(self.page.index() + 1) % PAGES]),
-            KeyCode::BackTab => self.set_page(Page::ALL[(self.page.index() + PAGES - 1) % PAGES]),
+            KeyCode::Tab | KeyCode::BackTab => {
+                let pages = self.pages();
+                let i = pages.iter().position(|p| *p == self.page).unwrap_or(0);
+                let step = if key.code == KeyCode::Tab { 1 } else { pages.len() - 1 };
+                self.set_page(pages[(i + step) % pages.len()]);
+            }
             KeyCode::Char(c @ '1'..='9') => {
                 let i = c as usize - '1' as usize;
                 self.set_page(Page::ALL[i]);
             }
             KeyCode::Char('0') => self.set_page(Page::Queue),
+            KeyCode::Char('S') if !self.metrics.sessions.is_empty() => self.set_page(Page::Sessions),
             KeyCode::Char(c @ ('n' | 'N' | 'R' | 'X')) if matches!(self.page, Page::Flow | Page::Cards) => {
                 self.start_action(c);
             }

@@ -6,9 +6,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use clap::error::ErrorKind;
 use clap::Parser;
 use loopview::actions;
-use loopview::app::App;
+use loopview::app::{self, App};
 use loopview::banner;
 use loopview::check;
+use loopview::claude;
 use loopview::theme::Theme;
 use loopview::{data, plain, ui};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
@@ -50,6 +51,9 @@ struct Cli {
     /// Check the three data files; print each problem. Exit 1 on an error. Never writes your files.
     #[arg(long)]
     check: bool,
+    /// Read Claude Code transcripts in DIR (default ~/.claude/projects). Alone: no metrics file. --file wins.
+    #[arg(long, value_name = "DIR", num_args = 0..=1, conflicts_with = "demo")]
+    claude_code: Option<Option<PathBuf>>,
 }
 
 /// The demo files. Their `generated` time is a placeholder that the write replaces with the current time.
@@ -163,17 +167,35 @@ fn view(cli: &Cli) -> ExitCode {
         eprintln!("loopview: --board takes letters, digits, '-' and '_' only: {}", cli.board);
         return ExitCode::from(2);
     }
+    let ingest = cli.claude_code.as_ref().map(|d| claude::read_dir(&d.clone().unwrap_or_else(claude::default_dir)));
+    let ingest_only = ingest.is_some() && cli.file.is_none();
     if cli.check {
+        if let Some(i) = &ingest {
+            println!(
+                "claude-code: {} files, {} sessions, {} malformed lines skipped",
+                i.files,
+                i.sessions.len(),
+                i.malformed
+            );
+            if ingest_only {
+                return ExitCode::SUCCESS;
+            }
+        }
         return check::run(cli.file.clone(), cli.flow.clone(), cli.queue.clone(), &cli.board, now_epoch());
     }
-    let file = cli.file.clone().unwrap_or_else(data::default_file);
-    let metrics = match data::load(&file) {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("loopview: {e}");
-            return ExitCode::from(1);
+    let (file, mut metrics) = if ingest_only {
+        (PathBuf::new(), data::empty())
+    } else {
+        let file = cli.file.clone().unwrap_or_else(data::default_file);
+        match data::load(&file) {
+            Ok(m) => (file, m),
+            Err(e) => {
+                eprintln!("loopview: {e}");
+                return ExitCode::from(1);
+            }
         }
     };
+    metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
     let now = now_epoch();
     if cli.json {
         let mut app = App::new(metrics, file, cli.board.clone(), now);
@@ -203,6 +225,9 @@ fn view(cli: &Cli) -> ExitCode {
     let theme = Theme::from_env();
     let mut app = App::new(metrics, file, cli.board.clone(), now);
     app.text = cli.filter.clone().unwrap_or_default();
+    if ingest_only && !app.metrics.sessions.is_empty() {
+        app.page = app::Page::Sessions;
+    }
     // Actions are opt-in: only the user's config file turns them on. Read here, not in App::new.
     app.actions = actions::load(&actions::config_path());
     if let Some(flow) = cli.flow.clone() {
