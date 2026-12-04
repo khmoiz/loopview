@@ -256,6 +256,10 @@ struct FileState {
     len: u64,
     mtime: Option<std::time::SystemTime>,
     off: u64,
+    /// File identity (device, inode) on unix: a replaced file reads again from 0.
+    id: Option<(u64, u64)>,
+    /// The last bytes (up to `EDGE`) before `off`: they must still match before a read resumes there.
+    edge: Vec<u8>,
     bad: u64,
     acc: BTreeMap<String, Acc>,
     /// `acc` and the bad count after the bytes past `off` too, when the file does not end with a newline.
@@ -339,12 +343,32 @@ fn last_line_end(file: &mut std::fs::File, from: u64, to: u64) -> std::io::Resul
     Ok(from)
 }
 
-/// True when byte `off - 1` is a newline (or `off` is 0): a saved offset still sits at a line end.
-fn at_line_end(file: &mut std::fs::File, off: u64) -> bool {
+/// Bytes kept before a saved offset to see that the file was not rewritten in place.
+const EDGE: u64 = 64;
+
+/// The up to `EDGE` bytes before `off`. Empty on a read error (then the compare fails and the file reads from 0).
+fn edge(file: &mut std::fs::File, off: u64) -> Vec<u8> {
     use std::io::Seek;
-    let mut b = [0u8];
-    off == 0
-        || (file.seek(std::io::SeekFrom::Start(off - 1)).is_ok() && file.read_exact(&mut b).is_ok() && b[0] == b'\n')
+    let from = off.saturating_sub(EDGE);
+    let mut b = vec![0u8; (off - from) as usize];
+    match file.seek(std::io::SeekFrom::Start(from)).and_then(|_| file.read_exact(&mut b)) {
+        Ok(()) => b,
+        Err(_) => Vec::new(),
+    }
+}
+
+/// (device, inode) of a file on unix; None elsewhere.
+pub(crate) fn file_id(m: &std::fs::Metadata) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((m.dev(), m.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = m;
+        None
+    }
 }
 
 impl Cache {
@@ -355,16 +379,28 @@ impl Cache {
         for (path, parent) in list_files(dir) {
             let Ok(mut file) = std::fs::File::open(&path) else { continue };
             out.files += 1;
-            let (len, mtime) = file.metadata().map_or((0, None), |m| (m.len(), m.modified().ok()));
-            let old = self.files.remove(&path).filter(|f| f.parent == parent);
+            let meta = file.metadata().ok();
+            let (len, mtime) = meta.as_ref().map_or((0, None), |m| (m.len(), m.modified().ok()));
+            let id = meta.as_ref().and_then(file_id);
+            let old = self.files.remove(&path).filter(|f| f.parent == parent && f.id == id);
             let mut st = match old {
                 Some(f) if f.len == len && f.mtime == mtime => {
                     seen.insert(path, f);
                     continue;
                 }
-                // Append only: keep what was read when the file grew and the saved offset is still a line end.
-                Some(f) if len >= f.off && mtime >= f.mtime && at_line_end(&mut file, f.off) => f,
-                _ => FileState { parent, len: 0, mtime: None, off: 0, bad: 0, acc: BTreeMap::new(), tail: None },
+                // Append only: keep what was read when the file grew and the bytes before the offset did not change.
+                Some(f) if len >= f.off && mtime >= f.mtime && edge(&mut file, f.off) == f.edge => f,
+                _ => FileState {
+                    parent,
+                    len: 0,
+                    mtime: None,
+                    off: 0,
+                    id,
+                    edge: Vec::new(),
+                    bad: 0,
+                    acc: BTreeMap::new(),
+                    tail: None,
+                },
             };
             // Only whole lines move the offset: the last line may still be in the middle of a write.
             let end = last_line_end(&mut file, st.off, len).unwrap_or(st.off);
@@ -374,6 +410,9 @@ impl Cache {
                 let bad = read_range(&mut file, &path, st.parent.as_ref(), end, len, &mut acc);
                 (acc, st.bad + bad)
             });
+            if end != st.off {
+                st.edge = edge(&mut file, end);
+            }
             (st.off, st.len, st.mtime) = (end, len, mtime);
             seen.insert(path, st);
         }

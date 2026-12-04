@@ -52,7 +52,8 @@ pub struct Cache {
     files: std::collections::BTreeMap<PathBuf, FileState>,
 }
 
-type FileState = (u64, Option<std::time::SystemTime>, Session, u64, Option<RateLimits>);
+/// (size, mtime, file identity, session, bad lines, rate limits).
+type FileState = (u64, Option<std::time::SystemTime>, Option<(u64, u64)>, Session, u64, Option<RateLimits>);
 
 impl Cache {
     /// Parses the files that changed under `dir` since the last call; same result as a full `read_dir`.
@@ -67,19 +68,22 @@ impl Cache {
         for path in paths {
             let Ok(file) = std::fs::File::open(&path) else { continue };
             out.files += 1;
-            let (len, mtime) = file.metadata().map_or((0, None), |m| (m.len(), m.modified().ok()));
+            let meta = file.metadata().ok();
+            let (len, mtime) = meta.as_ref().map_or((0, None), |m| (m.len(), m.modified().ok()));
+            let id = meta.as_ref().and_then(crate::claude::file_id);
             let st = match self.files.remove(&path) {
-                Some(f) if f.0 == len && f.1 == mtime => f,
+                // A replaced file (new inode) parses again even with the same size and mtime.
+                Some(f) if f.0 == len && f.1 == mtime && f.2 == id => f,
                 _ => {
                     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                     let (s, bad, rate) = parse_file(std::io::BufReader::new(file.take(len)), &stem);
-                    (len, mtime, s, bad, rate)
+                    (len, mtime, id, s, bad, rate)
                 }
             };
             seen.insert(path, st);
         }
         self.files = seen;
-        for (_, _, s, bad, rate) in self.files.values() {
+        for (_, _, _, s, bad, rate) in self.files.values() {
             out.malformed += bad;
             if let Some(r) = rate {
                 if newest.is_none_or(|n| n.time <= r.time) {

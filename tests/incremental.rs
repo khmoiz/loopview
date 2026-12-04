@@ -131,3 +131,80 @@ fn codex_refresh_matches_full_read_after_each_change() {
     same("removed file");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Refresh, check it equals a fresh read, and return the one session's (turns, tool counts).
+#[track_caller]
+fn counts(cache: &mut claude::Cache, dir: &Path) -> (u64, Vec<(String, u64)>) {
+    let i = cache.refresh(dir);
+    assert_eq!(i, claude::read_dir(dir));
+    assert_eq!(i.sessions.len(), 1);
+    let s = &i.sessions[0];
+    (s.turns, s.tools.iter().map(|(k, v)| (k.clone(), *v)).collect())
+}
+
+fn tools(list: &[(&str, u64)]) -> Vec<(String, u64)> {
+    list.iter().map(|(k, v)| (k.to_string(), *v)).collect()
+}
+
+#[test]
+fn rewritten_or_replaced_file_reads_again_from_zero() {
+    let dir = std::env::temp_dir().join(format!("loopview-incr-replace-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("proj")).unwrap();
+    let path = dir.join("proj/s1.jsonl");
+    // Every line has the same length: rec() pads nothing, so the ids and tool names keep one width.
+    let line = |req: &str, tool: &str| format!("{}\n", rec("s1", req, &format!("t{req}"), tool, 1));
+    fs::write(&path, line("rq-1", "Bash") + &line("rq-2", "Bash")).unwrap();
+    let mut cache = claude::Cache::default();
+    assert_eq!(counts(&mut cache, &dir), (2, tools(&[("Bash", 2)])));
+
+    // In place, bigger, other early lines: the bytes before the saved offset differ.
+    fs::write(&path, line("rq-x", "Read") + &line("rq-y", "Read") + &line("rq-z", "Read")).unwrap();
+    assert_eq!(counts(&mut cache, &dir), (3, tools(&[("Read", 3)])));
+
+    // Replaced by a new file (new inode), bigger, first line other, the bytes before the old offset the same.
+    let new = dir.join("s1.new");
+    fs::write(&new, line("rq-a", "Edit") + &line("rq-y", "Read") + &line("rq-z", "Read") + &line("rq-w", "Edit"))
+        .unwrap();
+    fs::rename(&new, &path).unwrap();
+    #[cfg(unix)]
+    assert_eq!(counts(&mut cache, &dir), (4, tools(&[("Edit", 2), ("Read", 2)])));
+    #[cfg(not(unix))]
+    let _ = cache.refresh(&dir);
+
+    // In place, bigger, first line other, the bytes before the offset the same, mtime set back: read from 0.
+    let old = fs::metadata(&path).unwrap().modified().unwrap() - std::time::Duration::from_secs(3600);
+    fs::write(
+        &path,
+        line("rq-b", "Grep")
+            + &line("rq-y", "Read")
+            + &line("rq-z", "Read")
+            + &line("rq-w", "Edit")
+            + &line("rq-v", "Grep"),
+    )
+    .unwrap();
+    fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+    assert_eq!(counts(&mut cache, &dir), (5, tools(&[("Edit", 1), ("Grep", 2), ("Read", 2)])));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_file_replaced_with_same_size_and_mtime_parses_again() {
+    let dir = copy_fixture("codex", "codex-replace");
+    let path = dir.join("2026/01/02/rollout-base.jsonl");
+    let mut cache = codex::Cache::default();
+    let shell = |i: &claude::Ingest| i.sessions.iter().map(|s| s.tools.get("shell").copied().unwrap_or(0)).sum::<u64>();
+    assert_eq!(shell(&cache.refresh(&dir)), 2);
+    // Same bytes count, one tool renamed, same mtime, new inode.
+    let text = fs::read_to_string(&path).unwrap().replace("\"name\": \"shell\"", "\"name\": \"shelx\"");
+    let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+    let new = dir.join("base.new");
+    fs::write(&new, &text).unwrap();
+    fs::File::options().write(true).open(&new).unwrap().set_modified(mtime).unwrap();
+    fs::rename(&new, &path).unwrap();
+    let i = cache.refresh(&dir);
+    assert_eq!(i, codex::read_dir(&dir));
+    assert_eq!(shell(&i), 0);
+    let _ = fs::remove_dir_all(&dir);
+}
