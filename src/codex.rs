@@ -58,20 +58,33 @@ type FileState = (u64, Option<std::time::SystemTime>, Option<(u64, u64)>, Sessio
 impl Cache {
     /// Parses the files that changed under `dir` since the last call; same result as a full `read_dir`.
     pub fn refresh(&mut self, dir: &Path) -> Ingest {
+        self.refresh_with(dir, crate::par::threads())
+    }
+
+    /// `refresh` on at most `threads` threads. Tests use it to compare 1 thread with N.
+    #[doc(hidden)]
+    pub fn refresh_with(&mut self, dir: &Path, threads: usize) -> Ingest {
         let mut paths = Vec::new();
         files(dir, 0, &mut paths);
         paths.sort();
         let mut out = Ingest::default();
         // The newest rate-limit snapshot over all files: one per source.
         let mut newest: Option<&RateLimits> = None;
-        let mut seen = std::collections::BTreeMap::new();
-        for path in paths {
-            let Ok(file) = std::fs::File::open(&path) else { continue };
-            out.files += 1;
+        // Per-file parse on a few threads: old state in, new state out, no shared state touched (see `par`).
+        // Work across files (the newest rate limits) runs after the merge.
+        let jobs: Vec<_> = paths
+            .into_iter()
+            .map(|p| {
+                let old = self.files.remove(&p);
+                (p, old)
+            })
+            .collect();
+        let done = crate::par::par_map(jobs, threads, |(path, old)| {
+            let Ok(file) = std::fs::File::open(&path) else { return None };
             let meta = file.metadata().ok();
             let (len, mtime) = meta.as_ref().map_or((0, None), |m| (m.len(), m.modified().ok()));
             let id = meta.as_ref().and_then(crate::claude::file_id);
-            let st = match self.files.remove(&path) {
+            let st = match old {
                 // A replaced file (new inode) parses again even with the same size and mtime.
                 Some(f) if f.0 == len && f.1 == mtime && f.2 == id => f,
                 _ => {
@@ -80,8 +93,10 @@ impl Cache {
                     (len, mtime, id, s, bad, rate)
                 }
             };
-            seen.insert(path, st);
-        }
+            Some((path, st))
+        });
+        let seen: std::collections::BTreeMap<_, _> = done.into_iter().flatten().collect();
+        out.files = seen.len() as u64;
         self.files = seen;
         for (_, _, _, s, bad, rate) in self.files.values() {
             out.malformed += bad;
