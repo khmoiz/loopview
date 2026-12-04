@@ -49,6 +49,8 @@ Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, 
 
 Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` (default `~/.claude/projects`). Alone, it reads no metrics file. The `S` key opens the Sessions page: turns, tool calls, tool errors and peak prompt per session. It shows tool names only, never prompt or tool text. With `--file`, the metrics file wins on a conflict. `--check` prints the count of malformed lines.
 
+Codex CLI transcripts: `loopview --codex [DIR]` reads `DIR/**/*.jsonl` (default `~/.codex/sessions`) the same way. Prompt tokens are `input_tokens`, which already holds cached input. Give both flags to read both sources. A process named `codex` counts as an agent for session health.
+
 No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits. `loopview --demo --json` prints the flow data as one JSON object.
 
 CI runs on Linux for every change. Pull requests into `release/*` and tags `v*` also build on macOS and Windows.
@@ -256,7 +258,7 @@ It was built as the monitor for one system: my own agent loop.
 
 What it does not do:
 
-- **It does not find your agents by itself.** It reads no Claude Code or Codex transcripts. If your loop does not write the three files, loopview shows nothing.
+- **It does not find your agents by itself.** It reads Claude Code and Codex transcripts only with `--claude-code` or `--codex`. If your loop does not write the three files, loopview shows nothing.
 - **It cannot act.** You can see that a card is stuck and what the next step is, but you retry or stop it in another terminal.
 - **No chat.** You cannot talk to an agent or the orchestrator from it.
 - **No process data.** No CPU, memory, child processes or leftover MCP servers.
@@ -279,7 +281,7 @@ loopview covers a different question. It shows work items as they go through a r
 ## Future work
 
 - Stop signals from Claude Code and Codex hooks, shown when the hook is installed.
-- Reading Claude Code and Codex transcripts directly, with a price table and context window use.
+- A price table and context window use for the transcripts it reads.
 - Chat with an agent or the orchestrator is out of scope for now.
 - A written, versioned schema for the three files, and one `--root <dir>` flag in place of three paths.
 - Hide a page when the data has no section for it, so the two project-specific pages leave the tab bar.

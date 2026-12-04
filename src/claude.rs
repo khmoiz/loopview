@@ -11,6 +11,8 @@ use serde_json::Value;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Session {
     pub id: String,
+    /// The agent that wrote the transcript.
+    pub source: Source,
     /// The last model seen in the session.
     pub model: Option<String>,
     /// Model responses: one per requestId (else message.id), so a response split over records counts once.
@@ -33,6 +35,14 @@ pub struct Session {
     pub requests: Vec<Request>,
 }
 
+/// The agent that wrote a transcript.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    #[default]
+    Claude,
+    Codex,
+}
+
 /// One model request. Names and numbers only.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Request {
@@ -40,7 +50,7 @@ pub struct Request {
     pub time: Option<i64>,
     /// Shared with the other requests of the same model, so 959 sessions stay small.
     pub model: Option<Arc<str>>,
-    /// Input plus cache read plus cache write.
+    /// Claude: input plus cache read plus cache write. Codex: `input_tokens`, which already holds cached input.
     pub prompt: u64,
     pub output: u64,
     /// Tool names in call order, each once.
@@ -108,8 +118,14 @@ pub fn read_dir(dir: &Path) -> Ingest {
     out
 }
 
-/// Reads one transcript. Returns the count of malformed lines. An I/O error ends this file and counts once.
-fn read_lines(mut r: impl BufRead, stem: &str, project: Option<&str>, acc: &mut BTreeMap<String, Acc>) -> u64 {
+/// Reads one transcript. Returns the count of malformed lines.
+fn read_lines(r: impl BufRead, stem: &str, project: Option<&str>, acc: &mut BTreeMap<String, Acc>) -> u64 {
+    for_each_object(r, |v| read_record(&v, stem, project, acc))
+}
+
+/// Calls `f` with each line that is a JSON object. Returns the count of malformed lines.
+/// An I/O error ends the input and counts once.
+pub(crate) fn for_each_object(mut r: impl BufRead, mut f: impl FnMut(Value)) -> u64 {
     let mut bad = 0;
     let mut line = Vec::new();
     loop {
@@ -133,94 +149,93 @@ fn read_lines(mut r: impl BufRead, stem: &str, project: Option<&str>, acc: &mut 
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        let Some(v) = serde_json::from_slice::<Value>(&line).ok().filter(Value::is_object) else {
-            bad += 1;
-            continue;
-        };
-        let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
-        if !matches!(kind, "user" | "assistant" | "system") {
-            continue;
-        }
-        let msg = v.get("message");
-        let model = msg.and_then(|m| m.get("model")).and_then(Value::as_str);
-        if model == Some("<synthetic>") {
-            continue;
-        }
-        let id = v.get("sessionId").and_then(Value::as_str).unwrap_or(stem).to_string();
-        let a = acc.entry(id.clone()).or_default();
-        a.s.id = id;
-        match v.get("cwd").and_then(Value::as_str) {
-            Some(c) => a.s.cwd = Some(c.to_string()),
-            None if a.s.cwd.is_none() => a.s.cwd = project.map(str::to_string),
-            None => {}
-        }
-        let time = v.get("timestamp").and_then(Value::as_str).and_then(crate::data::parse_iso);
-        if let Some(t) = time {
-            a.s.last_record = a.s.last_record.max(Some(t));
-        }
-        // Assistant records belong to one request; user records carry tool results only.
-        let ri = (kind == "assistant").then(|| {
-            let key = v
-                .get("requestId")
-                .and_then(Value::as_str)
-                .or_else(|| msg.and_then(|m| m.get("id")).and_then(Value::as_str))
-                .map_or_else(|| format!("line-{}", a.usage.len()), str::to_string);
-            let n = a.s.requests.len();
-            let i = *a.req.entry(key.clone()).or_insert(n);
-            if i == n {
-                let model = model.map(|m| match a.s.requests.last().and_then(|r| r.model.clone()) {
-                    Some(last) if &*last == m => last,
-                    _ => Arc::from(m),
-                });
-                a.s.requests.push(Request { time, model, ..Default::default() });
-            }
-            (key, i)
-        });
-        let blocks = msg.and_then(|m| m.get("content")).and_then(Value::as_array).into_iter().flatten();
-        for b in blocks {
-            match b.get("type").and_then(Value::as_str) {
-                Some("tool_use") => {
-                    a.s.tool_calls += 1;
-                    let name = b.get("name").and_then(Value::as_str).unwrap_or("?");
-                    *a.s.tools.entry(name.to_string()).or_default() += 1;
-                    if let Some((_, i)) = &ri {
-                        let r = &mut a.s.requests[*i];
-                        if !r.tools.iter().any(|t| &**t == name) {
-                            r.tools.push(Arc::from(name));
-                        }
-                        if let Some(id) = b.get("id").and_then(Value::as_str) {
-                            a.tool_req.insert(id.to_string(), *i);
-                        }
-                    }
-                }
-                Some("tool_result") if b.get("is_error").and_then(Value::as_bool) == Some(true) => {
-                    a.s.tool_errors += 1;
-                    let id = b.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
-                    if let Some(&i) = a.tool_req.get(id) {
-                        a.s.requests[i].error = true;
-                    }
-                }
-                _ => {}
-            }
-        }
-        let Some((key, _)) = ri else { continue };
-        if let Some(m) = model {
-            a.s.model = Some(m.to_string());
-        }
-        let u = msg.and_then(|m| m.get("usage"));
-        let get = |k: &str| u.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
-        let now = [
-            get("input_tokens"),
-            get("cache_read_input_tokens"),
-            get("cache_creation_input_tokens"),
-            get("output_tokens"),
-        ];
-        let seen = a.usage.entry(key).or_default();
-        for (s, n) in seen.iter_mut().zip(now) {
-            *s = (*s).max(n);
+        match serde_json::from_slice::<Value>(&line).ok().filter(Value::is_object) {
+            Some(v) => f(v),
+            None => bad += 1,
         }
     }
     bad
+}
+
+fn read_record(v: &Value, stem: &str, project: Option<&str>, acc: &mut BTreeMap<String, Acc>) {
+    let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+    if !matches!(kind, "user" | "assistant" | "system") {
+        return;
+    }
+    let msg = v.get("message");
+    let model = msg.and_then(|m| m.get("model")).and_then(Value::as_str);
+    if model == Some("<synthetic>") {
+        return;
+    }
+    let id = v.get("sessionId").and_then(Value::as_str).unwrap_or(stem).to_string();
+    let a = acc.entry(id.clone()).or_default();
+    a.s.id = id;
+    match v.get("cwd").and_then(Value::as_str) {
+        Some(c) => a.s.cwd = Some(c.to_string()),
+        None if a.s.cwd.is_none() => a.s.cwd = project.map(str::to_string),
+        None => {}
+    }
+    let time = v.get("timestamp").and_then(Value::as_str).and_then(crate::data::parse_iso);
+    if let Some(t) = time {
+        a.s.last_record = a.s.last_record.max(Some(t));
+    }
+    // Assistant records belong to one request; user records carry tool results only.
+    let ri = (kind == "assistant").then(|| {
+        let key = v
+            .get("requestId")
+            .and_then(Value::as_str)
+            .or_else(|| msg.and_then(|m| m.get("id")).and_then(Value::as_str))
+            .map_or_else(|| format!("line-{}", a.usage.len()), str::to_string);
+        let n = a.s.requests.len();
+        let i = *a.req.entry(key.clone()).or_insert(n);
+        if i == n {
+            let model = model.map(|m| match a.s.requests.last().and_then(|r| r.model.clone()) {
+                Some(last) if &*last == m => last,
+                _ => Arc::from(m),
+            });
+            a.s.requests.push(Request { time, model, ..Default::default() });
+        }
+        (key, i)
+    });
+    let blocks = msg.and_then(|m| m.get("content")).and_then(Value::as_array).into_iter().flatten();
+    for b in blocks {
+        match b.get("type").and_then(Value::as_str) {
+            Some("tool_use") => {
+                a.s.tool_calls += 1;
+                let name = b.get("name").and_then(Value::as_str).unwrap_or("?");
+                *a.s.tools.entry(name.to_string()).or_default() += 1;
+                if let Some((_, i)) = &ri {
+                    let r = &mut a.s.requests[*i];
+                    if !r.tools.iter().any(|t| &**t == name) {
+                        r.tools.push(Arc::from(name));
+                    }
+                    if let Some(id) = b.get("id").and_then(Value::as_str) {
+                        a.tool_req.insert(id.to_string(), *i);
+                    }
+                }
+            }
+            Some("tool_result") if b.get("is_error").and_then(Value::as_bool) == Some(true) => {
+                a.s.tool_errors += 1;
+                let id = b.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
+                if let Some(&i) = a.tool_req.get(id) {
+                    a.s.requests[i].error = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some((key, _)) = ri else { return };
+    if let Some(m) = model {
+        a.s.model = Some(m.to_string());
+    }
+    let u = msg.and_then(|m| m.get("usage"));
+    let get = |k: &str| u.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
+    let now =
+        [get("input_tokens"), get("cache_read_input_tokens"), get("cache_creation_input_tokens"), get("output_tokens")];
+    let seen = a.usage.entry(key).or_default();
+    for (s, n) in seen.iter_mut().zip(now) {
+        *s = (*s).max(n);
+    }
 }
 
 /// The local UTC offset in seconds, from `date +%z`. 0 (UTC) when `date` is missing.

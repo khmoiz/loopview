@@ -4,6 +4,7 @@ pub mod app;
 pub mod banner;
 pub mod check;
 pub mod claude;
+pub mod codex;
 pub mod data;
 pub mod plain;
 pub mod procs;

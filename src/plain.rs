@@ -126,12 +126,17 @@ pub fn queue_lines(q: &Queue) -> Vec<String> {
     out
 }
 
-/// The Claude Code sessions, one line each, for --plain. Empty without transcripts. Counts and names only.
+/// The agent sessions, one line each, for --plain. Empty without transcripts. Counts and names only.
 pub fn sessions(list: &[Session]) -> String {
     if list.is_empty() {
         return String::new();
     }
-    let mut out = format!("Claude Code sessions: {}\n", list.len());
+    let codex = list.iter().filter(|s| s.source == crate::claude::Source::Codex).count();
+    let mut out = match codex {
+        0 => format!("Claude Code sessions: {}\n", list.len()),
+        n if n == list.len() => format!("Codex sessions: {n}\n"),
+        n => format!("Sessions: {} (Claude Code {}, Codex {n})\n", list.len(), list.len() - n),
+    };
     for s in list {
         let model = field(s.model.as_deref().unwrap_or("?"));
         out += &format!(
