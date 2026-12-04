@@ -1558,8 +1558,8 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if m.sessions.is_empty() {
         return no_data(f, area, "No data. Run with --claude-code [DIR].", t);
     }
-    // The title with a sort suffix is 82 columns, wider than an 80-column screen: the footer status shows the sort.
-    let body = section(f, area, "Agent sessions (turns, tool calls, tool errors, peak prompt)", t);
+    // The headers name the columns, so the title shows only the active sort.
+    let body = section(f, area, &format!("Agent sessions (sort: {})", app.session_sort.label()), t);
     // The seven fixed columns (57) and their seven gaps take the rest of the row; the tools column gets what is left.
     let tools_w = (body.width as usize).saturating_sub(57 + 7).max(8);
     let rows = app

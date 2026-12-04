@@ -2033,7 +2033,10 @@ fn sessions_s_cycles_sort_orders_and_wraps() {
     assert_eq!(order(&app), newest);
     app.handle_key(key('s'));
     assert_eq!(order(&app), vec!["b0000334", "a0000319", "d0000001", "c00000ba"], "peak prompt, largest first");
-    assert_eq!(app.status.as_deref(), Some("sort: peak prompt"));
+    let text = screen_text(&app, 80, 24);
+    assert!(text.contains("Agent sessions (sort: peak prompt)"), "title lacks the sort");
+    let foot: String = text.chars().skip(text.chars().count() - 80).collect();
+    assert!(!foot.contains("sort:"), "footer shows sort: {foot:?}");
     app.handle_key(key('s'));
     assert_eq!(order(&app), vec!["a0000319", "b0000334", "d0000001", "c00000ba"], "tool errors, most first");
     app.handle_key(key('s'));

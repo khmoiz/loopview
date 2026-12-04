@@ -757,9 +757,9 @@ impl App {
                     Some(format!("sort: {}", if self.sort == Sort::Worst { "worst state" } else { "card id" }));
             }
             KeyCode::Char('s') if self.page == Page::Sessions && self.session.is_none() => {
+                // The sort shows in the Sessions title, not the footer: a footer status cut at 80 columns hid it.
                 self.session_sort = self.session_sort.next();
                 self.sel[Page::Sessions.index()] = 0;
-                self.status = Some(format!("sort: {}", self.session_sort.label()));
             }
             KeyCode::Char('f') if self.page == Page::Cards => {
                 self.filter_idx = (self.filter_idx + 1) % self.filter_options().len();
