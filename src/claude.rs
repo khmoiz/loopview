@@ -88,7 +88,7 @@ pub struct Request {
 pub const LOOP_THRESHOLD: u32 = 3;
 
 /// The current run of failed calls of one tool, while reading. Any successful result ends it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Streak {
     tool: Option<Arc<str>>,
     count: u32,
@@ -216,7 +216,7 @@ pub fn default_dir() -> PathBuf {
 }
 
 /// Per-session state while reading: usage per request key, max of each field over the request's records.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Acc {
     s: Session,
     usage: HashMap<String, [u64; 4]>,
@@ -235,8 +235,41 @@ const MAX_LINE: u64 = 16 << 20;
 /// A missing or unreadable dir gives an empty result, never an error.
 /// Symlinks are skipped, so a link cannot pull in files from outside the transcript dir.
 pub fn read_dir(dir: &Path) -> Ingest {
-    let mut acc: BTreeMap<String, Acc> = BTreeMap::new();
-    let mut out = Ingest::default();
+    Cache::default().refresh(dir)
+}
+
+/// Parse state per transcript file, kept between reads by `--watch` and `--mcp`.
+/// A file that only grew is read from its saved offset; any other change reads it again from 0.
+#[derive(Default)]
+pub struct Cache {
+    files: BTreeMap<PathBuf, FileState>,
+    /// Sessions whose records sit in more than one file, read again together in file order (see `refresh`).
+    shared: Option<(Vec<FileKey>, BTreeMap<String, Acc>)>,
+}
+
+/// A file as last read: path, size, mtime.
+type FileKey = (PathBuf, u64, Option<std::time::SystemTime>);
+
+/// One file: its own sessions, read up to the last newline (`off`), plus a view with the partial last line.
+struct FileState {
+    parent: Option<String>,
+    len: u64,
+    mtime: Option<std::time::SystemTime>,
+    off: u64,
+    bad: u64,
+    acc: BTreeMap<String, Acc>,
+    /// `acc` and the bad count after the bytes past `off` too, when the file does not end with a newline.
+    tail: Option<(BTreeMap<String, Acc>, u64)>,
+}
+
+impl FileState {
+    fn view(&self) -> (&BTreeMap<String, Acc>, u64) {
+        self.tail.as_ref().map_or((&self.acc, self.bad), |(a, b)| (a, *b))
+    }
+}
+
+/// The transcript files under `dir`, sorted: (file, parent session id), None for a top-level transcript.
+fn list_files(dir: &Path) -> Vec<(PathBuf, Option<String>)> {
     let entries = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().collect::<Vec<_>>();
     let is_dir = |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir());
     let jsonl = |e: &std::fs::DirEntry| {
@@ -260,29 +293,143 @@ pub fn read_dir(dir: &Path) -> Ingest {
         }
     }
     files.sort();
-    for (path, parent) in files {
-        let Ok(file) = std::fs::File::open(&path) else { continue };
-        out.files += 1;
-        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        // Claude Code names the project dir after its cwd with `/` as `-`.
-        // shortcut: a `-` inside a dir name decodes as `/`; records with `cwd` avoid this.
-        let project_dir =
-            if parent.is_some() { path.parent().and_then(Path::parent).and_then(Path::parent) } else { path.parent() };
-        let project = project_dir.and_then(Path::file_name).map(|n| n.to_string_lossy().replace('-', "/"));
-        // A subagent record carries its parent's sessionId, so the file name keys the child.
-        let child = parent.as_ref().map(|p| (stem.clone(), p.clone()));
-        out.malformed += read_lines(std::io::BufReader::new(file), &stem, project.as_deref(), child.as_ref(), &mut acc);
+    files
+}
+
+/// Reads bytes `from..to` of `file` as transcript lines into `acc`. Returns the count of malformed lines.
+fn read_range(
+    file: &mut std::fs::File,
+    path: &Path,
+    parent: Option<&String>,
+    from: u64,
+    to: u64,
+    acc: &mut BTreeMap<String, Acc>,
+) -> u64 {
+    use std::io::Seek;
+    if file.seek(std::io::SeekFrom::Start(from)).is_err() {
+        return 1;
     }
-    // One request counts once: a child request id the parent also holds stays with the parent.
-    let parent_keys: HashSet<String> =
-        acc.values().filter(|a| a.s.parent_id.is_none()).flat_map(|a| a.usage.keys().cloned()).collect();
-    for a in acc.values_mut().filter(|a| a.s.parent_id.is_some()) {
-        a.usage.retain(|k, _| !parent_keys.contains(k));
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    // Claude Code names the project dir after its cwd with `/` as `-`.
+    // shortcut: a `-` inside a dir name decodes as `/`; records with `cwd` avoid this.
+    let project_dir =
+        if parent.is_some() { path.parent().and_then(Path::parent).and_then(Path::parent) } else { path.parent() };
+    let project = project_dir.and_then(Path::file_name).map(|n| n.to_string_lossy().replace('-', "/"));
+    // A subagent record carries its parent's sessionId, so the file name keys the child.
+    let child = parent.map(|p| (stem.clone(), p.clone()));
+    let r = std::io::BufReader::new(Read::take(&mut *file, to.saturating_sub(from)));
+    read_lines(r, &stem, project.as_deref(), child.as_ref(), acc)
+}
+
+/// The offset just past the last newline in `file[from..to]`, or `from` when there is none.
+fn last_line_end(file: &mut std::fs::File, from: u64, to: u64) -> std::io::Result<u64> {
+    use std::io::Seek;
+    let mut buf = vec![0u8; 64 << 10];
+    let mut end = to;
+    while end > from {
+        let start = end.saturating_sub(buf.len() as u64).max(from);
+        let chunk = &mut buf[..(end - start) as usize];
+        file.seek(std::io::SeekFrom::Start(start))?;
+        file.read_exact(chunk)?;
+        if let Some(i) = chunk.iter().rposition(|&b| b == b'\n') {
+            return Ok(start + i as u64 + 1);
+        }
+        end = start;
     }
-    out.sessions = acc.into_values().map(finish).collect();
-    // Newest first; None sorts last because Reverse(None) is the greatest.
-    out.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
-    out
+    Ok(from)
+}
+
+/// True when byte `off - 1` is a newline (or `off` is 0): a saved offset still sits at a line end.
+fn at_line_end(file: &mut std::fs::File, off: u64) -> bool {
+    use std::io::Seek;
+    let mut b = [0u8];
+    off == 0
+        || (file.seek(std::io::SeekFrom::Start(off - 1)).is_ok() && file.read_exact(&mut b).is_ok() && b[0] == b'\n')
+}
+
+impl Cache {
+    /// Reads what changed under `dir` since the last call and returns the same result as a full `read_dir`.
+    pub fn refresh(&mut self, dir: &Path) -> Ingest {
+        let mut out = Ingest::default();
+        let mut seen: BTreeMap<PathBuf, FileState> = BTreeMap::new();
+        for (path, parent) in list_files(dir) {
+            let Ok(mut file) = std::fs::File::open(&path) else { continue };
+            out.files += 1;
+            let (len, mtime) = file.metadata().map_or((0, None), |m| (m.len(), m.modified().ok()));
+            let old = self.files.remove(&path).filter(|f| f.parent == parent);
+            let mut st = match old {
+                Some(f) if f.len == len && f.mtime == mtime => {
+                    seen.insert(path, f);
+                    continue;
+                }
+                // Append only: keep what was read when the file grew and the saved offset is still a line end.
+                Some(f) if len >= f.off && mtime >= f.mtime && at_line_end(&mut file, f.off) => f,
+                _ => FileState { parent, len: 0, mtime: None, off: 0, bad: 0, acc: BTreeMap::new(), tail: None },
+            };
+            // Only whole lines move the offset: the last line may still be in the middle of a write.
+            let end = last_line_end(&mut file, st.off, len).unwrap_or(st.off);
+            st.bad += read_range(&mut file, &path, st.parent.as_ref(), st.off, end, &mut st.acc);
+            st.tail = (end < len).then(|| {
+                let mut acc = st.acc.clone();
+                let bad = read_range(&mut file, &path, st.parent.as_ref(), end, len, &mut acc);
+                (acc, st.bad + bad)
+            });
+            (st.off, st.len, st.mtime) = (end, len, mtime);
+            seen.insert(path, st);
+        }
+        self.files = seen;
+        out.malformed = self.files.values().map(|f| f.view().1).sum();
+
+        // A session id in two or more files (the same sessionId in two transcripts) needs its records in file
+        // order in one accumulator, so those files are read again together. Rare; cached until one changes.
+        let mut owners: HashMap<&str, usize> = HashMap::new();
+        for f in self.files.values() {
+            for id in f.view().0.keys() {
+                *owners.entry(id).or_default() += 1;
+            }
+        }
+        let shared: Vec<FileKey> = self
+            .files
+            .iter()
+            .filter(|(_, f)| f.view().0.keys().any(|id| owners[id.as_str()] > 1))
+            .map(|(p, f)| (p.clone(), f.len, f.mtime))
+            .collect();
+        if shared.is_empty() {
+            self.shared = None;
+        } else if self.shared.as_ref().is_none_or(|(k, _)| *k != shared) {
+            let mut acc = BTreeMap::new();
+            for (p, len, _) in &shared {
+                if let Ok(mut file) = std::fs::File::open(p) {
+                    read_range(&mut file, p, self.files[p].parent.as_ref(), 0, *len, &mut acc);
+                }
+            }
+            self.shared = Some((shared, acc));
+        }
+        let mut acc: BTreeMap<&str, &Acc> = BTreeMap::new();
+        for f in self.files.values() {
+            acc.extend(f.view().0.iter().filter(|(id, _)| owners[id.as_str()] == 1).map(|(id, a)| (id.as_str(), a)));
+        }
+        if let Some((_, s)) = &self.shared {
+            acc.extend(s.iter().map(|(id, a)| (id.as_str(), a)));
+        }
+
+        // One request counts once: a child request id the parent also holds stays with the parent.
+        let parent_keys: HashSet<&str> =
+            acc.values().filter(|a| a.s.parent_id.is_none()).flat_map(|a| a.usage.keys().map(String::as_str)).collect();
+        out.sessions = acc
+            .into_values()
+            .map(|a| {
+                let mut a = a.clone();
+                if a.s.parent_id.is_some() {
+                    a.usage.retain(|k, _| !parent_keys.contains(k.as_str()));
+                }
+                finish(a)
+            })
+            .collect();
+        // Newest first; None sorts last because Reverse(None) is the greatest.
+        out.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+        out
+    }
 }
 
 /// Depth-first tree order: each child comes right after its parent, its own children right after it, and so on.
