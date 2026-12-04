@@ -54,7 +54,7 @@ fn nest_puts_children_under_the_parent() {
     let n = claude::nest(&refs);
     assert_eq!(n[0].0.id, PARENT);
     assert!(!n[0].1 && n[1].1 && n[2].1);
-    assert_eq!(claude::descendant_count(&i.sessions, PARENT), 2);
+    assert_eq!(claude::tree(&refs).counts[PARENT], 2);
 }
 
 #[test]
@@ -166,16 +166,61 @@ fn nest_11000_sessions_is_within_budget() {
     assert!(best.as_millis() < budget_ms, "nest took {best:?}");
 }
 
-/// Descendants at any depth, not only direct children. A two-node parent cycle counts each member once, no hang.
+/// Descendants at any depth, not only direct children. A two-node parent cycle terminates with counts below the
+/// list length: `a` reaches `b` (1), `b` reaches nothing new (0), and a self-parent counts nothing.
 #[test]
 fn descendant_count_counts_every_level_and_stops_on_a_cycle() {
     let list = [sess("p", None), sess("a", Some("p")), sess("g", Some("a")), sess("x", Some("g"))];
-    assert_eq!(claude::descendant_count(&list, "p"), 3);
-    assert_eq!(claude::descendant_count(&list, "a"), 2);
-    assert_eq!(claude::descendant_count(&list, "x"), 0);
+    let refs: Vec<&Session> = list.iter().collect();
+    let c = claude::descendant_counts(&refs);
+    assert_eq!((c["p"], c["a"], c["x"]), (3, 2, 0));
     let cycle = [sess("a", Some("b")), sess("b", Some("a")), sess("self", Some("self"))];
-    assert_eq!(claude::descendant_count(&cycle, "a"), 1);
-    assert_eq!(claude::descendant_count(&cycle, "self"), 0);
+    let refs: Vec<&Session> = cycle.iter().collect();
+    let c = claude::descendant_counts(&refs);
+    assert_eq!((c["a"], c["b"], c["self"]), (1, 0, 0));
+}
+
+/// The Codex tree fixture (invented): root, a middle child, and a leaf under the middle. Counts come from the real
+/// reader: the root has 2, the middle 1, the leaf 0, and the depths are 0, 1, 2.
+#[test]
+fn codex_tree_fixture_counts_and_depths() {
+    let i = loopview::codex::read_dir(Path::new("tests/fixtures/codex_tree"));
+    let refs: Vec<&Session> = i.sessions.iter().collect();
+    let t = claude::tree(&refs);
+    let id = |n: &str| format!("c0tree0{n}-0000-4000-8000-00000000000{n}");
+    assert_eq!((t.counts[id("1").as_str()], t.counts[id("2").as_str()], t.counts[id("3").as_str()]), (2, 1, 0));
+    let depth_of = |d: &str| t.rows.iter().zip(&t.depth).find(|((s, _), _)| s.id == d).map(|(_, d)| *d);
+    assert_eq!((depth_of(&id("1")), depth_of(&id("2")), depth_of(&id("3"))), (Some(0), Some(1), Some(2)));
+}
+
+/// A tree of 11,000 invented sessions, three levels deep: each tenth top-level session has 3 direct children, and
+/// the first child has 6 more (grandchildren). Builds rows, depths and counts: the frame's tree work.
+/// Budget: 10 ms in a release build, 200 ms in a debug test build.
+#[test]
+fn tree_counts_and_depths_11000_sessions_within_budget() {
+    let list: Vec<Session> = (0..11_000)
+        .map(|i| {
+            let (top, slot) = (i / 10 * 10, i % 10);
+            let parent = match slot {
+                0 => None,
+                1..=3 => Some(format!("s{top}")),
+                _ => Some(format!("s{}", top + 1)),
+            };
+            Session { id: format!("s{i}"), parent_id: parent, ..Session::default() }
+        })
+        .collect();
+    let refs: Vec<&Session> = list.iter().collect();
+    let budget_ms = if cfg!(debug_assertions) { 200 } else { 10 };
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..5 {
+        let t = std::time::Instant::now();
+        let tr = claude::tree(&refs);
+        best = best.min(t.elapsed());
+        assert_eq!(tr.rows.len(), 11_000);
+        assert_eq!((tr.counts["s0"], tr.counts["s1"]), (9, 6));
+    }
+    eprintln!("tree 11000: best {best:?} (budget {budget_ms} ms, debug={})", cfg!(debug_assertions));
+    assert!(best.as_millis() < budget_ms, "tree took {best:?}");
 }
 
 /// --plain counts all descendants on the root line, as the TUI does: p -> a -> g gives `children 2`.
