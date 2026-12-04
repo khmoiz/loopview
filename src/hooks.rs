@@ -115,6 +115,159 @@ pub fn run_stdin(now: i64) {
     }
 }
 
+/// The `event` of a statusline snapshot line. `read` skips these lines, so a snapshot never hides a hook event.
+pub const STATUSLINE: &str = "statusline";
+/// Env var: a statusline command `--statusline` wraps (run with `sh -c`, stdin passed through, its output printed).
+pub const ENV_STATUSLINE_CMD: &str = "LOOPVIEW_STATUSLINE_CMD";
+
+/// The sink line for one Claude Code statusline payload, or None when it has no safe session id.
+/// Keeps session id, time, model id, context percent and the 5 h and 7 day limit windows. Never cost or workspace.
+/// Windows are stored in the Codex shape (`used_percent`, `window_minutes`, `resets_at`), so `ratelimit` reads them.
+pub fn statusline_line(input: &str, now: i64) -> Option<String> {
+    let v: Value = serde_json::from_str(input).ok()?;
+    let session = v.get("session_id").and_then(Value::as_str).filter(|s| safe(s))?;
+    let mut out = json!({"time": now, "event": STATUSLINE, "session": session});
+    if let Some(model) = v.pointer("/model/id").and_then(Value::as_str).filter(|m| safe(m)) {
+        out["model"] = json!(model);
+    }
+    if let Some(pct) = v.pointer("/context_window/used_percentage").and_then(Value::as_f64) {
+        out["context_pct"] = json!(pct);
+    }
+    let window = |k: &str, minutes: u64| {
+        let w = v.pointer(&format!("/rate_limits/{k}"))?;
+        let used = w.get("used_percentage")?.as_f64()?;
+        Some(
+            json!({"used_percent": used, "window_minutes": minutes, "resets_at": w.get("resets_at").and_then(Value::as_i64)}),
+        )
+    };
+    let (primary, secondary) =
+        (window("five_hour", crate::ratelimit::FIVE_HOURS), window("seven_day", crate::ratelimit::WEEK));
+    if primary.is_some() || secondary.is_some() {
+        out["rate_limits"] = json!({"primary": primary, "secondary": secondary});
+    }
+    Some(out.to_string() + "\n")
+}
+
+/// The short status text for one sink line: `ctx 42% · 5h 30% · wk 12%`. Parts with no data are left out.
+pub fn status_text(line: &str) -> String {
+    let v: Value = serde_json::from_str(line).unwrap_or_default();
+    let mut parts = Vec::new();
+    if let Some(p) = v.get("context_pct").and_then(Value::as_f64) {
+        parts.push(format!("ctx {p:.0}%"));
+    }
+    for (slot, label) in [("primary", "5h"), ("secondary", "wk")] {
+        if let Some(p) = v.pointer(&format!("/rate_limits/{slot}/used_percent")).and_then(Value::as_f64) {
+            parts.push(format!("{label} {p:.0}%"));
+        }
+    }
+    if parts.is_empty() {
+        "loopview".to_string()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+/// `--statusline`: reads stdin, appends the snapshot, prints one line. With `LOOPVIEW_STATUSLINE_CMD` it prints
+/// that command's output instead (same stdin). Never fails: bad input prints `loopview` and writes nothing.
+pub fn run_statusline(now: i64) {
+    let mut input = String::new();
+    let _ = std::io::stdin().take(MAX_INPUT).read_to_string(&mut input);
+    let line = statusline_line(&input, now);
+    if let Some(l) = &line {
+        let _ = append(&events_path(), l);
+    }
+    let wrapped =
+        std::env::var(ENV_STATUSLINE_CMD).ok().filter(|c| !c.trim().is_empty()).and_then(|cmd| wrap(&cmd, input));
+    let mut out = std::io::stdout().lock();
+    let _ = match wrapped {
+        Some(bytes) => out.write_all(&bytes),
+        None => writeln!(out, "{}", status_text(line.as_deref().unwrap_or("{}"))),
+    };
+}
+
+/// Longest time a wrapped statusline command may run. After it the child is killed and loopview prints its own line.
+pub const WRAP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Runs `cmd` with `sh -c`, `input` on its stdin. Its stdout, or None when it fails to start or runs past
+/// WRAP_TIMEOUT. Stdin and stdout move on their own threads, so a child that reads late cannot block us.
+fn wrap(cmd: &str, input: String) -> Option<Vec<u8>> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("sh")
+        .args(["-c", cmd])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(input.as_bytes());
+        });
+    }
+    let mut stdout = child.stdout.take()?;
+    let deadline = std::time::Instant::now() + WRAP_TIMEOUT;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        // A status line is short: keep at most 64 KiB.
+        let _ = (&mut stdout).take(64 * 1024).read_to_end(&mut buf);
+        let _ = tx.send(buf);
+    });
+    match rx.recv_timeout(WRAP_TIMEOUT) {
+        Ok(buf) => {
+            // The child may close stdout and keep running: wait only until the same deadline.
+            while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            if matches!(child.try_wait(), Ok(None)) {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            Some(buf)
+        }
+        Err(_) => {
+            // shortcut: only `sh` is killed. A grandchild that keeps the pipe open lives on, but we no longer wait.
+            let _ = child.kill();
+            let _ = child.wait();
+            None
+        }
+    }
+}
+
+/// What the newest statusline lines say: the newest Claude limit snapshot, and context percent per session.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Statusline {
+    pub rate_limits: Option<crate::ratelimit::RateLimits>,
+    pub context: HashMap<String, f64>,
+}
+
+/// Reads the statusline lines of the sink (`.1` first, so later lines win). Bad lines are skipped.
+pub fn read_statusline(path: &Path) -> Statusline {
+    let mut out = Statusline::default();
+    for p in [rotated(path), path.to_path_buf()] {
+        let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        for v in text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+            if v.get("event").and_then(Value::as_str) != Some(STATUSLINE) {
+                continue;
+            }
+            let (Some(time), Some(session)) =
+                (v.get("time").and_then(Value::as_i64), v.get("session").and_then(Value::as_str))
+            else {
+                continue;
+            };
+            if let Some(pct) = v.get("context_pct").and_then(Value::as_f64) {
+                out.context.insert(session.to_string(), pct);
+            }
+            if let Some(r) = v.get("rate_limits").and_then(|r| crate::ratelimit::from_payload(r, time)) {
+                if out.rate_limits.as_ref().is_none_or(|old| time >= old.time) {
+                    out.rate_limits = Some(r);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// One sink line, read back.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
@@ -139,6 +292,9 @@ pub fn read(path: &Path) -> HashMap<String, Vec<Event>> {
             else {
                 continue;
             };
+            if event == STATUSLINE {
+                continue;
+            }
             out.entry(session).or_default().push(Event {
                 time,
                 event,
@@ -193,6 +349,46 @@ pub fn apply(sessions: &mut [Session], events: &HashMap<String, Vec<Event>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statusline_line_keeps_only_named_fields() {
+        let input = r#"{"session_id":"s-9","model":{"id":"claude-x-1","display_name":"secret"},
+            "workspace":{"current_dir":"/secret"},"cost":{"total_cost_usd":9.5},"transcript_path":"/secret",
+            "context_window":{"used_percentage":42.4,"total_input_tokens":1},
+            "rate_limits":{"five_hour":{"used_percentage":30,"resets_at":2000},"seven_day":{"used_percentage":12.2}}}"#;
+        let l = statusline_line(input, 7).unwrap();
+        assert!(!l.contains("secret") && !l.contains("cost"), "{l}");
+        assert_eq!(status_text(&l), "ctx 42% · 5h 30% · wk 12%");
+        let v: Value = serde_json::from_str(&l).unwrap();
+        assert_eq!(
+            v["rate_limits"]["primary"],
+            json!({"used_percent": 30.0, "window_minutes": 300, "resets_at": 2000})
+        );
+        assert_eq!(v["model"], json!("claude-x-1"));
+        assert_eq!(statusline_line(r#"{"session_id":"a b"}"#, 1), None);
+        assert_eq!(status_text("not json"), "loopview");
+    }
+
+    #[test]
+    fn statusline_lines_are_not_hook_events_and_newest_wins() {
+        let d = std::env::temp_dir().join(format!("lv-sl-unit-{}", std::process::id()));
+        let path = d.join("events.jsonl");
+        let snap = |t: i64, used: u32| {
+            statusline_line(
+                &format!(r#"{{"session_id":"a","context_window":{{"used_percentage":{used}}},"rate_limits":{{"five_hour":{{"used_percentage":{used}}}}}}}"#),
+                t,
+            )
+            .unwrap()
+        };
+        append(&path, &line(r#"{"hook_event_name":"PermissionRequest","session_id":"a"}"#, 5).unwrap()).unwrap();
+        append(&path, &snap(9, 50)).unwrap();
+        append(&path, &snap(8, 20)).unwrap();
+        assert_eq!(read(&path)["a"].len(), 1, "statusline line read as a hook event");
+        let sl = read_statusline(&path);
+        assert_eq!(sl.rate_limits.as_ref().map(|r| r.time), Some(9));
+        assert_eq!(sl.context.get("a"), Some(&20.0), "last line per session wins");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn line_keeps_only_named_fields() {
@@ -284,6 +480,15 @@ mod tests {
         let f = dir.join("events.jsonl");
         std::fs::write(&f, "{\"time\":1,\"event\":\"PostToolUse\",\"session\":\"s\",\"card\":\"../etc\"}\n").unwrap();
         assert_eq!(read(&f)["s"][0].card, None);
+        // A later statusline snapshot is not a hook line: it does not clear the card.
+        std::fs::write(
+            &f,
+            "{\"time\":1,\"event\":\"PostToolUse\",\"session\":\"s\",\"card\":\"t9\"}\n{\"time\":2,\"event\":\"statusline\",\"session\":\"s\"}\n",
+        )
+        .unwrap();
+        let mut one = vec![Session { id: "s".into(), ..Default::default() }];
+        apply(&mut one, &read(&f));
+        assert_eq!(one[0].card_hint.as_deref(), Some("t9"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
