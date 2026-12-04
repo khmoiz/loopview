@@ -1,4 +1,6 @@
 //! Agent process health from `ps`. Keeps pid, parent, CPU, memory, run time and the binary name only.
+use std::collections::HashMap;
+
 use crate::claude::Session;
 
 /// A session with no record for this long is stalled.
@@ -6,7 +8,7 @@ use crate::claude::Session;
 pub const STALLED_SECS: i64 = 600;
 
 /// Only a session with a record this recent gets a health state; older ones show `-` (finished).
-// shortcut: fixed 2 hours, make it a flag or match by cwd when sessions run longer idle.
+// shortcut: fixed 2 hours, make it a flag when sessions run longer idle.
 pub const RECENT_SECS: i64 = 2 * 60 * 60;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,12 +49,71 @@ pub fn list() -> Option<Vec<Proc>> {
     out.status.success().then(|| parse_ps(&String::from_utf8_lossy(&out.stdout)))
 }
 
+/// Parses `lsof -Fn` output: a `p<pid>` line, then `n<path>` lines. Keeps the first path per pid.
+pub fn parse_lsof(text: &str) -> HashMap<u32, String> {
+    let mut out = HashMap::new();
+    let mut pid = None;
+    for l in text.lines() {
+        if let Some(p) = l.strip_prefix('p') {
+            pid = p.parse().ok();
+        } else if let (Some(n), Some(p)) = (l.strip_prefix('n'), pid) {
+            out.entry(p).or_insert_with(|| n.to_string());
+        }
+    }
+    out
+}
+
+/// The cwd of each pid we can read. Empty on Windows or when every lookup fails.
+pub fn cwds(pids: &[u32]) -> HashMap<u32, String> {
+    if pids.is_empty() {
+        return HashMap::new();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        pids.iter()
+            .filter_map(|p| {
+                Some((*p, std::fs::read_link(format!("/proc/{p}/cwd")).ok()?.to_string_lossy().into_owned()))
+            })
+            .collect()
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        let list = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        // lsof exits 1 when a pid is gone; its output for the others is still good.
+        std::process::Command::new("lsof")
+            .args(["-a", "-d", "cwd", "-Fn", "-p", &list])
+            .output()
+            .map(|o| parse_lsof(&String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or_default()
+    }
+    #[cfg(not(unix))]
+    {
+        HashMap::new()
+    }
+}
+
+/// The pids of agent processes.
+pub fn agent_pids(procs: &[Proc]) -> Vec<u32> {
+    procs.iter().filter(|p| p.name == "claude").map(|p| p.pid).collect()
+}
+
 /// Sets `health` on each session: `no data` when `procs` is None, None (`-`) when not recent.
-// shortcut: matches by process name `claude`, so one live process marks every session; match by cwd (lsof) later.
-pub fn set_health(sessions: &mut [Session], procs: Option<&[Proc]>, now: i64) {
-    let alive = procs.map(|p| p.iter().any(|p| p.name == "claude"));
+/// A recent session is alive or stalled only when an agent process has its cwd; else it is gone.
+pub fn set_health(sessions: &mut [Session], procs: Option<&[Proc]>, cwds: &HashMap<u32, String>, now: i64) {
+    let agents = procs.map(agent_pids);
+    let live: Vec<&str> = agents.iter().flatten().filter_map(|p| cwds.get(p).map(String::as_str)).collect();
+    // shortcut: when no agent cwd can be read, any agent process marks every recent session; fix if lsof or /proc is often blocked.
+    let by_name = live.is_empty();
     for s in sessions {
-        let age = s.last_record.map(|t| now - t).filter(|a| *a <= RECENT_SECS);
+        // A record time in the future (clock skew) counts as now.
+        let age = s.last_record.map(|t| (now - t).max(0)).filter(|a| *a <= RECENT_SECS);
+        let alive = agents.as_ref().map(|a| {
+            if by_name {
+                !a.is_empty()
+            } else {
+                s.cwd.as_deref().is_some_and(|c| live.contains(&c))
+            }
+        });
         s.health = match (alive, age) {
             (None, _) => Some("no data"),
             (_, None) => None,
@@ -87,11 +148,11 @@ mod tests {
             Session::default(),
         ];
         let procs = parse_ps("1 0 0.0 10 1:00 /usr/local/bin/claude");
-        set_health(&mut s, Some(&procs), now);
+        set_health(&mut s, Some(&procs), &HashMap::new(), now);
         assert_eq!(s.iter().map(|s| s.health).collect::<Vec<_>>(), [Some("alive"), Some("stalled"), None]);
-        set_health(&mut s, Some(&[]), now);
+        set_health(&mut s, Some(&[]), &HashMap::new(), now);
         assert_eq!(s.iter().map(|s| s.health).collect::<Vec<_>>(), [Some("gone"), Some("gone"), None]);
-        set_health(&mut s, None, now);
+        set_health(&mut s, None, &HashMap::new(), now);
         assert!(s.iter().all(|s| s.health == Some("no data")));
     }
 
@@ -102,8 +163,21 @@ mod tests {
             Session { last_record: Some(now - RECENT_SECS - 1), ..Default::default() },
             Session { last_record: Some(now - 30), ..Default::default() },
         ];
-        set_health(&mut s, Some(&parse_ps("1 0 0.0 10 1:00 claude")), now);
+        set_health(&mut s, Some(&parse_ps("1 0 0.0 10 1:00 claude")), &HashMap::new(), now);
         assert_eq!(s[0].health, None);
         assert_eq!(s[1].health, Some("alive"));
+    }
+
+    #[test]
+    fn matches_process_to_session_by_cwd() {
+        let now = 10_000;
+        let sess = |cwd: &str, t: i64| Session { cwd: Some(cwd.into()), last_record: Some(t), ..Default::default() };
+        let mut s = vec![sess("/w/a", now - 60), sess("/w/b", now - 60), sess("/w/c", now + 500)];
+        let procs = parse_ps("7 1 0.0 10 1:00 claude\n8 1 0.0 10 1:00 claude\n9 1 0.0 10 1:00 zsh");
+        let cwds = parse_lsof("p7\nfcwd\nn/w/a\np8\nfcwd\nn/w/c\np9\nn/w/b\n");
+        assert_eq!(cwds.len(), 3);
+        set_health(&mut s, Some(&procs), &cwds, now);
+        // Only a non-agent process is in /w/b. /w/c has a future time, so it counts as now.
+        assert_eq!(s.iter().map(|s| s.health).collect::<Vec<_>>(), [Some("alive"), Some("gone"), Some("alive")]);
     }
 }

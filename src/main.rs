@@ -178,6 +178,13 @@ fn view(cli: &Cli) -> ExitCode {
                 i.sessions.len(),
                 i.malformed
             );
+            let mut sessions = i.sessions.clone();
+            set_health(&mut sessions, now_epoch());
+            for s in &sessions {
+                if let Some(h) = s.health {
+                    println!("session {}: {h}", s.id);
+                }
+            }
             if ingest_only {
                 return ExitCode::SUCCESS;
             }
@@ -198,7 +205,7 @@ fn view(cli: &Cli) -> ExitCode {
     };
     metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
     let now = now_epoch();
-    procs::set_health(&mut metrics.sessions, procs::list().as_deref(), now);
+    set_health(&mut metrics.sessions, now);
     if cli.json {
         let mut app = App::new(metrics, file, cli.board.clone(), now);
         if let Some(flow) = cli.flow.clone() {
@@ -262,4 +269,11 @@ fn view(cli: &Cli) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// Sets session health from the live process list and the agent cwds.
+fn set_health(sessions: &mut [loopview::claude::Session], now: i64) {
+    let list = procs::list();
+    let cwds = list.as_deref().map(|p| procs::cwds(&procs::agent_pids(p))).unwrap_or_default();
+    procs::set_health(sessions, list.as_deref(), &cwds, now);
 }

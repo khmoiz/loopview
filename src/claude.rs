@@ -26,6 +26,8 @@ pub struct Session {
     pub last_record: Option<i64>,
     /// alive, stalled or gone; None when there is no process data (Windows).
     pub health: Option<&'static str>,
+    /// Project cwd: the newest record `cwd`, else the decoded project dir name. Used to match processes; never shown.
+    pub cwd: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,7 +74,10 @@ pub fn read_dir(dir: &Path) -> Ingest {
         let Ok(file) = std::fs::File::open(&path) else { continue };
         out.files += 1;
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        out.malformed += read_lines(std::io::BufReader::new(file), &stem, &mut acc);
+        // Claude Code names the project dir after its cwd with `/` as `-`.
+        // shortcut: a `-` inside a dir name decodes as `/`; records with `cwd` avoid this.
+        let project = path.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().replace('-', "/"));
+        out.malformed += read_lines(std::io::BufReader::new(file), &stem, project.as_deref(), &mut acc);
     }
     out.sessions = acc.into_values().map(finish).collect();
     // Newest first; None sorts last because Reverse(None) is the greatest.
@@ -81,7 +86,7 @@ pub fn read_dir(dir: &Path) -> Ingest {
 }
 
 /// Reads one transcript. Returns the count of malformed lines. An I/O error ends this file and counts once.
-fn read_lines(mut r: impl BufRead, stem: &str, acc: &mut BTreeMap<String, Acc>) -> u64 {
+fn read_lines(mut r: impl BufRead, stem: &str, project: Option<&str>, acc: &mut BTreeMap<String, Acc>) -> u64 {
     let mut bad = 0;
     let mut line = Vec::new();
     loop {
@@ -121,6 +126,11 @@ fn read_lines(mut r: impl BufRead, stem: &str, acc: &mut BTreeMap<String, Acc>) 
         let id = v.get("sessionId").and_then(Value::as_str).unwrap_or(stem).to_string();
         let a = acc.entry(id.clone()).or_default();
         a.s.id = id;
+        match v.get("cwd").and_then(Value::as_str) {
+            Some(c) => a.s.cwd = Some(c.to_string()),
+            None if a.s.cwd.is_none() => a.s.cwd = project.map(str::to_string),
+            None => {}
+        }
         if let Some(t) = v.get("timestamp").and_then(Value::as_str).and_then(crate::data::parse_iso) {
             a.s.last_record = a.s.last_record.max(Some(t));
         }
@@ -229,7 +239,7 @@ mod tests {
             .as_bytes(),
         );
         let mut acc = BTreeMap::new();
-        assert_eq!(read_lines(std::io::Cursor::new(data), "s1", &mut acc), 1);
+        assert_eq!(read_lines(std::io::Cursor::new(data), "s1", None, &mut acc), 1);
         assert_eq!(acc["s1"].s.model.as_deref(), Some("m"));
     }
 
@@ -242,7 +252,7 @@ mod tests {
         .into_bytes();
         data.extend_from_slice(br#"{"type":"assistant""#);
         let mut acc = BTreeMap::new();
-        let bad = read_lines(std::io::BufReader::new(Broken(&data)), "s1", &mut acc);
+        let bad = read_lines(std::io::BufReader::new(Broken(&data)), "s1", None, &mut acc);
         assert_eq!(bad, 1);
         assert_eq!(acc["s1"].usage.len(), 1);
     }
