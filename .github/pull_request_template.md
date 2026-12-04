@@ -41,7 +41,7 @@ S
 
 ## Screens
 
-<!-- Screen change only, else delete this section. Visual QA summary path or images, sizes checked, pages changed. -->
+<!-- Screen change only, else delete this section. Embed 2-4 images of the changed pages: ![80x24 page S](https://...png). Name the sizes and the data (fixture or demo). Never a local file path: nobody else can open it. -->
 
 ## Risk
 
