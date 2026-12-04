@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: khmoiz/software-factory
-          ref: a7b8d9394c10ae17a5c050cb2df81d69b7e32e59  # v0.10.2
+          ref: d3e001c4b241306cb80589adeb2bf476948ee715  # v0.11.0
           path: gate
           persist-credentials: false
       - name: Set severity label
