@@ -1939,7 +1939,7 @@ fn sessions_page_lists_fixture_sessions_with_their_top_tools() {
     let text = screen_text(&app, 80, 24);
     assert!(text.contains("c00000ba"), "{text}");
     assert!(text.contains("Read 1"), "top tools cut: {text}");
-    assert!(text.contains("3 sessions"), "status line lacks the session count: {text}");
+    assert!(text.contains("4 sessions"), "status line lacks the session count: {text}");
 }
 
 #[test]
