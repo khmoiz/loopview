@@ -197,3 +197,11 @@ fn the_validator_rejects_a_bad_session() {
     check(&s, &s, &doc, "$", &mut errs);
     assert_eq!(errs.len(), 3, "{errs:?}");
 }
+
+#[test]
+fn empty_session_prefix_exits_one() {
+    // an empty prefix would match every session and dump every request
+    let out = bin().args(["--json", "--claude-code", CLAUDE, "--session", ""]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+}

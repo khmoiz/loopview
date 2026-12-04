@@ -33,7 +33,8 @@ pub fn json(app: &App, sessions: Option<&[Session]>, session: Option<&str>) -> R
     }
     if let Some(list) = sessions {
         if let Some(p) = session {
-            if !list.iter().any(|s| s.id.starts_with(p)) {
+            if p.is_empty() || !list.iter().any(|s| s.id.starts_with(p)) {
+                // an empty prefix would match every session and dump every request
                 return Err(format!("No session id starts with {p}"));
             }
         }

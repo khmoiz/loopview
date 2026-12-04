@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "loopview --json output (sessions)",
-  "description": "The sessions part of `loopview --json`. schema_version is 1 and is bumped only when a field is removed or changes meaning. `sessions` is present only when --claude-code or --codex is on. Flow fields are not described here. Unknown values are null, never missing. Counts and names only: no prompt, code or tool text. cwd is the project folder from the transcript.",
+  "description": "The sessions part of `loopview --json`. schema_version is 1 and is bumped only when a field is removed or changes meaning. `sessions` is present only when --claude-code, --codex or --demo is on. Flow fields are not described here. Unknown values are null, never missing. Counts and names only: no prompt, code or tool text. cwd is the project folder from the transcript.",
   "type": "object",
   "required": ["schema_version"],
   "properties": {
