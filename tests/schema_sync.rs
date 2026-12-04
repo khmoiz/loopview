@@ -86,7 +86,7 @@ fn session_json_fields_match_the_sessions_schema() {
     // A session with requests, so the nullable `requests` key is written as an array and its items are checked too.
     let s = Session { id: "x".into(), model: Some("m".into()), ..Default::default() };
     let req = Request { tools: vec![std::sync::Arc::from("Read")], ..Default::default() };
-    let v = loopview::plain::session_json(&s, Some(std::slice::from_ref(&req)));
+    let v = loopview::plain::session_json(&s, None, Some(std::slice::from_ref(&req)));
     assert_eq!(fields_drift("session", &keys(&v), &def_props(&schema, "session")), Vec::<String>::new());
     let row = &v["requests"][0];
     assert_eq!(fields_drift("request", &keys(row), &def_props(&schema, "request")), Vec::<String>::new());
@@ -105,7 +105,7 @@ fn a_session_field_missing_from_the_schema_is_drift() {
     let text = std::fs::read_to_string(repo(&schema_path_sessions())).unwrap();
     let mut schema: Value = serde_json::from_str(&text).unwrap();
     schema["$defs"]["session"]["properties"].as_object_mut().unwrap().remove("health");
-    let code = keys(&loopview::plain::session_json(&loopview::claude::Session::default(), None));
+    let code = keys(&loopview::plain::session_json(&loopview::claude::Session::default(), None, None));
     let found = fields_drift("session", &code, &def_props(&schema, "session"));
     assert_eq!(found, vec!["session: the code writes \"health\" but the schema does not".to_string()]);
 }

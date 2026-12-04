@@ -65,12 +65,12 @@ fn read_capped<R: BufRead>(input: &mut R, max: usize) -> std::io::Result<Line> {
     Ok(if too_long { Line::TooLong } else { Line::Text(buf) })
 }
 
-/// Reads requests from `input` and writes replies to `output` until input ends. `load` reads the sessions on each
-/// tools/call (no cache). `now` gives epoch seconds for the time-window tools.
+/// Reads requests from `input` and writes replies to `output` until input ends. `load` reads the sessions and the
+/// known card ids on each tools/call (no cache). `now` gives epoch seconds for the time-window tools.
 pub fn serve<R: BufRead, W: Write>(
     mut input: R,
     mut output: W,
-    mut load: impl FnMut() -> Vec<Session>,
+    mut load: impl FnMut() -> Loaded,
     now: impl Fn() -> i64,
 ) -> std::io::Result<()> {
     loop {
@@ -89,7 +89,7 @@ pub fn serve<R: BufRead, W: Write>(
 }
 
 /// One reply for one input line. None for a notification (no id) and for a client reply (`result`/`error`).
-fn handle_line(line: &[u8], load: &mut impl FnMut() -> Vec<Session>, now: &impl Fn() -> i64) -> Option<Value> {
+fn handle_line(line: &[u8], load: &mut impl FnMut() -> Loaded, now: &impl Fn() -> i64) -> Option<Value> {
     let msg: Value = match serde_json::from_slice(line) {
         Ok(v) => v,
         Err(_) => return Some(error_reply(Value::Null, PARSE_ERROR, "Parse error")),
@@ -212,7 +212,7 @@ fn tools() -> Value {
 /// tool result with `isError: true`.
 fn tools_call(
     params: &Value,
-    load: &mut impl FnMut() -> Vec<Session>,
+    load: &mut impl FnMut() -> Loaded,
     now: &impl Fn() -> i64,
 ) -> Result<Value, (i64, String)> {
     let name = params
@@ -222,10 +222,19 @@ fn tools_call(
     let empty = json!({});
     let args = params.get("arguments").unwrap_or(&empty);
     let outcome = match name {
-        "list_sessions" => list_sessions(args, &load()),
-        "get_session" => get_session(args, &load()),
-        "health" => Ok(health(&load())),
-        "recent_errors" => recent_errors(args, &load(), now()),
+        "list_sessions" => {
+            let (sessions, ids) = load();
+            list_sessions(args, &sessions, &ids)
+        }
+        "get_session" => {
+            let (sessions, ids) = load();
+            get_session(args, &sessions, &ids)
+        }
+        "health" => Ok(health(&load().0)),
+        "recent_errors" => {
+            let (sessions, ids) = load();
+            recent_errors(args, &sessions, now(), &ids)
+        }
         _ => return Err((INVALID_PARAMS, format!("Unknown tool: {name}"))),
     };
     Ok(match outcome {
@@ -261,18 +270,21 @@ fn newest_first(mut sessions: Vec<&Session>) -> Vec<&Session> {
     sessions
 }
 
+/// What one tools/call reads: the sessions, and the card ids of the loaded board data (for each session's `card`).
+pub type Loaded = (Vec<Session>, Vec<String>);
+
 /// `total` = matches, `returned` = rows in the reply, `sessions` = the newest rows.
-fn bounded_reply(matches: Vec<&Session>, limit: usize, requests: bool) -> Value {
+fn bounded_reply(matches: Vec<&Session>, limit: usize, requests: bool, ids: &[String]) -> Value {
     let total = matches.len();
     let rows: Vec<Value> = newest_first(matches)
         .into_iter()
         .take(limit)
-        .map(|s| session_json(s, requests.then_some(s.requests.as_slice())))
+        .map(|s| session_json(s, crate::cardlink::card_of(s, ids), requests.then_some(s.requests.as_slice())))
         .collect();
     json!({"schema_version": SCHEMA_VERSION, "total": total, "returned": rows.len(), "sessions": rows})
 }
 
-fn list_sessions(args: &Value, sessions: &[Session]) -> Result<Value, String> {
+fn list_sessions(args: &Value, sessions: &[Session], ids: &[String]) -> Result<Value, String> {
     let source = match args.get("source") {
         None | Some(Value::Null) => None,
         Some(v) => match v.as_str() {
@@ -289,10 +301,10 @@ fn list_sessions(args: &Value, sessions: &[Session]) -> Result<Value, String> {
             Some(_) => s.source == Source::Codex,
         })
         .collect();
-    Ok(bounded_reply(matches, limit, false))
+    Ok(bounded_reply(matches, limit, false, ids))
 }
 
-fn get_session(args: &Value, sessions: &[Session]) -> Result<Value, String> {
+fn get_session(args: &Value, sessions: &[Session], ids: &[String]) -> Result<Value, String> {
     let prefix = args.get("id").and_then(Value::as_str).ok_or("get_session needs an id string")?;
     // An empty prefix would match every session and dump every request: same rule as --session.
     if prefix.is_empty() {
@@ -302,7 +314,7 @@ fn get_session(args: &Value, sessions: &[Session]) -> Result<Value, String> {
     if matches.is_empty() {
         return Err(format!("No session id starts with {prefix}"));
     }
-    Ok(bounded_reply(matches, MAX_GET, true))
+    Ok(bounded_reply(matches, MAX_GET, true, ids))
 }
 
 fn health(sessions: &[Session]) -> Value {
@@ -321,7 +333,7 @@ fn health(sessions: &[Session]) -> Value {
     })
 }
 
-fn recent_errors(args: &Value, sessions: &[Session], now: i64) -> Result<Value, String> {
+fn recent_errors(args: &Value, sessions: &[Session], now: i64, ids: &[String]) -> Result<Value, String> {
     let hours = match args.get("hours") {
         None | Some(Value::Null) => DEFAULT_HOURS,
         Some(v) => v.as_f64().filter(|h| *h > 0.0).ok_or("hours must be a number above 0")?,
@@ -331,7 +343,7 @@ fn recent_errors(args: &Value, sessions: &[Session], now: i64) -> Result<Value, 
     let since = now - window.min(i64::MAX / 2);
     let matches: Vec<&Session> =
         sessions.iter().filter(|s| s.tool_errors > 0 && s.last_record.is_some_and(|t| t >= since)).collect();
-    let mut reply = bounded_reply(matches, limit, false);
+    let mut reply = bounded_reply(matches, limit, false, ids);
     reply["hours"] = json!(hours);
     reply["window_s"] = json!(window);
     Ok(reply)
@@ -348,8 +360,16 @@ mod tests {
     fn run(line: &str, sessions: Vec<Session>) -> Value {
         let mut input = std::io::Cursor::new(format!("{line}\n").into_bytes());
         let mut out = Vec::new();
-        serve(&mut input, &mut out, || sessions.clone(), || 1_000_000).unwrap();
+        serve(&mut input, &mut out, || (sessions.clone(), Vec::new()), || 1_000_000).unwrap();
         serde_json::from_slice(out.split(|b| *b == b'\n').next().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn list_sessions_names_the_card_of_each_session() {
+        let linked = Session { cwd: Some("/w/t_api12".into()), ..sess("s1", 1000, 0) };
+        let reply = list_sessions(&json!({}), &[linked, sess("s2", 900, 0)], &["t_api12".to_string()]).unwrap();
+        assert_eq!(reply["sessions"][0]["card"], json!("t_api12"));
+        assert!(reply["sessions"][1]["card"].is_null());
     }
 
     fn call(name: &str, args: Value) -> Value {

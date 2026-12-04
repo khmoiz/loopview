@@ -350,7 +350,7 @@ fn serve_mcp(cli: &Cli) -> ExitCode {
         eprintln!("loopview: --mcp needs --claude-code, --codex or --demo");
         return ExitCode::from(2);
     }
-    let load = || mcp_sessions(cli);
+    let load = || (mcp_sessions(cli), mcp_card_ids(cli));
     let stdin = std::io::stdin().lock();
     match mcp::serve(stdin, std::io::stdout().lock(), load, now_epoch) {
         Ok(()) => ExitCode::SUCCESS,
@@ -359,6 +359,17 @@ fn serve_mcp(cli: &Cli) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// The card ids the MCP tools link sessions to: the Flow and metrics cards of the same data `--json` reads.
+fn mcp_card_ids(cli: &Cli) -> Vec<String> {
+    let (flow, metrics) = if cli.demo {
+        (data::parse_flow(DEMO_FLOW).ok(), data::parse(DEMO_METRICS).ok())
+    } else {
+        let flow = cli.flow.clone().unwrap_or_else(|| data::flow_file(&cli.board));
+        (data::load_flow(&flow).ok(), data::load(&cli.file.clone().unwrap_or_else(data::default_file)).ok())
+    };
+    loopview::cardlink::ids_of(flow.as_ref(), metrics.as_ref().map_or(&[][..], |m| m.cards.as_slice()))
 }
 
 /// The sessions the MCP tools see: the same sources and health as `--json`.

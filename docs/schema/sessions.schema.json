@@ -51,6 +51,7 @@
         "parent_id",
         "repo",
         "branch",
+        "card",
         "requests"
       ],
       "properties": {
@@ -171,6 +172,13 @@
             "null"
           ],
           "description": "Branch, or the short sha when HEAD is detached. Null outside git."
+        },
+        "card": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Board card id that the session works on: a known card id (Flow or metrics) in the worktree folder name, else in the branch, as a whole token. Null when none matches."
         },
         "requests": {
           "type": [
