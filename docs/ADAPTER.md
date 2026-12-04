@@ -10,6 +10,8 @@ Every file needs a top-level `generated` text value (ISO 8601 time).
 
 ### 1. Metrics: `metrics.json` (`--file`)
 
+JSON Schema: [schema/metrics.schema.json](schema/metrics.schema.json)
+
 Feeds Health, Cards, Roles, Fails, Tokens and Models.
 
 | Field | Required | Notes |
@@ -35,6 +37,8 @@ Metrics rules (checked by `--check`):
 - `threshold-shape`: warning. A `thresholds` entry has a non-number limit, `good` equal to `bad`, or a metric name that `health.metrics` does not list. `--check` ignores the entry.
 
 ### 2. Flow: `runs/loop/flow/<board>.json` (`--board` or `--flow`)
+
+JSON Schema: [schema/flow.schema.json](schema/flow.schema.json)
 
 Feeds the Flow page.
 
@@ -72,6 +76,8 @@ Stages and format (checked by `--check`):
 - `format-shape`: warning. `format-known`: warning when above 2.
 
 ### 3. Queue: `runs/loop/live/queue.json` (`--queue`)
+
+JSON Schema: [schema/queue.schema.json](schema/queue.schema.json)
 
 Feeds the Queue screen.
 

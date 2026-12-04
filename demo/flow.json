@@ -314,6 +314,8 @@
       "status": "blocked",
       "in_stage_minutes": 6600,
       "parents": [],
+      "profile": "worker-haiku",
+      "served_model": "claude-haiku-5-5",
       "cause": "paused",
       "next_action": "resume or archive?"
     },
@@ -328,6 +330,8 @@
       "status": "blocked",
       "in_stage_minutes": 2760,
       "parents": [],
+      "profile": "worker-haiku",
+      "served_model": "claude-haiku-5-5",
       "cause": "paused",
       "next_action": "resume or archive?"
     },
@@ -342,6 +346,8 @@
       "status": "blocked",
       "in_stage_minutes": 2760,
       "parents": [],
+      "profile": "worker-haiku",
+      "served_model": "claude-haiku-5-5",
       "cause": "needs your sign-off",
       "next_action": "approve the staging deploy"
     },
