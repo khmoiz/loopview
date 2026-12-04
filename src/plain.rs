@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use crate::app::App;
 use crate::check::visible;
+use crate::claude::Session;
 use crate::data::{self, Metrics, Queue, QueueCard, STATES};
 
 /// The wire columns of the Flow page, in order. A card on another wire stage is listed under its own name.
@@ -122,6 +123,26 @@ pub fn queue_lines(q: &Queue) -> Vec<String> {
         _ => 2,
     });
     out.extend(rest.into_iter().map(card_row));
+    out
+}
+
+/// The Claude Code sessions, one line each, for --plain. Empty without transcripts. Counts and names only.
+pub fn sessions(list: &[Session]) -> String {
+    if list.is_empty() {
+        return String::new();
+    }
+    let mut out = format!("Claude Code sessions: {}\n", list.len());
+    for s in list {
+        let model = visible(s.model.as_deref().unwrap_or("?"));
+        out += &format!(
+            "{} {model} turns {} tools {} errors {} peak {}\n",
+            visible(&s.id),
+            s.turns,
+            s.tool_calls,
+            s.tool_errors,
+            s.peak_prompt_tokens
+        );
+    }
     out
 }
 
