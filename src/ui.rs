@@ -171,15 +171,19 @@ const CARD_MIN_WIDTH: usize = 140;
 
 fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
     let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
-    let Some(r) = app.metrics.rate_limits.values().next().map(|r| r.at(rate_now)) else { return Vec::new() };
+    // Claude sorts before Codex, so a `--statusline` snapshot wins the one header slot. The source name leads it.
+    let Some((source, r)) = app.metrics.rate_limits.iter().next().map(|(k, r)| (k.clone(), r.at(rate_now))) else {
+        return Vec::new();
+    };
     let generated = &app.metrics.generated;
     // An old snapshot is still within its window but can be low: usage only grows until the reset. Say how old it is.
     let age = crate::ratelimit::age_label(rate_now - r.time).map(|s| (s, data_age(rate_now - r.time, t).1));
     for full in [true, false] {
-        let segs = crate::ratelimit::segments(&r, generated, full);
+        let mut segs = crate::ratelimit::segments(&r, generated, full);
         if segs.is_empty() {
             continue;
         }
+        segs[0].0 = format!("{source} {}", segs[0].0);
         let age_w = age.as_ref().map_or(0, |(s, _)| s.chars().count() + 1);
         let width = segs.iter().map(|(s, _)| s.chars().count()).sum::<usize>() + 3 * (segs.len() - 1) + age_w;
         if width + 3 <= room {
@@ -1573,7 +1577,8 @@ fn whole_entries(entries: &[String], w: usize) -> String {
 
 /// One session's requests: time, model, prompt and output tokens, tool names, error flag. Bksp goes back.
 fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Session, t: &Theme) {
-    let title = format!("Session {} requests (Bksp back)", s.id.chars().take(8).collect::<String>());
+    let ctx = s.context_pct.map(|p| format!(" · ctx {p:.0}%")).unwrap_or_default();
+    let title = format!("Session {} requests{ctx} (Bksp back)", s.id.chars().take(8).collect::<String>());
     let mut body = section(f, area, &title, t);
     // Hook marks (failures, compaction) take the last body line, newest first so a cut drops the oldest.
     if !s.marks.is_empty() && body.height > 2 {
@@ -3498,11 +3503,36 @@ mod render_tests {
 
     #[test]
     fn header_shows_codex_headroom_and_stays_within_80_columns() {
-        let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 80, 24, false);
+        let mut app = demo_with_limits(false);
+        app.metrics.rate_limits.remove("claude");
+        let (rows, _) = rows_of(app, Page::Cards, 80, 24, false);
         let head = rows[0].trim_end();
-        assert!(head.contains("5h 42%"), "5h window missing: {head:?}");
+        assert!(head.contains("codex 5h 42%"), "5h window missing: {head:?}");
         assert!(head.contains("wk 13%"), "weekly window missing: {head:?}");
         assert!(head.chars().count() <= 80, "header wider than 80: {head:?}");
+    }
+
+    /// A `--statusline` snapshot gives Claude limits: they take the header slot ahead of Codex.
+    #[test]
+    fn header_shows_claude_limits_from_a_statusline_snapshot() {
+        let input = r#"{"session_id":"s1","rate_limits":{"five_hour":{"used_percentage":30},"seven_day":{"used_percentage":12}}}"#;
+        let line = crate::hooks::statusline_line(input, 0).expect("snapshot line");
+        let v: serde_json::Value = serde_json::from_str(&line).expect("json");
+        let mut app = demo_with_limits(false);
+        let r = crate::ratelimit::from_payload(&v["rate_limits"], 0).expect("limits");
+        app.metrics.rate_limits.insert("claude".into(), r);
+        let (rows, _) = rows_of(app, Page::Cards, 80, 24, false);
+        let head = rows[0].trim_end();
+        assert!(head.contains("claude 5h 30% · wk 12%"), "claude limits missing: {head:?}");
+        assert!(!head.contains("42%"), "codex shown next to claude: {head:?}");
+    }
+
+    #[test]
+    fn session_detail_title_shows_statusline_context() {
+        let mut app = demo_with_limits(false);
+        app.session = Some("7f3a9c21-4b8e-4d2a-9e61-0c5d8b2f1a47".into());
+        let (rows, _) = rows_of(app, Page::Sessions, 80, 24, false);
+        assert!(rows.iter().any(|r| r.contains("ctx 74%")), "no ctx in detail title");
     }
 
     #[test]

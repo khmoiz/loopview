@@ -45,6 +45,8 @@ pub struct Session {
     pub branch: Option<String>,
     /// Hook marks for the detail view (failures, compaction): epoch seconds and a short label. Empty without hooks.
     pub marks: Vec<(i64, String)>,
+    /// Context fill in percent from the newest `--statusline` snapshot of this session. None without one.
+    pub context_pct: Option<f64>,
 }
 
 /// The agent that wrote a transcript.
@@ -176,6 +178,7 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     .iter()
                     .filter_map(|m| Some((m.get(0)?.as_i64()?, m.get(1)?.as_str()?.to_string())))
                     .collect(),
+                context_pct: o.get("context_pct").and_then(Value::as_f64),
                 requests: requests
                     .iter()
                     .map(|r| Request {

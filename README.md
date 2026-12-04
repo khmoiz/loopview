@@ -145,6 +145,28 @@ Codex CLI, in `~/.codex/hooks.json` (Codex has no `Notification`, `StopFailure` 
 
 If you already have a `hooks` block, merge these events into it. Use the full path to `loopview` when the agent's `PATH` does not have it. `--watch` watches the events folder (loopview makes the folder when it starts).
 
+### Claude Code statusline (opt-in)
+
+Context fill and the 5 h and 7 day limits of Claude Code come only to the statusline command. `loopview --statusline` reads that JSON on stdin and prints one short line, such as `ctx 42% · 5h 30% · wk 12%`. It also adds one line to the events file. That line keeps the session id, time, model id, context percent and the two limit windows (percent and reset time). It never keeps cost (use ccusage for cost) or workspace text. It always exits 0 and prints `loopview` on bad input.
+
+With `--claude-code`, the header shows the newest Claude limits (`claude 5h 30% · wk 12%`), ahead of Codex limits, and `--json` fills `rate_limits.claude` in the same shape as `rate_limits.codex`. The session detail title (Enter on the Sessions page) shows `ctx 42%` from the newest snapshot of that session.
+
+Add it yourself in `~/.claude/settings.json`:
+
+```json
+{
+  "statusLine": { "type": "command", "command": "loopview --statusline" }
+}
+```
+
+To keep your own statusline script, put it in `LOOPVIEW_STATUSLINE_CMD`. loopview then runs it with `sh -c`, gives it the same stdin, and prints its output instead of its own line:
+
+```json
+{
+  "statusLine": { "type": "command", "command": "LOOPVIEW_STATUSLINE_CMD=~/.claude/statusline.sh loopview --statusline" }
+}
+```
+
 CI runs on Linux for every change. Pull requests into `release/*` and tags `v*` also build on macOS and Windows.
 
 ## What it is for

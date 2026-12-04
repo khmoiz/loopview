@@ -68,6 +68,9 @@ struct Cli {
     /// Agent hook sink: one hook JSON on stdin, one line to the events file. Always exits 0.
     #[arg(long)]
     hook: bool,
+    /// Claude Code statusline: JSON on stdin, prints context and limit use, saves it. Always exits 0.
+    #[arg(long)]
+    statusline: bool,
     /// Serve four session tools over MCP (stdio JSON-RPC). Needs --claude-code, --codex or --demo.
     #[arg(
         long,
@@ -158,6 +161,11 @@ fn main() -> ExitCode {
     // `--hook` runs inside the agent's hook: before clap, so no argument mix can make it fail or print.
     if std::env::args_os().skip(1).any(|a| a == "--hook") {
         hooks::run_stdin(now_epoch());
+        return ExitCode::SUCCESS;
+    }
+    // `--statusline` runs on every Claude Code status refresh: before clap too, always prints, always exits 0.
+    if std::env::args_os().skip(1).any(|a| a == "--statusline") {
+        hooks::run_statusline(now_epoch());
         return ExitCode::SUCCESS;
     }
     let mut cli = match Cli::try_parse() {
@@ -273,6 +281,16 @@ fn view(cli: &Cli) -> ExitCode {
         metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
         gitinfo::fill(&mut metrics.sessions);
         set_health(&mut metrics.sessions, now);
+        if cli.claude_code.is_some() {
+            // `--statusline` snapshots: Claude limits for the header and `--json`, context percent per session.
+            let sl = hooks::read_statusline(&hooks::events_path());
+            if let Some(r) = sl.rate_limits {
+                metrics.rate_limits.insert("claude".to_string(), r);
+            }
+            for s in &mut metrics.sessions {
+                s.context_pct = sl.context.get(&s.id).copied();
+            }
+        }
     }
     if cli.json {
         let mut app = App::new(metrics, file, cli.board.clone(), now);
