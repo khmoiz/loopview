@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "loopview metrics file",
+  "description": "runs/loop/metrics/latest-live.json (--file). See docs/ADAPTER.md. generated must not be more than 5 minutes in the future (not expressible here; --check enforces it). Unknown fields are allowed.",
+  "type": "object",
+  "required": ["generated", "health", "cards"],
+  "properties": {
+    "generated": { "type": "string", "format": "date-time" },
+    "scope": { "type": "string" },
+    "health": {
+      "type": "object",
+      "required": ["overall", "metrics"],
+      "properties": {
+        "overall": { "type": "string" },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "value": { "type": ["number", "null"] },
+              "state": { "type": "string", "description": "green, amber or red" }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "cards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["card"],
+        "properties": {
+          "card": { "type": "string" },
+          "code": { "type": "string" },
+          "title": { "type": "string" },
+          "done": { "type": "boolean" },
+          "acked": { "type": "boolean" },
+          "tracked": { "type": "boolean" },
+          "tries": { "type": "integer", "minimum": 0 },
+          "verdicts": { "type": "array", "items": { "type": "string" } },
+          "reviewers": { "type": "array", "items": { "type": "string" } },
+          "first_pass": { "type": "string" },
+          "done_without_ack": { "type": "boolean" },
+          "escalations": { "type": "integer", "minimum": 0 },
+          "executor": { "type": "string" },
+          "tokens_in": { "type": "integer", "minimum": 0 },
+          "tokens_out": { "type": "integer", "minimum": 0 },
+          "total_tokens": { "type": "integer", "minimum": 0 },
+          "tokens_per_run": { "type": "number" },
+          "heavy": { "type": "boolean" },
+          "cost_usd": { "type": "number" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["good", "bad", "higher_is_better"],
+        "properties": {
+          "good": { "type": "number" },
+          "bad": { "type": "number" },
+          "higher_is_better": { "type": "boolean" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "executors": { "type": "object" },
+    "reviewers": { "type": "object" },
+    "profiles": { "type": "object" },
+    "models": { "type": "object" },
+    "areas": { "type": "object" },
+    "context": { "type": "object" },
+    "durations": { "type": "object" },
+    "causes": { "type": "object" },
+    "system": { "type": "object" },
+    "notes": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": true
+}

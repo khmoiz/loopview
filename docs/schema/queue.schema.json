@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "loopview queue file",
+  "description": "runs/loop/live/queue.json (--queue). See docs/ADAPTER.md. Unknown fields are allowed. card.state is not an enum here: the demo uses values outside the flow list (e.g. deps).",
+  "type": "object",
+  "required": ["generated", "queues", "cards"],
+  "properties": {
+    "generated": { "type": "string", "format": "date-time" },
+    "queues": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["depth", "oldest_min", "running"],
+        "properties": {
+          "depth": { "type": "integer", "minimum": 0 },
+          "oldest_min": { "type": "number", "minimum": 0 },
+          "running": { "type": "integer", "minimum": 0 }
+        },
+        "additionalProperties": true
+      }
+    },
+    "tiers": {
+      "type": "object",
+      "properties": {
+        "base": { "type": "integer", "minimum": 0 },
+        "higher": { "type": "integer", "minimum": 0 },
+        "top": { "type": "integer", "minimum": 0 },
+        "advisor": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": true
+    },
+    "cards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "code", "title", "queue", "state", "group", "age_min", "why"],
+        "properties": {
+          "id": { "type": "string" },
+          "code": { "type": "string" },
+          "title": { "type": "string" },
+          "queue": { "type": "string" },
+          "state": { "type": "string" },
+          "group": { "type": "string" },
+          "age_min": { "type": "number", "minimum": 0 },
+          "why": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

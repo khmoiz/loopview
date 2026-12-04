@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "loopview flow file",
+  "description": "runs/loop/flow/<board>.json (--board or --flow). See docs/ADAPTER.md. Unknown fields are allowed.",
+  "type": "object",
+  "required": ["generated", "board", "cards", "side"],
+  "properties": {
+    "generated": { "type": "string", "format": "date-time" },
+    "board": { "type": "string", "minLength": 1 },
+    "stages": { "type": "array", "items": { "type": "string" }, "description": "Column names in order. The app reads at most 16." },
+    "format": { "type": "integer", "minimum": 1 },
+    "side": {
+      "type": "object",
+      "description": "Holds health, owner, advisor, engine, watch. May be {}.",
+      "properties": {
+        "health": {
+          "type": "object",
+          "properties": { "state": { "type": "string" }, "cause": { "type": "string" } },
+          "additionalProperties": true
+        },
+        "owner": { "type": "object", "properties": { "cards": { "type": "array", "items": { "type": "string" } } }, "additionalProperties": true },
+        "advisor": { "type": "object", "properties": { "cards": { "type": "array", "items": { "type": "string" } } }, "additionalProperties": true },
+        "engine": { "type": "object" },
+        "watch": { "type": "object" }
+      },
+      "additionalProperties": true
+    },
+    "system": { "type": "object" },
+    "cards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["card", "code", "group", "title", "state", "wire_stage", "in_stage_minutes", "profile", "served_model"],
+        "properties": {
+          "card": { "type": "string" },
+          "code": { "type": "string" },
+          "group": { "type": "string" },
+          "title": { "type": "string" },
+          "state": { "type": "string", "enum": ["queued", "run", "done", "stuck", "on_you", "parked"] },
+          "wire_stage": { "type": "string", "description": "Column name. Matched exactly against stages when stages is given." },
+          "in_stage_minutes": { "type": "number", "minimum": 0 },
+          "profile": { "type": "string" },
+          "served_model": { "type": "string" },
+          "status": { "type": "string" },
+          "stage": { "type": "string" },
+          "parents": { "type": "array", "items": { "type": "string" }, "description": "Card codes." },
+          "cause": { "type": "string" },
+          "next_action": { "type": "string" },
+          "refused": { "type": "string" },
+          "rework": { "type": "boolean" },
+          "runs": { "type": "integer", "minimum": 0 },
+          "detour_from": { "type": "string" },
+          "round": { "type": "integer", "minimum": 1 },
+          "model_source": { "type": "string" },
+          "model_pin": { "type": "string" },
+          "profile_default": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}
