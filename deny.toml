@@ -7,7 +7,7 @@ allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
 confidence-threshold = 0.8
 
 [bans]
-multiple-versions = "warn" # shared transitive duplicates (syn 2 and 3) are not a risk here
+multiple-versions = "warn" # shared transitive duplicates (syn 1, 2 and 3) are not a risk here
 
 [sources]
 unknown-registry = "deny"
