@@ -40,13 +40,13 @@ struct Cli {
     /// Print the plain summary and exit. Also used when stdout is not a terminal.
     #[arg(long)]
     plain: bool,
-    /// Print the flow data as one JSON object and exit (for the orchestrator). Needs a flow file.
+    /// One JSON object: Flow data, and `sessions` with --claude-code or --codex. Has `schema_version`.
     #[arg(long)]
     json: bool,
     /// Start with the rows narrowed to these terms (any term matches; Backspace or Esc clears).
     #[arg(long, value_name = "TEXT")]
     filter: Option<String>,
-    /// With --plain: the request rows of every session whose id starts with this prefix (exit 1 if none).
+    /// Session id prefix: request rows (--plain) or `requests` (--json). Exit 1 if none match.
     #[arg(long, value_name = "ID_PREFIX")]
     session: Option<String>,
     /// Show the built-in demo board (invented data, board `demo`). Combines with --plain and --json.
@@ -67,6 +67,7 @@ struct Cli {
 const DEMO_METRICS: &str = include_str!("../demo/metrics.json");
 const DEMO_FLOW: &str = include_str!("../demo/flow.json");
 const DEMO_QUEUE: &str = include_str!("../demo/queue.json");
+const DEMO_SESSIONS: &str = include_str!("../demo/sessions.json");
 const DEMO_TIME: &str = "__GENERATED__";
 
 /// Writes the demo files under the temp dir and makes that dir the current folder, so the default paths read them.
@@ -186,6 +187,8 @@ fn view(cli: &Cli) -> ExitCode {
         all.sort_by_key(|s| std::cmp::Reverse(s.last_record));
         claude::Ingest { sessions: all, ..Default::default() }
     });
+    // --demo is a session source too: its sessions come from the demo file (see below).
+    let sessions_on = ingest.is_some() || cli.demo;
     let ingest_only = ingest.is_some() && cli.file.is_none();
     if cli.check {
         if let Some(i) = &ingest {
@@ -222,22 +225,33 @@ fn view(cli: &Cli) -> ExitCode {
             }
         }
     };
-    metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
     let now = now_epoch();
-    set_health(&mut metrics.sessions, now);
+    if cli.demo {
+        // Fixed times and health from the file, so the demo screens stay the same.
+        metrics.sessions = claude::demo_sessions(DEMO_SESSIONS);
+        metrics.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+    } else {
+        metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
+        set_health(&mut metrics.sessions, now);
+    }
     if cli.json {
         let mut app = App::new(metrics, file, cli.board.clone(), now);
         if let Some(flow) = cli.flow.clone() {
             app.flow_path = flow;
         }
         app.reload_flow();
-        return match plain::json(&app) {
-            Some(value) => {
+        let sessions = sessions_on.then_some(app.metrics.sessions.as_slice());
+        return match plain::json(&app, sessions, cli.session.as_deref()) {
+            Ok(Some(value)) => {
                 println!("{value}");
                 ExitCode::SUCCESS
             }
-            None => {
+            Ok(None) => {
                 let why = app.flow_error.unwrap_or_else(|| "no flow data".to_string());
+                eprintln!("loopview: {why}");
+                ExitCode::from(1)
+            }
+            Err(why) => {
                 eprintln!("loopview: {why}");
                 ExitCode::from(1)
             }

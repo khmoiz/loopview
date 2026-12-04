@@ -73,3 +73,40 @@ fn codex_spawned_thread_gets_parent_id() {
     assert_eq!(child.parent_id.as_deref(), Some("c0dex147-0000-4000-8000-000000000001"));
     assert_eq!(get(&i.sessions, "c0dex147-0000-4000-8000-000000000001").parent_id, None);
 }
+
+#[test]
+fn json_children_carry_the_parent_id_and_the_parent_has_null() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_loopview"))
+        .args(["--json", "--claude-code", DIR])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let list = v["sessions"].as_array().expect("sessions array");
+    let by = |id: &str| list.iter().find(|s| s["id"] == id).expect("session in --json").clone();
+    assert!(by(PARENT)["parent_id"].is_null());
+    for c in ["agent-c1000001", "agent-c2000002"] {
+        assert_eq!(by(c)["parent_id"], PARENT);
+    }
+}
+
+/// A link named `subagents` and a linked child file both point outside the transcript dir: neither is read.
+#[cfg(unix)]
+#[test]
+fn linked_subagents_folder_and_files_are_not_read() {
+    use std::os::unix::fs::symlink;
+    let root = std::env::temp_dir().join(format!("loopview-subagents-link-{}", std::process::id()));
+    let outside = root.join("outside");
+    let proj = root.join("projects/proj");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(proj.join("p1")).unwrap();
+    std::fs::create_dir_all(proj.join("p2/subagents")).unwrap();
+    let rec =
+        r#"{"type":"assistant","sessionId":"x","requestId":"r9","message":{"model":"m","usage":{"input_tokens":7}}}"#;
+    std::fs::write(outside.join("agent-out.jsonl"), format!("{rec}\n")).unwrap();
+    symlink(&outside, proj.join("p1/subagents")).unwrap();
+    symlink(outside.join("agent-out.jsonl"), proj.join("p2/subagents/agent-link.jsonl")).unwrap();
+    let i = claude::read_dir(&root.join("projects"));
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!((i.files, i.sessions.len()), (0, 0), "{:?}", i.sessions.iter().map(|s| &s.id).collect::<Vec<_>>());
+}

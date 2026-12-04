@@ -5,15 +5,53 @@ use serde_json::{json, Value};
 
 use crate::app::App;
 use crate::check::visible;
-use crate::claude::Session;
+use crate::claude::{Request, Session};
 use crate::data::{self, Metrics, Queue, QueueCard, STATES};
 
 /// The wire columns of the Flow page, in order. A card on another wire stage is listed under its own name.
 const LANES: [&str; 6] = ["queued", "plan", "worker", "reviewer", "done", "advisor"];
 
-/// `loopview --json`: the Flow data as one object, read from the same App the Flow page draws. None when the
-/// flow file is not loaded.
-pub fn json(app: &App) -> Option<Value> {
+/// Schema version of `--json`. Bump it only when a field is removed or changes meaning (docs/schema/sessions.schema.json).
+pub const SCHEMA_VERSION: u64 = 1;
+/// Tools listed per session in `top_tools`.
+const TOP_TOOLS: usize = 5;
+
+/// `loopview --json`: one object. `schema_version` always. The Flow fields when the flow file is loaded. `sessions`
+/// when a session source is on (`sessions` is Some). With `session`, each session whose id starts with it carries its
+/// `requests`; Err when that prefix matches none. None when there is neither flow nor sessions data.
+pub fn json(app: &App, sessions: Option<&[Session]>, session: Option<&str>) -> Result<Option<Value>, String> {
+    if app.flow.is_none() && sessions.is_none() {
+        return Ok(None);
+    }
+    if let (Some(p), None) = (session, sessions) {
+        return Err(format!("--session {p} needs a session source: --claude-code or --codex"));
+    }
+    let mut doc = serde_json::Map::new();
+    doc.insert("schema_version".into(), json!(SCHEMA_VERSION));
+    if let Some(Value::Object(flow)) = flow_json(app) {
+        doc.extend(flow);
+    }
+    if let Some(list) = sessions {
+        if let Some(p) = session {
+            if p.is_empty() || !list.iter().any(|s| s.id.starts_with(p)) {
+                // an empty prefix would match every session and dump every request
+                return Err(format!("No session id starts with {p}"));
+            }
+        }
+        let rows: Vec<Value> = list
+            .iter()
+            .map(|s| {
+                let want = session.filter(|p| s.id.starts_with(p)).map(|_| s.requests.as_slice());
+                session_json(s, want)
+            })
+            .collect();
+        doc.insert("sessions".into(), Value::Array(rows));
+    }
+    Ok(Some(Value::Object(doc)))
+}
+
+/// The Flow fields of `--json`, read from the same App the Flow page draws. None when the flow file is not loaded.
+fn flow_json(app: &App) -> Option<Value> {
     let m = &app.metrics;
     let flow = app.flow.as_ref()?;
     let counts: BTreeMap<&str, usize> =
@@ -50,6 +88,50 @@ pub fn json(app: &App) -> Option<Value> {
             "health": health,
         },
     }))
+}
+
+/// One session of `--json`. Null, not missing, for a value the transcript does not give. `requests` is null
+/// unless `requests` is Some (`--session` matched this session).
+pub fn session_json(s: &Session, requests: Option<&[Request]>) -> Value {
+    let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
+    tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    let top: Vec<Value> = tools.into_iter().take(TOP_TOOLS).map(|(n, c)| json!({"name": n, "calls": c})).collect();
+    let source = match s.source {
+        crate::claude::Source::Claude => "claude_code",
+        crate::claude::Source::Codex => "codex",
+    };
+    let requests = requests.map(|rs| {
+        rs.iter()
+            .map(|r| {
+                json!({
+                    "time": r.time.map(data::iso_utc),
+                    "model": r.model.as_deref(),
+                    "prompt": r.prompt,
+                    "output": r.output,
+                    "error": r.error,
+                    "tools": r.tools.iter().map(|t| &**t).collect::<Vec<&str>>(),
+                })
+            })
+            .collect::<Vec<Value>>()
+    });
+    json!({
+        "id": s.id,
+        "source": source,
+        "model": s.model,
+        "cwd": s.cwd,
+        "started": s.first_record.map(data::iso_utc),
+        "last_record": s.last_record.map(data::iso_utc),
+        "turns": s.turns,
+        "tool_calls": s.tool_calls,
+        "errors": s.tool_errors,
+        "peak_prompt_tokens": s.peak_prompt_tokens,
+        "health": s.health,
+        "top_tools": top,
+        "parent_id": s.parent_id,
+        "repo": null,
+        "branch": null,
+        "requests": requests,
+    })
 }
 
 pub fn summary(m: &Metrics, now: i64) -> String {
