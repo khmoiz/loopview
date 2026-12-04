@@ -2054,3 +2054,33 @@ fn sessions_enter_opens_the_row_shown_after_sort() {
     app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(app.session.as_deref(), Some("b0000334-0000-4000-8000-000000000334"));
 }
+
+#[test]
+fn demo_shows_the_sessions_tab_with_every_health_word() {
+    let mut app = app_from(GOOD);
+    app.metrics.sessions = loopview::claude::demo_sessions(include_str!("../demo/sessions.json"));
+    app.metrics.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+    assert!(app.pages().contains(&Page::Sessions));
+    app.handle_key(key('S'));
+    let (text, _) = screen(&app, &Theme::new(false, false), 120, 34);
+    assert!(text.contains("S Sessions"), "{text}");
+    for word in [" alive ", " stalled ", " gone ", " - "] {
+        assert!(text.contains(word), "no {word:?}\n{text}");
+    }
+    let first = app.visible_sessions()[0];
+    assert_eq!(first.health, Some("alive"), "newest first puts an alive session on top");
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let (detail, _) = screen(&app, &Theme::new(false, false), 120, 34);
+    assert!(detail.contains("Session 7f3a9c21 requests") && detail.contains("Read, Grep"), "{detail}");
+}
+
+#[test]
+fn every_demo_session_has_distinct_requests_and_one_error() {
+    for s in loopview::claude::demo_sessions(include_str!("../demo/sessions.json")) {
+        let r = &s.requests;
+        assert!(r.len() >= 2 && r.iter().any(|q| q.error), "{}", s.id);
+        for (i, a) in r.iter().enumerate() {
+            assert!(r[i + 1..].iter().all(|b| a.time != b.time && a.prompt != b.prompt), "{}", s.id);
+        }
+    }
+}
