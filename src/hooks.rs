@@ -196,6 +196,7 @@ pub const WRAP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 /// WRAP_TIMEOUT. Stdin and stdout move on their own threads, so a child that reads late cannot block us.
 fn wrap(cmd: &str, input: String) -> Option<Vec<u8>> {
     use std::process::{Command, Stdio};
+    no_inherit_std_handles();
     let mut child = Command::new("sh")
         .args(["-c", cmd])
         .stdin(Stdio::piped())
@@ -230,13 +231,31 @@ fn wrap(cmd: &str, input: String) -> Option<Vec<u8>> {
             Some(buf)
         }
         Err(_) => {
-            // shortcut: only `sh` is killed. A grandchild that keeps the pipe open lives on, but we no longer wait.
+            // shortcut: only `sh` is killed. A grandchild lives on, but it holds no pipe of ours or our caller's.
             let _ = child.kill();
             let _ = child.wait();
             None
         }
     }
 }
+
+/// Windows: the child inherits every inheritable handle, and its grandchildren too. Our own stdin, stdout and
+/// stderr are the caller's pipes, so a grandchild left after the kill (`sleep 5`) kept the caller waiting for
+/// EOF past the timeout (#187). Clear their inherit flag. The child's own pipes are set up by `Command`.
+#[cfg(windows)]
+fn no_inherit_std_handles() {
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: GetStdHandle has no preconditions. SetHandleInformation fails harmlessly on a null or bad handle.
+        unsafe {
+            SetHandleInformation(GetStdHandle(id), HANDLE_FLAG_INHERIT, 0);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn no_inherit_std_handles() {}
 
 /// What the newest statusline lines say: the newest Claude limit snapshot, and per session the newest context
 /// percent with its snapshot time.

@@ -104,7 +104,6 @@ fn json_shows_claude_limits_from_the_snapshot() {
 }
 
 #[test]
-#[cfg(unix)] // Windows: a wrapped grandchild can hold the line past the timeout (README Limits, #187)
 fn wrapped_command_past_the_timeout_gives_our_own_line() {
     let d = dir("slow");
     let events = d.join("events.jsonl");
