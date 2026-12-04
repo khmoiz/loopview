@@ -1506,7 +1506,11 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .map(|s| {
             let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-            let tools = tools.iter().map(|(n, c)| format!("{n} {c}")).collect::<Vec<_>>().join(", ");
+            let tools = tools
+                .iter()
+                .map(|(n, c)| format!("{} {c}", clip(n, tools_w.saturating_sub(c.to_string().len() + 1))))
+                .collect::<Vec<_>>()
+                .join(", ");
             row_right(
                 vec![
                     s.id.chars().take(8).collect(),
