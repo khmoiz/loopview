@@ -1943,6 +1943,20 @@ fn sessions_page_lists_fixture_sessions_with_their_top_tools() {
 }
 
 #[test]
+fn sessions_page_nests_subagents_under_their_parent() {
+    let mut app = App::new(data::empty(), PathBuf::from("none.json"), "jobhunter-loop".into(), NOW);
+    app.metrics.sessions = loopview::claude::read_dir(std::path::Path::new("tests/fixtures/claude_subagents")).sessions;
+    app.page = Page::Sessions;
+    for (w, h) in [(80, 24), (120, 34)] {
+        let text = screen_text(&app, w, h);
+        let p = text.find("e0000147 +2").expect("parent row with child count");
+        let a = text.find("├ c2000002").expect("first child row");
+        let b = text.find("└ c1000001").expect("last child row");
+        assert!(p < a && a < b, "{text}");
+    }
+}
+
+#[test]
 fn tokens_fill_shows_a_dash_when_the_window_is_unknown() {
     let mut app = transcript_app();
     app.metrics.context = None;

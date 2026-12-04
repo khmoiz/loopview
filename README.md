@@ -47,9 +47,11 @@ cargo run --release -- --demo
 
 Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour entry otherwise. Set `NO_COLOR` to a non-empty value to turn off colour. Every state also has a symbol and a word, so nothing is lost.
 
-Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` (default `~/.claude/projects`). Alone, it reads no metrics file. The `S` key opens the Sessions page: turns, tool calls, tool errors and peak prompt per session. It shows tool names only, never prompt or tool text. With `--file`, the metrics file wins on a conflict. `--check` prints the count of malformed lines.
+Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` and subagent files `DIR/*/<session>/subagents/*.jsonl` (default `~/.claude/projects`). Alone, it reads no metrics file. The `S` key opens the Sessions page: turns, tool calls, tool errors and peak prompt per session. It shows tool names only, never prompt or tool text. With `--file`, the metrics file wins on a conflict. `--check` prints the count of malformed lines.
 
 Codex CLI transcripts: `loopview --codex [DIR]` reads `DIR/**/*.jsonl` (default `~/.codex/sessions`) the same way. Prompt tokens are `input_tokens`, which already holds cached input. Give both flags to read both sources. A process named `codex` counts as an agent for session health.
+
+Subagent sessions show under the session that started them: the parent row shows `+N` children, each child row starts with `├` or `└`. `--plain` adds `children N` to a parent line and `parent <id>` to a child line. Each session keeps its own usage and health. A request id in both a parent and a child file counts once, with the parent.
 
 No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits. `loopview --demo --json` prints the flow data as one JSON object.
 

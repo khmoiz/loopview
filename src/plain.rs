@@ -138,10 +138,19 @@ pub fn sessions(list: &[Session]) -> String {
         n if n == list.len() => format!("Agent sessions: {n}\n"),
         n => format!("Agent sessions: {} (Claude Code {}, Codex {n})\n", list.len(), list.len() - n),
     };
-    for s in list {
+    let all: Vec<&Session> = list.iter().collect();
+    for (s, _) in crate::claude::nest(&all) {
         let model = field(s.model.as_deref().unwrap_or("?"));
+        // A subagent line names its parent; a parent line counts its children. Both go at the end, so older fields keep their place.
+        let tree = match &s.parent_id {
+            Some(p) => format!(" parent {}", field(p)),
+            None => match crate::claude::child_count(list, &s.id) {
+                0 => String::new(),
+                n => format!(" children {n}"),
+            },
+        };
         out += &format!(
-            "{} {model} turns {} tools {} errors {} peak {}\n",
+            "{} {model} turns {} tools {} errors {} peak {}{tree}\n",
             visible(&s.id),
             s.turns,
             s.tool_calls,

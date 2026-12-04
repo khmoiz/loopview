@@ -1,6 +1,6 @@
 //! Reads Claude Code transcripts (`<dir>/*/*.jsonl`). Read only. Keeps counts, token numbers and tool names;
 //! never prompt, code or error text.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,6 +11,8 @@ use serde_json::Value;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Session {
     pub id: String,
+    /// The session that started this one (a subagent); None for a top-level session.
+    pub parent_id: Option<String>,
     /// The agent that wrote the transcript.
     pub source: Source,
     /// The last model seen in the session.
@@ -87,30 +89,49 @@ struct Acc {
 /// shortcut: 16 MiB per line bounds memory, a real record over that is skipped; raise it if usage is lost.
 const MAX_LINE: u64 = 16 << 20;
 
-/// Reads every `<dir>/*/*.jsonl`, line by line. A missing or unreadable dir gives an empty result, never an error.
+/// Reads every `<dir>/*/*.jsonl` and every subagent file `<dir>/*/<session>/subagents/*.jsonl`, line by line.
+/// A missing or unreadable dir gives an empty result, never an error.
 /// Symlinks are skipped, so a link cannot pull in files from outside the transcript dir.
 pub fn read_dir(dir: &Path) -> Ingest {
     let mut acc: BTreeMap<String, Acc> = BTreeMap::new();
     let mut out = Ingest::default();
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
-        .collect();
+    let entries = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().collect::<Vec<_>>();
+    let is_dir = |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir());
+    let jsonl = |e: &std::fs::DirEntry| {
+        e.file_type().is_ok_and(|t| t.is_file()) && e.path().extension().is_some_and(|x| x == "jsonl")
+    };
+    // (file, parent session id): None for a top-level transcript.
+    let mut files: Vec<(PathBuf, Option<String>)> = Vec::new();
+    for project in entries(dir).into_iter().filter(is_dir) {
+        for e in entries(&project.path()) {
+            if jsonl(&e) {
+                files.push((e.path(), None));
+            } else if is_dir(&e) {
+                let parent = e.file_name().to_string_lossy().into_owned();
+                let sub = e.path().join("subagents");
+                files.extend(entries(&sub).into_iter().filter(jsonl).map(|f| (f.path(), Some(parent.clone()))));
+            }
+        }
+    }
     files.sort();
-    for path in files {
+    for (path, parent) in files {
         let Ok(file) = std::fs::File::open(&path) else { continue };
         out.files += 1;
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         // Claude Code names the project dir after its cwd with `/` as `-`.
         // shortcut: a `-` inside a dir name decodes as `/`; records with `cwd` avoid this.
-        let project = path.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().replace('-', "/"));
-        out.malformed += read_lines(std::io::BufReader::new(file), &stem, project.as_deref(), &mut acc);
+        let project_dir =
+            if parent.is_some() { path.parent().and_then(Path::parent).and_then(Path::parent) } else { path.parent() };
+        let project = project_dir.and_then(Path::file_name).map(|n| n.to_string_lossy().replace('-', "/"));
+        // A subagent record carries its parent's sessionId, so the file name keys the child.
+        let child = parent.as_ref().map(|p| (stem.clone(), p.clone()));
+        out.malformed += read_lines(std::io::BufReader::new(file), &stem, project.as_deref(), child.as_ref(), &mut acc);
+    }
+    // One request counts once: a child request id the parent also holds stays with the parent.
+    let parent_keys: HashSet<String> =
+        acc.values().filter(|a| a.s.parent_id.is_none()).flat_map(|a| a.usage.keys().cloned()).collect();
+    for a in acc.values_mut().filter(|a| a.s.parent_id.is_some()) {
+        a.usage.retain(|k, _| !parent_keys.contains(k));
     }
     out.sessions = acc.into_values().map(finish).collect();
     // Newest first; None sorts last because Reverse(None) is the greatest.
@@ -118,9 +139,34 @@ pub fn read_dir(dir: &Path) -> Ingest {
     out
 }
 
+/// Puts each child right after its parent, keeping the given order inside each level. Returns (session, is child).
+/// A child whose parent is not in the list stays at the top level.
+pub fn nest<'a>(list: &[&'a Session]) -> Vec<(&'a Session, bool)> {
+    let ids: HashSet<&str> = list.iter().map(|s| s.id.as_str()).collect();
+    let is_child = |s: &Session| s.parent_id.as_deref().is_some_and(|p| p != s.id && ids.contains(p));
+    let mut out = Vec::with_capacity(list.len());
+    for s in list.iter().filter(|s| !is_child(s)) {
+        out.push((*s, false));
+        out.extend(list.iter().filter(|c| is_child(c) && c.parent_id.as_deref() == Some(&s.id)).map(|c| (*c, true)));
+    }
+    out
+}
+
+/// The number of sessions in `list` whose parent is `id`.
+pub fn child_count(list: &[Session], id: &str) -> usize {
+    list.iter().filter(|s| s.parent_id.as_deref() == Some(id)).count()
+}
+
 /// Reads one transcript. Returns the count of malformed lines.
-fn read_lines(r: impl BufRead, stem: &str, project: Option<&str>, acc: &mut BTreeMap<String, Acc>) -> u64 {
-    for_each_object(r, |v| read_record(&v, stem, project, acc))
+/// `child` is (own id, parent id) for a subagent transcript.
+fn read_lines(
+    r: impl BufRead,
+    stem: &str,
+    project: Option<&str>,
+    child: Option<&(String, String)>,
+    acc: &mut BTreeMap<String, Acc>,
+) -> u64 {
+    for_each_object(r, |v| read_record(&v, stem, project, child, acc))
 }
 
 /// Calls `f` with each line that is a JSON object. Returns the count of malformed lines.
@@ -157,7 +203,13 @@ pub(crate) fn for_each_object(mut r: impl BufRead, mut f: impl FnMut(Value)) -> 
     bad
 }
 
-fn read_record(v: &Value, stem: &str, project: Option<&str>, acc: &mut BTreeMap<String, Acc>) {
+fn read_record(
+    v: &Value,
+    stem: &str,
+    project: Option<&str>,
+    child: Option<&(String, String)>,
+    acc: &mut BTreeMap<String, Acc>,
+) {
     let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
     if !matches!(kind, "user" | "assistant" | "system") {
         return;
@@ -167,9 +219,13 @@ fn read_record(v: &Value, stem: &str, project: Option<&str>, acc: &mut BTreeMap<
     if model == Some("<synthetic>") {
         return;
     }
-    let id = v.get("sessionId").and_then(Value::as_str).unwrap_or(stem).to_string();
+    let id = match child {
+        Some((own, _)) => own.clone(),
+        None => v.get("sessionId").and_then(Value::as_str).unwrap_or(stem).to_string(),
+    };
     let a = acc.entry(id.clone()).or_default();
     a.s.id = id;
+    a.s.parent_id = child.map(|(_, p)| p.clone());
     match v.get("cwd").and_then(Value::as_str) {
         Some(c) => a.s.cwd = Some(c.to_string()),
         None if a.s.cwd.is_none() => a.s.cwd = project.map(str::to_string),
@@ -331,7 +387,7 @@ mod tests {
             .as_bytes(),
         );
         let mut acc = BTreeMap::new();
-        assert_eq!(read_lines(std::io::Cursor::new(data), "s1", None, &mut acc), 1);
+        assert_eq!(read_lines(std::io::Cursor::new(data), "s1", None, None, &mut acc), 1);
         assert_eq!(acc["s1"].s.model.as_deref(), Some("m"));
     }
 
@@ -344,7 +400,7 @@ mod tests {
         .into_bytes();
         data.extend_from_slice(br#"{"type":"assistant""#);
         let mut acc = BTreeMap::new();
-        let bad = read_lines(std::io::BufReader::new(Broken(&data)), "s1", None, &mut acc);
+        let bad = read_lines(std::io::BufReader::new(Broken(&data)), "s1", None, None, &mut acc);
         assert_eq!(bad, 1);
         assert_eq!(acc["s1"].usage.len(), 1);
     }

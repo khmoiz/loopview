@@ -475,7 +475,8 @@ impl App {
             SessionSort::Errors => v.sort_by_key(|s| std::cmp::Reverse(s.tool_errors)),
             SessionSort::Turns => v.sort_by_key(|s| std::cmp::Reverse(s.turns)),
         }
-        v
+        // Children follow their parent, so the list reads as a tree; the sort holds inside each level.
+        crate::claude::nest(&v).into_iter().map(|(s, _)| s).collect()
     }
 
     /// The session the detail view shows, if one is open and still loaded.
