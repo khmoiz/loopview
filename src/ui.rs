@@ -1056,11 +1056,7 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 
 /// The model a card ran on, through its executor's profile. "no data" when either is missing.
 fn card_model(m: &Metrics, c: &data::Card) -> String {
-    c.executor
-        .as_ref()
-        .and_then(|e| m.profiles.get(e))
-        .and_then(|p| p.seen.clone().or(p.configured.clone()))
-        .unwrap_or_else(|| "no data".to_string())
+    m.card_model(c).unwrap_or_else(|| "no data".to_string())
 }
 
 /// The cards of one executor, from cards[].
@@ -1261,6 +1257,9 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     );
 }
 
+/// One row of the context fill table: name, model, peak prompt tokens, window, fill.
+type FillRow = (String, String, Option<u64>, Option<u64>, f64);
+
 fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.context.is_none() {
         return no_data(f, area, NO_METRICS, t);
@@ -1319,20 +1318,56 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 ("role", "not_in_span") => "other (no span)".to_string(),
                 _ => format!("{kind}: {}", g.name),
             };
-            groups.push(row(vec![
-                label,
-                g.count.to_string(),
-                tokens_mean(g.tokens_in_mean),
-                tokens_mean(g.tokens_out_mean),
-                cost(g.cost_usd),
-            ]));
+            // Fill is per model; the other groups leave the cell empty.
+            let fill = if kind == "model" { pct(app.metrics.model_fill(&g.name)) } else { String::new() };
+            groups.push(row_right(
+                vec![
+                    label,
+                    g.count.to_string(),
+                    tokens_mean(g.tokens_in_mean),
+                    tokens_mean(g.tokens_out_mean),
+                    cost(g.cost_usd),
+                    fill,
+                ],
+                &[5],
+            ));
         }
     }
+    // The fill rows take the rows the group table leaves: each model with a fill, then the top cards by fill.
+    let groups_h = groups.len() as u16 + 2;
+    let room = mid.height.saturating_sub(groups_h + 2) as usize;
+    let mut fill: Vec<FillRow> = app
+        .metrics
+        .models
+        .iter()
+        .filter_map(|m| {
+            let f = app.metrics.model_fill(&m.name)?;
+            Some((
+                format!("model: {}", m.name),
+                String::new(),
+                app.metrics.model_peak(&m.name),
+                app.metrics.window_of(&m.name),
+                f,
+            ))
+        })
+        .collect();
+    let cards = app.metrics.top_fill(room.saturating_sub(fill.len()));
+    fill.extend(cards.into_iter().map(|(name, model, peak, f)| {
+        let window = app.metrics.window_of(&model);
+        (name, model, Some(peak), window, f)
+    }));
+    fill.truncate(room);
+    let (mid, fill_area) = if fill.is_empty() {
+        (mid, None)
+    } else {
+        let [g, rest] = Layout::vertical([Constraint::Length(groups_h), Constraint::Min(0)]).areas(mid);
+        (g, Some(rest))
+    };
     let mid_body = section(f, mid, "Mean tokens per run: role, model, job step", t);
-    table(
+    table_right(
         f,
-        mid_body,
-        &["Group", "Runs", "Tokens in", "Tokens out", "Cost"],
+        right_margin(mid_body),
+        &["Group", "Runs", "Tokens in", "Tokens out", "Cost", "Fill"],
         groups,
         vec![
             Constraint::Min(18),
@@ -1340,10 +1375,41 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             Constraint::Length(12),
             Constraint::Length(12),
             Constraint::Length(10),
+            Constraint::Length(9),
         ],
         None,
         t,
+        &[5],
     );
+    if let Some(fill_area) = fill_area {
+        let fill_body = section(f, fill_area, "Context fill: peak prompt over window (models, then top cards)", t);
+        let name_w = (fill_body.width as usize).saturating_sub(52).max(8);
+        let rows = fill
+            .iter()
+            .map(|(name, model, peak, window, f)| {
+                row_right(
+                    vec![clip(name, name_w), clip(model, 18), count(*peak), count(*window), pct(Some(*f))],
+                    &[2, 3, 4],
+                )
+            })
+            .collect();
+        table_right(
+            f,
+            right_margin(fill_body),
+            &["Name", "Model", "Peak", "Window", "Fill"],
+            rows,
+            vec![
+                Constraint::Min(8),
+                Constraint::Length(18),
+                Constraint::Length(10),
+                Constraint::Length(10),
+                Constraint::Length(9),
+            ],
+            None,
+            t,
+            &[2, 3, 4],
+        );
+    }
     let spark_body = section(f, bottom, "Mean tokens in per try", t);
     let tries = app.metrics.per_try();
     if tries.is_empty() {
@@ -3142,5 +3208,34 @@ mod render_tests {
         let line = rows.iter().find(|r| r.contains("claude-sonnet-5-5")).expect("model row");
         assert!(line.trim_end().ends_with('…'), "flags cut without ellipsis: {line:?}");
         assert!(!line.contains("fallback fro "), "flags cut mid-word: {line:?}");
+    }
+
+    #[test]
+    fn tokens_context_fill_column_shows_at_80x24_and_120x34() {
+        let narrow = screen(Page::Tokens, 80, 24);
+        let head = narrow.iter().find(|r| r.contains("Group") && r.contains("Fill")).expect("fill header at 80x24");
+        assert!(head.trim_end().ends_with("Fill"), "{head:?}");
+        let sonnet = narrow.iter().find(|r| r.contains("model: claude-sonnet-5-5")).expect("model row");
+        assert!(sonnet.contains("97.0%"), "fill of the demo model at 80x24: {sonnet:?}");
+        let wide = screen(Page::Tokens, 120, 34);
+        assert!(wide.iter().any(|r| r.contains("Context fill: peak prompt over window")), "fill section at 120x34");
+        assert!(wide.iter().any(|r| r.contains("model: claude-sonnet-5-5") && r.contains("194.0 k")), "peak per model");
+        assert!(wide.iter().any(|r| r.contains("97.0%")), "fill at 120x34");
+    }
+
+    #[test]
+    fn model_without_a_window_shows_no_data_in_the_fill_column() {
+        let mut metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        for m in metrics.models.iter_mut() {
+            m.context_window = None;
+        }
+        let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
+        app.page = Page::Tokens;
+        let mut term = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
+        term.draw(|f| draw(f, &app, &Theme::new(false, false))).expect("draw");
+        let buf = term.backend().buffer().clone();
+        let rows: Vec<String> = (0..24).map(|y| (0..80).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect();
+        let sonnet = rows.iter().find(|r| r.contains("model: claude-sonnet-5-5")).expect("sonnet row");
+        assert!(sonnet.contains("no data") && !sonnet.contains("97.0%"), "{sonnet:?}");
     }
 }
