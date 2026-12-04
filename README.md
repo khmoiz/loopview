@@ -107,6 +107,7 @@ args = ["--mcp", "--codex"]
 Transcripts do not show a session that waits for you, or an agent that exited. Agent hooks do. `loopview --hook` reads one hook JSON on stdin and adds one line to the events file. It always exits 0, prints nothing and writes nothing on bad input, so it never blocks the agent. Each line keeps the event name, session id, time, cwd, the tool name of a failure and the notification type. It never keeps prompt text, tool input or tool output.
 
 Events file: `LOOPVIEW_EVENTS` (a full file path), else `$XDG_STATE_HOME/loopview/events.jsonl` when `XDG_STATE_HOME` is set and absolute, else `~/.local/state/loopview/events.jsonl`. At 5 MiB it moves to `events.jsonl.1` (the old `.1` goes). On macOS and Linux a new events file gets mode 0600. If the events file is a symlink, `--hook` writes nothing.
+`LOOPVIEW_CARD` in the hook's environment (1 to 64 chars: letters, digits, `-`, `_`) names the session's card. It counts first, before the folder and branch, but only when a loaded card has that id.
 
 What loopview does with the lines (only the newest line at or after the session's last transcript record counts):
 
