@@ -1,8 +1,13 @@
 //! `--hook` sink end to end: bad input, timing, rotation, and `waiting` / `session_gone` from a sink file.
 //! Each test uses its own temp folder and points `LOOPVIEW_EVENTS` there. All ids and paths are invented.
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
+#[cfg(unix)]
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+#[cfg(unix)]
+use std::process::Child;
+use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
