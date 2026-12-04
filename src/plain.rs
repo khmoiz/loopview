@@ -146,6 +146,36 @@ pub fn sessions(list: &[Session]) -> String {
     out
 }
 
+/// Sessions whose requests --plain lists; real data has tens of thousands of requests.
+/// shortcut: newest 5 sessions only, the TUI shows any session; add `--session <id>` if older ones are needed.
+pub const PLAIN_REQUEST_SESSIONS: usize = 5;
+
+/// One line per request of the newest PLAIN_REQUEST_SESSIONS sessions, under a header. Names and numbers only.
+pub fn requests(list: &[Session], offset: i64) -> String {
+    if list.is_empty() {
+        return String::new();
+    }
+    let n = PLAIN_REQUEST_SESSIONS.min(list.len());
+    let mut out = format!("Requests of the newest {n} sessions: session time model prompt output error tools\n");
+    for s in &list[..n] {
+        let id: String = visible(&s.id).chars().take(8).collect();
+        for r in &s.requests {
+            let model = r.model.as_deref().map_or("?", |m| m.strip_prefix("claude-").unwrap_or(m));
+            let tools: Vec<String> = r.tools.iter().map(|t| visible(t)).collect();
+            out += &format!(
+                "{id} {} {} {} {} {} {}\n",
+                crate::claude::hms(r.time, offset),
+                visible(model),
+                r.prompt,
+                r.output,
+                if r.error { "err" } else { "-" },
+                if tools.is_empty() { "-".to_string() } else { tools.join(",") }
+            );
+        }
+    }
+    out
+}
+
 // The same lines for --plain, or why there are none.
 pub fn queue(q: Result<&Queue, &String>) -> String {
     match q {

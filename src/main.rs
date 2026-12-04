@@ -229,6 +229,7 @@ fn view(cli: &Cli) -> ExitCode {
         let queue_path = cli.queue.clone().unwrap_or_else(data::queue_file);
         let text = plain::summary(&metrics, now)
             + &plain::sessions(&metrics.sessions)
+            + &plain::requests(&metrics.sessions, claude::local_offset())
             + &plain::queue(data::load_queue(&queue_path).as_ref());
         let _ = std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes());
         return ExitCode::SUCCESS;
@@ -236,6 +237,7 @@ fn view(cli: &Cli) -> ExitCode {
     let theme = Theme::from_env();
     let mut app = App::new(metrics, file, cli.board.clone(), now);
     app.text = cli.filter.clone().unwrap_or_default();
+    app.utc_offset = claude::local_offset();
     if ingest_only && !app.metrics.sessions.is_empty() {
         app.page = app::Page::Sessions;
     }
