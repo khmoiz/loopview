@@ -70,6 +70,20 @@ loopview --json --claude-code --codex --session 3f9a
 
 Session changes as a stream: `loopview --watch --json --claude-code --codex` stays open and prints one JSON line for each change, and nothing when nothing changes. Events: `session_started`, `health_changed`, `session_gone`. Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. Shape: `docs/schema/events.schema.json`. Pipe it into your script (`loopview --watch --json --codex | your-script`). A closed pipe ends the watch with exit 0.
 
+Agents as tools: `loopview --mcp --claude-code [DIR]` (or `--codex`, or `--demo`) runs a stdio MCP server. Four read-only tools: `list_sessions` (optional `source`), `get_session` (`id` prefix, with requests), `health` (counts per health state, looping and stalled ids) and `recent_errors` (`hours`, default 2). Each reply is the `--json` session schema. It reads the transcripts again on every call, so each call costs one read of the transcript dirs. The flag is `--mcp`, not a `loopview mcp` subcommand, to keep the CLI flags-only.
+
+```sh
+claude mcp add loopview -- loopview --mcp --claude-code
+```
+
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.loopview]
+command = "loopview"
+args = ["--mcp", "--codex"]
+```
+
 | Field | Type | Meaning |
 |---|---|---|
 | `schema_version` | integer | `1`. Bumped only when a field is dropped or changes meaning. |
