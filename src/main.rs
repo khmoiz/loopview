@@ -40,13 +40,13 @@ struct Cli {
     /// Print the plain summary and exit. Also used when stdout is not a terminal.
     #[arg(long)]
     plain: bool,
-    /// Print the flow data as one JSON object and exit (for the orchestrator). Needs a flow file.
+    /// One JSON object: Flow data, and `sessions` with --claude-code or --codex. Has `schema_version`.
     #[arg(long)]
     json: bool,
     /// Start with the rows narrowed to these terms (any term matches; Backspace or Esc clears).
     #[arg(long, value_name = "TEXT")]
     filter: Option<String>,
-    /// With --plain: the request rows of every session whose id starts with this prefix (exit 1 if none).
+    /// Session id prefix: request rows (--plain) or `requests` (--json). Exit 1 if none match.
     #[arg(long, value_name = "ID_PREFIX")]
     session: Option<String>,
     /// Show the built-in demo board (invented data, board `demo`). Combines with --plain and --json.
@@ -188,6 +188,8 @@ fn view(cli: &Cli) -> ExitCode {
         let rate_limits = sources.iter().flat_map(|(_, i)| i.iter().flat_map(|i| i.rate_limits.clone())).collect();
         claude::Ingest { sessions: all, rate_limits, ..Default::default() }
     });
+    // --demo is a session source too: its sessions come from the demo file (see below).
+    let sessions_on = ingest.is_some() || cli.demo;
     let ingest_only = ingest.is_some() && cli.file.is_none();
     if cli.check {
         if let Some(i) = &ingest {
@@ -242,13 +244,18 @@ fn view(cli: &Cli) -> ExitCode {
             app.flow_path = flow;
         }
         app.reload_flow();
-        return match plain::json(&app) {
-            Some(value) => {
+        let sessions = sessions_on.then_some(app.metrics.sessions.as_slice());
+        return match plain::json(&app, sessions, cli.session.as_deref()) {
+            Ok(Some(value)) => {
                 println!("{value}");
                 ExitCode::SUCCESS
             }
-            None => {
+            Ok(None) => {
                 let why = app.flow_error.unwrap_or_else(|| "no flow data".to_string());
+                eprintln!("loopview: {why}");
+                ExitCode::from(1)
+            }
+            Err(why) => {
                 eprintln!("loopview: {why}");
                 ExitCode::from(1)
             }
