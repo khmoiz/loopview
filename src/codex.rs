@@ -76,6 +76,11 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
                 if let Some(c) = text("cwd") {
                     s.cwd = Some(c.to_string());
                 }
+                // A spawned subagent names the thread that started it.
+                let spawn = get("source").and_then(|x| x.get("subagent")).and_then(|x| x.get("thread_spawn"));
+                if let Some(p) = spawn.and_then(|x| x.get("parent_thread_id")).and_then(Value::as_str) {
+                    s.parent_id = Some(p.to_string());
+                }
             }
             "turn_context" => {
                 if let Some(m) = text("model") {

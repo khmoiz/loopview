@@ -47,9 +47,11 @@ cargo run --release -- --demo
 
 Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour entry otherwise. Set `NO_COLOR` to a non-empty value to turn off colour. Every state also has a symbol and a word, so nothing is lost.
 
-Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` (default `~/.claude/projects`). Alone, it reads no metrics file. The `S` key opens the Sessions page: model, turns, tool calls, tool errors, peak prompt tokens, health and top tools per session. Enter lists the requests of a session. It shows tool names only, never prompt or tool text. Health is `alive` or `stalled` when an agent process runs in the session's folder, and `gone` when none does. With `--file`, the metrics file wins on a conflict. `--check` prints the count of malformed lines for each source, and exits 1 with one `looping` line when a session loops.
+Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` and subagent files `DIR/*/<session>/subagents/*.jsonl` (default `~/.claude/projects`). Alone, it reads no metrics file. The `S` key opens the Sessions page: model, turns, tool calls, tool errors, peak prompt tokens, health and top tools per session. Enter lists the requests of a session. It shows tool names only, never prompt or tool text. Health is `alive` or `stalled` when an agent process runs in the session's folder, and `gone` when none does. With `--file`, the metrics file wins on a conflict. `--check` prints the count of malformed lines for each source, and exits 1 with one `looping` line when a session loops.
 
 Codex CLI transcripts: `loopview --codex [DIR]` reads `DIR/**/*.jsonl` (default `~/.codex/sessions`) the same way. Prompt tokens are `input_tokens`, which already holds cached input. Give both flags to read both sources. A process named `codex` counts as an agent for session health.
+
+Subagent sessions show under the session that started them: the parent row shows `+N` children, each child row starts with `├` or `└`. `--plain` adds `children N` to a parent line and `parent <id>` to a child line. `--json` gives each child its `parent_id`. Each session keeps its own usage and health. A request id in both a parent and a child file counts once, with the parent. Symlinked `subagents` folders and files are skipped.
 
 ```sh
 loopview --claude-code                          # ~/.claude/projects
