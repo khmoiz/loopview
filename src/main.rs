@@ -197,8 +197,8 @@ fn view(cli: &Cli) -> ExitCode {
         }
     };
     metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
-    procs::set_health(&mut metrics.sessions, procs::list().as_deref(), now_epoch());
     let now = now_epoch();
+    procs::set_health(&mut metrics.sessions, procs::list().as_deref(), now);
     if cli.json {
         let mut app = App::new(metrics, file, cli.board.clone(), now);
         if let Some(flow) = cli.flow.clone() {

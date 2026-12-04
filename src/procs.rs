@@ -5,6 +5,10 @@ use crate::claude::Session;
 // shortcut: fixed 10 minutes, make it a flag when users ask for another value.
 pub const STALLED_SECS: i64 = 600;
 
+/// Only a session with a record this recent gets a health state; older ones show `-` (finished).
+// shortcut: fixed 2 hours, make it a flag or match by cwd when sessions run longer idle.
+pub const RECENT_SECS: i64 = 2 * 60 * 60;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Proc {
     pub pid: u32,
@@ -43,16 +47,19 @@ pub fn list() -> Option<Vec<Proc>> {
     out.status.success().then(|| parse_ps(&String::from_utf8_lossy(&out.stdout)))
 }
 
-/// Sets `health` on each session. `procs` None means no data.
+/// Sets `health` on each session: `no data` when `procs` is None, None (`-`) when not recent.
 // shortcut: matches by process name `claude`, so one live process marks every session; match by cwd (lsof) later.
 pub fn set_health(sessions: &mut [Session], procs: Option<&[Proc]>, now: i64) {
     let alive = procs.map(|p| p.iter().any(|p| p.name == "claude"));
     for s in sessions {
-        s.health = alive.map(|a| match (a, s.last_record) {
-            (false, _) => "gone",
-            (true, Some(t)) if now - t <= STALLED_SECS => "alive",
-            (true, _) => "stalled",
-        });
+        let age = s.last_record.map(|t| now - t).filter(|a| *a <= RECENT_SECS);
+        s.health = match (alive, age) {
+            (None, _) => Some("no data"),
+            (_, None) => None,
+            (Some(false), _) => Some("gone"),
+            (Some(true), Some(a)) if a <= STALLED_SECS => Some("alive"),
+            (Some(true), _) => Some("stalled"),
+        };
     }
 }
 
@@ -81,10 +88,22 @@ mod tests {
         ];
         let procs = parse_ps("1 0 0.0 10 1:00 /usr/local/bin/claude");
         set_health(&mut s, Some(&procs), now);
-        assert_eq!(s.iter().map(|s| s.health).collect::<Vec<_>>(), [Some("alive"), Some("stalled"), Some("stalled")]);
+        assert_eq!(s.iter().map(|s| s.health).collect::<Vec<_>>(), [Some("alive"), Some("stalled"), None]);
         set_health(&mut s, Some(&[]), now);
-        assert!(s.iter().all(|s| s.health == Some("gone")));
+        assert_eq!(s.iter().map(|s| s.health).collect::<Vec<_>>(), [Some("gone"), Some("gone"), None]);
         set_health(&mut s, None, now);
-        assert!(s.iter().all(|s| s.health.is_none()));
+        assert!(s.iter().all(|s| s.health == Some("no data")));
+    }
+
+    #[test]
+    fn old_session_is_finished_while_claude_runs() {
+        let now = 100_000;
+        let mut s = vec![
+            Session { last_record: Some(now - RECENT_SECS - 1), ..Default::default() },
+            Session { last_record: Some(now - 30), ..Default::default() },
+        ];
+        set_health(&mut s, Some(&parse_ps("1 0 0.0 10 1:00 claude")), now);
+        assert_eq!(s[0].health, None);
+        assert_eq!(s[1].health, Some("alive"));
     }
 }
