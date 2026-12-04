@@ -1,6 +1,6 @@
 # Local check hooks for loopview. Source: software-factory baseline/hooks/checks.toml (Rust example).
 # Commands match .github/workflows/ci.yml. Tool versions come from mise.toml and rust-toolchain.toml.
-factory_ref = "a6246993d5ad1981fedc053563da32bf76e7720b"  # v0.7.1
+factory_ref = "c160821b3839d100a8e06ef0ae354ac8a4d50fce"  # v0.8.0
 
 [[checks]]
 name = "fmt"

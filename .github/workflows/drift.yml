@@ -1,4 +1,4 @@
-# Caller of the software-factory baseline, pinned to v0.3.1.
+# Caller of the software-factory baseline, pinned to v0.8.0.
 name: drift
 
 on:
@@ -13,6 +13,6 @@ jobs:
   drift:
     permissions:
       contents: read
-    uses: khmoiz/software-factory/.github/workflows/reusable-drift.yml@edc2cb8ef28ef0d5724fac7e3607f29eac844b86  # v0.3.1
+    uses: khmoiz/software-factory/.github/workflows/reusable-drift.yml@c160821b3839d100a8e06ef0ae354ac8a4d50fce  # v0.8.0
     with:
       check_settings: true  # adopt.py sets false for private repos: the free plan has no branch protection there
