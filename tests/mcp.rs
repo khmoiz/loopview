@@ -134,3 +134,41 @@ fn health_and_recent_errors_return_the_documented_shape() {
     let bad = by_id(&replies, 2);
     assert_eq!(bad["result"]["isError"], true);
 }
+
+#[test]
+fn bad_id_type_and_missing_jsonrpc_are_invalid_requests() {
+    let lines = [
+        json!({"jsonrpc": "2.0", "id": {"x": 1}, "method": "ping"}),
+        json!({"jsonrpc": "2.0", "id": [1], "method": "ping"}),
+        json!({"id": 3, "method": "ping"}),
+        req(4, "ping", json!({})),
+    ];
+    let (replies, stderr) = session(&lines);
+    assert!(stderr.is_empty(), "{stderr}");
+    let invalid: Vec<&Value> = replies.iter().filter(|r| r["error"]["code"] == -32600).collect();
+    assert_eq!(invalid.len(), 3, "replies: {replies:?}");
+    assert!(invalid[0]["id"].is_null() && invalid[1]["id"].is_null());
+    assert_eq!(invalid[2]["id"], 3);
+    assert!(by_id(&replies, 4)["result"].is_object(), "server kept running");
+}
+
+#[test]
+fn a_line_over_one_mebibyte_gets_an_error_and_the_server_keeps_running() {
+    let big = json!({"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"pad": "x".repeat(1 << 20)}});
+    let lines = [big, req(2, "ping", json!({}))];
+    let (replies, stderr) = session(&lines);
+    assert!(stderr.is_empty(), "{stderr}");
+    assert!(replies.iter().any(|r| r["id"].is_null() && r["error"]["code"] == -32600), "{replies:?}");
+    assert!(by_id(&replies, 2)["result"].is_object(), "server kept running after the long line");
+}
+
+#[test]
+fn list_sessions_limit_bounds_the_reply() {
+    let lines = [call(1, "list_sessions", json!({"limit": 2})), call(2, "list_sessions", json!({"limit": 0}))];
+    let (replies, _) = session(&lines);
+    let list = tool_json(by_id(&replies, 1));
+    assert_eq!(list["returned"], 2);
+    assert!(list["total"].as_u64().unwrap() >= 2);
+    assert_eq!(list["sessions"].as_array().unwrap().len(), 2);
+    assert_eq!(by_id(&replies, 2)["result"]["isError"], true);
+}
