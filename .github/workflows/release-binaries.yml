@@ -93,4 +93,7 @@ jobs:
           cd dist
           sha256sum loopview-* > SHA256SUMS
           cat SHA256SUMS
+          # A tag push can run before anyone writes the release: make it, then the owner edits the notes.
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
           gh release upload "$TAG" loopview-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
