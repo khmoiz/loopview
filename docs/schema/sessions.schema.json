@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "loopview --json output (sessions)",
+  "description": "The sessions part of `loopview --json`. schema_version is 1 and is bumped only when a field is removed or changes meaning. `sessions` is present only when --claude-code, --codex or --demo is on. Flow fields are not described here. Unknown values are null, never missing. Counts and names only: no prompt, code or tool text. cwd is the project folder from the transcript.",
+  "type": "object",
+  "required": ["schema_version"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "sessions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/session" }
+    }
+  },
+  "$defs": {
+    "session": {
+      "type": "object",
+      "required": [
+        "id", "source", "model", "cwd", "started", "last_record", "turns", "tool_calls", "errors",
+        "peak_prompt_tokens", "health", "top_tools", "parent_id", "repo", "branch", "requests"
+      ],
+      "properties": {
+        "id": { "type": "string", "description": "Session id from the transcript." },
+        "source": { "enum": ["claude_code", "codex"], "description": "The agent that wrote the transcript." },
+        "model": { "type": ["string", "null"], "description": "Last model seen in the session." },
+        "cwd": { "type": ["string", "null"], "description": "Project folder, from the newest record with a cwd." },
+        "started": { "type": ["string", "null"], "format": "date-time", "description": "UTC time of the oldest record." },
+        "last_record": { "type": ["string", "null"], "format": "date-time", "description": "UTC time of the newest record." },
+        "turns": { "type": "integer", "minimum": 0, "description": "Model responses. One per request id." },
+        "tool_calls": { "type": "integer", "minimum": 0 },
+        "errors": { "type": "integer", "minimum": 0, "description": "Tool results that were errors." },
+        "peak_prompt_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Largest prompt of one model call: uncached input plus cache read plus cache write. Output tokens do not count."
+        },
+        "health": {
+          "type": ["string", "null"],
+          "enum": ["alive", "stalled", "gone", "no data", null],
+          "description": "alive, stalled or gone from the live agent processes. no data: no process data. null: no recent record."
+        },
+        "top_tools": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "required": ["name", "calls"],
+            "properties": {
+              "name": { "type": "string" },
+              "calls": { "type": "integer", "minimum": 1 }
+            },
+            "additionalProperties": false
+          },
+          "description": "Most-used tools, highest call count first. At most 5."
+        },
+        "parent_id": { "type": ["string", "null"], "description": "Parent session id for a subagent. Null until subagent support lands." },
+        "repo": { "type": ["string", "null"], "description": "Null until repo detection lands." },
+        "branch": { "type": ["string", "null"], "description": "Null until branch detection lands." },
+        "requests": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/$defs/request" },
+          "description": "Null unless --session matched this session. Then one row per model request, in order."
+        }
+      },
+      "additionalProperties": false
+    },
+    "request": {
+      "type": "object",
+      "required": ["time", "model", "prompt", "output", "error", "tools"],
+      "properties": {
+        "time": { "type": ["string", "null"], "format": "date-time" },
+        "model": { "type": ["string", "null"] },
+        "prompt": { "type": "integer", "minimum": 0, "description": "Prompt tokens of the request (same rule as peak_prompt_tokens)." },
+        "output": { "type": "integer", "minimum": 0 },
+        "error": { "type": "boolean", "description": "A tool result of this request was an error." },
+        "tools": { "type": "array", "items": { "type": "string" }, "description": "Tool names in call order, each once." }
+      },
+      "additionalProperties": false
+    }
+  }
+}
