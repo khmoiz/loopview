@@ -814,8 +814,8 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             Row::new(vec![
                 Cell::from(Line::from(Span::styled(card_state_text(s), t.card_state(s)))),
                 Cell::from(match (c.heavy, name_w) {
-                    (Some(true), w) => format!("⚠ {}", clip(&app.metrics.name(&c.id), w.saturating_sub(2))),
-                    (_, w) => clip(&app.metrics.name(&c.id), w),
+                    (Some(true), w) => format!("⚠ {}", clip_words(&app.metrics.name(&c.id), w.saturating_sub(2))),
+                    (_, w) => clip_words(&app.metrics.name(&c.id), w),
                 }),
                 Cell::from(c.tries.to_string()),
                 Cell::from(clip(&c.first_pass_text(), pass_w)),
@@ -1342,6 +1342,8 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Layout::vertical([Constraint::Percentage(40), Constraint::Length(5), Constraint::Min(0)]).areas(area);
     let [fill_a, apply_a] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
     let fill_body = section(f, fill_a, "Fill errors per platform", t);
+    // Two spare columns between the two tables: Error rate must not run into the next Platform.
+    let fill_body = Rect { width: fill_body.width.saturating_sub(2), ..fill_body };
     match app.metrics.area("fill").and_then(Value::as_object) {
         None => no_data(f, fill_body, NO_AREAS, t),
         Some(m) => {
@@ -2768,7 +2770,7 @@ fn queue(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .map(|l| {
             let head = !l.starts_with(' ');
             let style = if head { t.text().add_modifier(Modifier::BOLD) } else { t.dim() };
-            Line::from(Span::styled(clip(&l, w), style))
+            Line::from(Span::styled(clip_words(&l, w), style))
         })
         .collect();
     let room = area.height as usize;
@@ -2928,6 +2930,26 @@ mod render_tests {
         let note = rows.iter().find(|r| r.contains("Note:")).expect("note row shown");
         assert!(note.trim_end().ends_with('…'), "note cut without ellipsis: {note:?}");
         assert!(!note.contains("made up."), "full note should not fit at 80 columns: {note:?}");
+    }
+
+    #[test]
+    fn queue_card_title_is_cut_at_a_word_with_ellipsis_at_80x24() {
+        let metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
+        app.page = Page::Queue;
+        app.queue = Some(crate::data::parse_queue(include_str!("../demo/queue.json")).expect("demo queue parse"));
+        let mut term = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
+        term.draw(|f| draw(f, &app, &Theme::new(false, false))).expect("draw");
+        let buf = term.backend().buffer().clone();
+        let rows: Vec<String> = (0..24).map(|y| (0..80).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect();
+        let row = rows.iter().find(|r| r.contains("WEB-9")).expect("card row shown");
+        assert!(row.trim_end().ends_with("focus ring on…"), "title cut mid-word: {row:?}");
+    }
+
+    #[test]
+    fn applications_tables_have_a_gap_between_them_at_80x24() {
+        let apps = screen(Page::Applications, 80, 24);
+        assert!(!apps.iter().any(|r| r.contains("ratePlatform")), "tables run together: {apps:?}");
     }
 
     #[test]
