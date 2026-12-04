@@ -96,7 +96,7 @@ Events file: `LOOPVIEW_EVENTS` (a full file path), else `$XDG_STATE_HOME/loopvie
 What loopview does with the lines (only the newest line at or after the session's last transcript record counts):
 
 - `PermissionRequest` or `Notification`: an `alive` or `stalled` session is `waiting` (amber row). `looping` still wins.
-- `SessionEnd` or `Stop`: the session is `gone`. `--watch` prints `session_gone` at once, not at the next age check. A new transcript record brings it back.
+- `SessionEnd`: the session is `gone`. `--watch` prints `session_gone` at once, not at the next age check. `Stop` fires after every turn, so loopview does not use it.
 - `StopFailure`, `PostToolUseFailure`, `PreCompact`, `PostCompact`: a `Hooks:` line at the foot of the session's request list (Enter on the Sessions page).
 
 loopview never edits your agent config. Add the hooks yourself. Claude Code, in `~/.claude/settings.json`:
@@ -106,7 +106,6 @@ loopview never edits your agent config. Add the hooks yourself. Claude Code, in 
   "hooks": {
     "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
     "Notification": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
     "StopFailure": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
     "SessionEnd": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
     "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
@@ -122,7 +121,6 @@ Codex CLI, in `~/.codex/hooks.json` (Codex has no `Notification`, `StopFailure` 
 {
   "hooks": {
     "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
     "SessionEnd": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
     "PreCompact": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
     "PostCompact": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }]
@@ -130,7 +128,7 @@ Codex CLI, in `~/.codex/hooks.json` (Codex has no `Notification`, `StopFailure` 
 }
 ```
 
-If you already have a `hooks` block, merge these events into it. Use the full path to `loopview` when the agent's `PATH` does not have it. `--watch` sees new lines only when the events folder exists at its start (the first hook makes it).
+If you already have a `hooks` block, merge these events into it. Use the full path to `loopview` when the agent's `PATH` does not have it. `--watch` watches the events folder (loopview makes the folder when it starts).
 
 CI runs on Linux for every change. Pull requests into `release/*` and tags `v*` also build on macOS and Windows.
 

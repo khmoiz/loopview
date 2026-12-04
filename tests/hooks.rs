@@ -154,10 +154,12 @@ fn sink_file_gives_waiting_in_json() {
 #[test]
 fn watch_shows_waiting_then_session_end_is_gone_at_once() {
     let d = dir("watch");
-    let (events, work) = (d.join("state/events.jsonl"), d.join("work"));
+    // The events folder does not exist yet: the watch must make it and still see the first line.
+    let (events, work) = (d.join("new/state/events.jsonl"), d.join("work"));
     transcript(&d, "sess-live", &work);
     let _agent = agent(&d, &work);
     std::thread::sleep(Duration::from_millis(200));
+    assert!(!events.parent().unwrap().exists());
     // Agent kills the watch on drop, also when an assert fails.
     let mut watch = Agent(
         Command::new(BIN)
@@ -182,6 +184,9 @@ fn watch_shows_waiting_then_session_end_is_gone_at_once() {
         || -> Value { serde_json::from_str(&rx.recv_timeout(Duration::from_secs(10)).expect("an event")).unwrap() };
     hook(&events, &payload("PermissionRequest", "sess-live"));
     let e1 = next();
+    // Stop ends the turn, not the session: back to alive, never gone.
+    hook(&events, &payload("Stop", "sess-live"));
+    let e_stop = next();
     hook(&events, &payload("SessionEnd", "sess-live"));
     let t = Instant::now();
     let e2 = next();
@@ -190,6 +195,10 @@ fn watch_shows_waiting_then_session_end_is_gone_at_once() {
     assert_eq!(
         (e1["event"].as_str(), e1["from"].as_str(), e1["to"].as_str()),
         (Some("health_changed"), Some("alive"), Some("waiting"))
+    );
+    assert_eq!(
+        (e_stop["event"].as_str(), e_stop["from"].as_str(), e_stop["to"].as_str()),
+        (Some("health_changed"), Some("waiting"), Some("alive"))
     );
     assert_eq!((e2["event"].as_str(), e2["to"].as_str()), (Some("session_gone"), Some("gone")));
     // The agent process still runs: only the hook line can end the session this fast.

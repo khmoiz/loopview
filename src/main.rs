@@ -363,8 +363,13 @@ fn watch(cli: &Cli) -> ExitCode {
         set_health(&mut all, now_epoch());
         (all, rates)
     };
-    // The hook sink folder too, when it exists: a SessionEnd line gives `session_gone` at once.
-    let events_dir = hooks::events_path().parent().map(PathBuf::from).filter(|d| d.is_dir());
+    // The hook sink folder too: a SessionEnd line gives `session_gone` at once. Made here, so the first hook line
+    // after the start is seen. If it cannot be made, the watch runs on the transcripts alone.
+    let events_dir = hooks::events_path()
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .filter(|d| std::fs::create_dir_all(d).is_ok());
     match watch::run(&dirs, events_dir.as_deref(), read, now_epoch, &mut std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
