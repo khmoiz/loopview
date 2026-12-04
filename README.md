@@ -293,7 +293,7 @@ Open pull requests against `main`. For a patch fix to a release, open the pull r
 
 ## Checks
 
-The pre-commit hook runs `cargo fmt --check` and `gitleaks`. The pre-push hook runs `cargo clippy`, `cargo test` and `cargo deny check`. Install the hooks with one command, from a clone of khmoiz/software-factory: `python3 baseline/hooks/install.py --ref v0.7.1 --repo .`
+The pre-commit hook runs `cargo fmt --check` and `gitleaks`. The pre-push hook runs `cargo clippy`, `cargo test` and `cargo deny check`. Install the hooks with one command, from a clone of khmoiz/software-factory: `python3 baseline/hooks/install.py --ref v0.8.0 --repo .`
 
 ## Develop
 
