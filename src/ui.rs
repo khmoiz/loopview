@@ -1510,7 +1510,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             row_right(
                 vec![
                     s.id.chars().take(8).collect(),
-                    clip(s.model.as_deref().unwrap_or("?"), 15),
+                    clip(s.model.as_deref().map_or("?", |m| m.strip_prefix("claude-").unwrap_or(m)), 15),
                     s.turns.to_string(),
                     s.tool_calls.to_string(),
                     s.tool_errors.to_string(),
