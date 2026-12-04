@@ -387,6 +387,7 @@ It was built as the monitor for one system: my own agent loop.
 - Session health matches agent processes by working folder, on macOS and Linux. On Windows it shows `no data`.
 - `--watch` reacts to file changes. An agent that exits writes no file. Without the [agent hooks](#agent-hooks-opt-in), its `session_gone` event can come up to 10 minutes late, at the next age check.
 - A run of failing test commands while you write tests can show `looping`. It clears on the next success.
+- On Windows, a `LOOPVIEW_STATUSLINE_CMD` that starts child processes can hold the status line past the 2 s limit (#187).
 
 What it does not do:
 
