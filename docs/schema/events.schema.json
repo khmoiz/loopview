@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/khmoiz/loopview/docs/schema/events.schema.json",
+  "title": "loopview --watch --json event",
+  "description": "One object per line (NDJSON). loopview writes a line only when a session changes. No line at start.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "time", "event", "session", "source", "from", "to"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "time": { "type": "integer", "description": "Unix time in seconds when loopview saw the change." },
+    "event": {
+      "enum": ["session_started", "health_changed", "session_gone", "looping", "rate_limit_reached"],
+      "description": "session_started: a new session id. health_changed: health moved, not to gone. session_gone: health moved to gone, or the transcript file is gone (to is null). looping and rate_limit_reached: reserved, no producer yet."
+    },
+    "session": { "type": "string", "description": "Session id." },
+    "source": { "enum": ["claude", "codex"] },
+    "from": { "type": ["string", "null"], "description": "Health before the change. Null for a new session or no health (finished)." },
+    "to": { "type": ["string", "null"], "description": "Health after the change. Null when the file is gone or the session has no health (finished)." }
+  }
+}

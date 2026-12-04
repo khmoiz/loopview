@@ -10,3 +10,4 @@ pub mod plain;
 pub mod procs;
 pub mod theme;
 pub mod ui;
+pub mod watch;

@@ -68,6 +68,8 @@ Agent sessions as JSON: add a session source to `--json`. The output gains `sche
 loopview --json --claude-code --codex --session 3f9a
 ```
 
+Session changes as a stream: `loopview --watch --json --claude-code --codex` stays open and prints one JSON line for each change, and nothing when nothing changes. Events: `session_started`, `health_changed`, `session_gone`. Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. Shape: `docs/schema/events.schema.json`. Pipe it into your script (`loopview --watch --json --codex | your-script`). A closed pipe ends the watch with exit 0.
+
 | Field | Type | Meaning |
 |---|---|---|
 | `schema_version` | integer | `1`. Bumped only when a field is dropped or changes meaning. |
@@ -182,7 +184,7 @@ Design choices:
 - **Read only by default, no network.** Without an actions config, the viewer changes nothing in the loop. Its own writes are an error log next to the flow file, and one log line for each action run.
 - **Files, not a socket.** The loop already kept its state on disk. Reading files lets the viewer work on a finished run as well as a live one, and the tests need no server.
 - **Colour never carries meaning alone.** Each state is a symbol, a word and a colour: `● green`, `▲ amber`, `✕ red`. Missing data is `· unknown` in dim text, never a warning.
-- **Five dependencies, pinned.** ratatui, crossterm, clap, serde_json, toml.
+- **Six dependencies, pinned.** ratatui, crossterm, clap, serde_json, toml, notify. notify gives `--watch` the file events of the operating system (FSEvents, inotify, ReadDirectoryChangesW), so loopview does not read files again on a timer.
 
 ## Use it on your own loop
 
@@ -300,6 +302,7 @@ It was built as the monitor for one system: my own agent loop.
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.
 - Session health matches agent processes by working folder, on macOS and Linux. On Windows it shows `no data`.
+- `--watch` reacts to file changes. An agent that exits writes no file, so its `session_gone` event can come up to 10 minutes late, at the next age check. The hook sink (planned for v0.10.0) reports exits when they happen.
 - A run of failing test commands while you write tests can show `looping`. It clears on the next success.
 
 What it does not do:
