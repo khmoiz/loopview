@@ -42,6 +42,16 @@ fn safe(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c))
 }
 
+/// Env var the agent's session sets to name its board card (read by the hook process).
+pub const ENV_CARD: &str = "LOOPVIEW_CARD";
+
+/// A card id from `LOOPVIEW_CARD`: 1 to 64 chars of letters, digits, `-` and `_`. Anything else is None.
+fn card_value(s: Option<String>) -> Option<String> {
+    s.filter(|c| {
+        !c.is_empty() && c.len() <= 64 && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    })
+}
+
 /// The sink line for one hook payload, or None when the payload is not a hook event.
 pub fn line(input: &str, now: i64) -> Option<String> {
     let v: Value = serde_json::from_str(input).ok()?;
@@ -51,6 +61,9 @@ pub fn line(input: &str, now: i64) -> Option<String> {
     let mut out = json!({"time": now, "event": event, "session": session});
     if let Some(cwd) = text("cwd").filter(|c| c.len() <= 4096) {
         out["cwd"] = json!(cwd);
+    }
+    if let Some(card) = card_value(std::env::var(ENV_CARD).ok()) {
+        out["card"] = json!(card);
     }
     if event.ends_with("Failure") {
         if let Some(tool) = text("tool_name").filter(|t| safe(t)) {
@@ -110,6 +123,8 @@ pub struct Event {
     pub tool: Option<String>,
     /// `notification_type` of a Notification line.
     pub kind: Option<String>,
+    /// `card` of the line: the card the hook process named with `LOOPVIEW_CARD`.
+    pub card: Option<String>,
 }
 
 /// Every sink line per session id, oldest first (`.1` before the current file). Bad lines are skipped.
@@ -129,6 +144,8 @@ pub fn read(path: &Path) -> HashMap<String, Vec<Event>> {
                 event,
                 tool: text("tool"),
                 kind: text("notification_type"),
+                // The sink file is user-writable: check the card again on read, as on write.
+                card: card_value(text("card")),
             });
         }
     }
@@ -153,6 +170,9 @@ fn mark(e: &Event) -> Option<String> {
 pub fn apply(sessions: &mut [Session], events: &HashMap<String, Vec<Event>>) {
     for s in sessions {
         let Some(list) = events.get(&s.id) else { continue };
+        // The card of the newest sink line. A newer line without LOOPVIEW_CARD clears an older card: the session moved.
+        // cardlink uses it only when a loaded card has that id.
+        s.card_hint = list.iter().max_by_key(|e| e.time).and_then(|e| e.card.clone());
         let marks: Vec<_> = list.iter().filter_map(|e| Some((e.time, mark(e)?))).collect();
         s.marks = marks[marks.len().saturating_sub(MAX_MARKS)..].to_vec();
         let Some(last) = list.iter().filter(|e| s.last_record.is_none_or(|t| e.time >= t)).max_by_key(|e| e.time)
@@ -204,7 +224,7 @@ mod tests {
     }
 
     fn ev(time: i64, event: &str) -> Event {
-        Event { time, event: event.into(), tool: None, kind: None }
+        Event { time, event: event.into(), tool: None, kind: None, card: None }
     }
 
     fn note(time: i64, kind: &str) -> Event {
@@ -246,9 +266,32 @@ mod tests {
     }
 
     #[test]
+    fn the_newest_line_decides_the_card_and_read_checks_it() {
+        let carded = |t, c: &str| Event { card: Some(c.into()), ..ev(t, "PostToolUse") };
+        let mut list =
+            vec![Session { id: "a".into(), ..Default::default() }, Session { id: "b".into(), ..Default::default() }];
+        let events = HashMap::from([
+            // a moved off its card: the newer line has no LOOPVIEW_CARD
+            ("a".to_string(), vec![carded(1, "t1"), ev(2, "PostToolUse")]),
+            ("b".to_string(), vec![ev(1, "PostToolUse"), carded(2, "t2")]),
+        ]);
+        apply(&mut list, &events);
+        assert_eq!(list[0].card_hint, None);
+        assert_eq!(list[1].card_hint.as_deref(), Some("t2"));
+        // A hand-edited sink line with a bad card is dropped on read.
+        let dir = std::env::temp_dir().join(format!("lv-card-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("events.jsonl");
+        std::fs::write(&f, "{\"time\":1,\"event\":\"PostToolUse\",\"session\":\"s\",\"card\":\"../etc\"}\n").unwrap();
+        assert_eq!(read(&f)["s"][0].card, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn failures_and_compaction_become_marks() {
         let mut list = vec![Session { id: "a".into(), ..Default::default() }];
-        let fail = Event { time: 5, event: "PostToolUseFailure".into(), tool: Some("Bash".into()), kind: None };
+        let fail =
+            Event { time: 5, event: "PostToolUseFailure".into(), tool: Some("Bash".into()), kind: None, card: None };
         let events = HashMap::from([("a".to_string(), vec![ev(1, "PreCompact"), ev(2, "Stop"), fail])]);
         apply(&mut list, &events);
         assert_eq!(list[0].marks, [(1, "compact start".to_string()), (5, "tool failed Bash".to_string())]);

@@ -24,8 +24,12 @@ pub fn ids_of(flow: Option<&Flow>, cards: &[Card]) -> Vec<String> {
     ids.into_iter().filter(|id| !id.is_empty()).collect()
 }
 
-/// The card id of a session, or None when no known id occurs in its folder name or branch.
+/// The card id of a session, or None. Order: the hook sink's card (`LOOPVIEW_CARD`) when a known id, then the folder
+/// name, then the branch. A sink card that no loaded card has is ignored.
 pub fn card_of(s: &Session, ids: &[String]) -> Option<String> {
+    if let Some(hint) = s.card_hint.as_ref().filter(|h| ids.contains(h)) {
+        return Some(hint.clone());
+    }
     let folder = s.cwd.as_deref().and_then(|c| c.trim_end_matches('/').rsplit('/').next());
     for name in [folder, s.branch.as_deref()].into_iter().flatten() {
         if let Some(id) = ids.iter().filter(|id| mentions(name, id)).max_by_key(|id| id.len()) {
@@ -85,6 +89,24 @@ mod tests {
         assert_eq!(card_of(&sess(Some("/w/t1430"), None), &known), None);
         assert_eq!(card_of(&sess(Some("/w/x"), Some("feat/t14x")), &known), None);
         assert_eq!(card_of(&sess(None, None), &known), None);
+    }
+
+    #[test]
+    fn a_known_sink_card_wins_over_the_folder() {
+        let known = ids(&["t143", "t144"]);
+        let mut s = sess(Some("/w/loopview-wt/t143"), Some("feat/t143"));
+        s.card_hint = Some("t144".into());
+        assert_eq!(card_of(&s, &known).as_deref(), Some("t144"));
+    }
+
+    #[test]
+    fn an_unknown_sink_card_falls_back_to_the_folder() {
+        let known = ids(&["t143"]);
+        let mut s = sess(Some("/w/loopview-wt/t143"), None);
+        s.card_hint = Some("t999".into());
+        assert_eq!(card_of(&s, &known).as_deref(), Some("t143"));
+        let bare = Session { card_hint: Some("t999".into()), ..sess(None, None) };
+        assert_eq!(card_of(&bare, &known), None);
     }
 
     #[test]

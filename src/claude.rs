@@ -45,6 +45,9 @@ pub struct Session {
     pub branch: Option<String>,
     /// Hook marks for the detail view (failures, compaction): epoch seconds and a short label. Empty without hooks.
     pub marks: Vec<(i64, String)>,
+    /// Card id from the newest hook line that named one (`LOOPVIEW_CARD`). Not checked here: cardlink uses it only
+    /// when a loaded card has that id. None without hooks.
+    pub card_hint: Option<String>,
 }
 
 /// The agent that wrote a transcript.
@@ -167,6 +170,7 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                 repo: o.get("repo").and_then(Value::as_str).map(str::to_string),
                 branch: o.get("branch").and_then(Value::as_str).map(str::to_string),
                 looping: o.get("health").and_then(Value::as_str) == Some("looping"),
+                card_hint: None,
                 // Hook marks as `[[time, "label"], ...]`: the detail view's hook line.
                 marks: o
                     .get("marks")
