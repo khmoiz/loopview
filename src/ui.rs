@@ -290,8 +290,12 @@ fn row_right(cells: Vec<String>, right: &[usize]) -> Row<'static> {
     Row::new(cells.into_iter().enumerate().map(cell).collect::<Vec<_>>())
 }
 
+/// Rates are at most 100%. A fill can be far above it; ">999%" keeps the 9-column Fill cell from cutting it.
 fn pct(v: Option<f64>) -> String {
-    v.map_or("no data".to_string(), |x| format!("{:.1}%", x * 100.0))
+    v.map_or(
+        "no data".to_string(),
+        |x| if x * 100.0 > 999.0 { ">999%".to_string() } else { format!("{:.1}%", x * 100.0) },
+    )
 }
 
 fn mean(v: Option<f64>) -> String {
@@ -3237,5 +3241,21 @@ mod render_tests {
         let rows: Vec<String> = (0..24).map(|y| (0..80).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect();
         let sonnet = rows.iter().find(|r| r.contains("model: claude-sonnet-5-5")).expect("sonnet row");
         assert!(sonnet.contains("no data") && !sonnet.contains("97.0%"), "{sonnet:?}");
+    }
+
+    #[test]
+    fn fill_above_999_percent_shows_the_cap() {
+        let mut metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        for m in metrics.models.iter_mut() {
+            m.context_window = Some(1);
+        }
+        let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
+        app.page = Page::Tokens;
+        let mut term = Terminal::new(TestBackend::new(120, 34)).expect("terminal");
+        term.draw(|f| draw(f, &app, &Theme::new(false, false))).expect("draw");
+        let buf = term.backend().buffer().clone();
+        let rows: Vec<String> = (0..34).map(|y| (0..120).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect();
+        let sonnet = rows.iter().find(|r| r.contains("model: claude-sonnet-5-5")).expect("sonnet row");
+        assert!(sonnet.contains(">999%") && !sonnet.contains(".0%"), "{sonnet:?}");
     }
 }

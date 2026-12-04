@@ -310,6 +310,28 @@ fn metrics_checks(rep: &mut Report, raw: &Value, m: &Metrics) {
             }
         }
     }
+    // A fill field of the wrong type reads as "no data" in the viewer. Name the first bad one, once per field.
+    let cards = raw.get("cards").and_then(Value::as_array).into_iter().flatten().map(|c| {
+        let name = c.get("code").or(c.get("card")).and_then(Value::as_str).unwrap_or("?").to_string();
+        (name, c)
+    });
+    if let Some((name, v)) = bad_whole_field(cards, "peak_prompt_tokens") {
+        rep.warn(
+            METRICS,
+            "fill-field",
+            &name,
+            format!("peak_prompt_tokens {v} is not a whole number of 0 or more. Fix: check the exporter"),
+        );
+    }
+    let models = raw.get("models").and_then(Value::as_object).into_iter().flatten().map(|(k, v)| (k.clone(), v));
+    if let Some((name, v)) = bad_whole_field(models, "context_window") {
+        rep.warn(
+            METRICS,
+            "fill-field",
+            &name,
+            format!("context_window {v} is not a whole number of 0 or more. Fix: check the exporter"),
+        );
+    }
     let done = m.cards.iter().filter(|c| c.done).count() as u64;
     if let Some(n) = m.sys_u64("cards") {
         if n != total_cards {
@@ -354,6 +376,14 @@ fn metrics_checks(rep: &mut Report, raw: &Value, m: &Metrics) {
             );
         }
     }
+}
+
+/// The first (name, value) whose `key` is present, not null, and not a whole number >= 0.
+fn bad_whole_field<'a>(mut items: impl Iterator<Item = (String, &'a Value)>, key: &str) -> Option<(String, Value)> {
+    items.find_map(|(name, v)| {
+        let f = v.get(key).filter(|x| !x.is_null())?;
+        f.as_u64().is_none().then(|| (name, f.clone()))
+    })
 }
 
 /// `thresholds` entries the viewer cannot use. Each one is ignored, and a warning names it.
