@@ -83,6 +83,7 @@ Session changes as a stream: `loopview --watch --json --claude-code --codex` sta
 | `sessions[].health` | `looping`, `alive`, `stalled`, `gone`, `no data` or null | From the live agent processes. `looping` wins: one tool failed 3 times or more in a row at the end of a session with a record in the last 2 hours. |
 | `sessions[].top_tools` | array of `{name, calls}` | Up to 5 tools, most used first. |
 | `sessions[].parent_id`, `repo`, `branch` | string or null | Null until subagent, repo and branch support land. |
+| `sessions[].card` | string or null | Card id the session works on. Rule: the first known card id (Flow or metrics cards) that is a whole token in the worktree folder name, else in the branch. Examples: `t143`, `t-143`, `feat/x-t143`. A number that is no loaded card id never matches. Null when none matches. |
 | `sessions[].requests` | array or null | Null unless `--session` matched. Then one row per request: `time`, `model`, `prompt`, `output`, `error`, `tools`. |
 
 `sessions` is absent when no session source is on. Unknown values are null, never missing. The output holds counts and names only: no prompt or tool text.

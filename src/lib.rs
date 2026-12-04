@@ -2,6 +2,7 @@
 pub mod actions;
 pub mod app;
 pub mod banner;
+pub mod cardlink;
 pub mod check;
 pub mod claude;
 pub mod codex;
