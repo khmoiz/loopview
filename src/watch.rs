@@ -293,14 +293,19 @@ mod tests {
         std::thread::sleep(Duration::from_millis(10));
         std::fs::write(&f, "1\n2\n").unwrap();
         wait_for(before + 1);
-        std::thread::sleep(Duration::from_millis(500));
         // No timer, so the count of reads depends on how the OS reports writes: macOS and Linux gave 1 or 2,
-        // Windows gave 4 (more than one notice per write). What must hold: at least one read, and the reads stop
-        // once the writes stop (no loop that reads on its own reads).
-        let n = reads.load(Ordering::SeqCst) - before;
-        assert!(n >= 1, "two writes gave no refresh");
-        std::thread::sleep(Duration::from_millis(500));
-        assert_eq!(reads.load(Ordering::SeqCst) - before, n, "reads went on after the writes stopped");
+        // Windows gave 4 (more than one notice per write, some late). What must hold: at least one read, and the
+        // reads settle once the writes stop. A loop that reads on its own reads never settles.
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let c = reads.load(Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(300));
+            if reads.load(Ordering::SeqCst) == c {
+                break;
+            }
+            assert!(std::time::Instant::now() < end, "reads went on for 5 s after the writes stopped");
+        }
+        assert!(reads.load(Ordering::SeqCst) > before, "two writes gave no refresh");
         let _ = std::fs::remove_file(&f);
     }
 }
