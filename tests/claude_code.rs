@@ -41,7 +41,26 @@ fn malformed_lines_are_skipped_and_counted() {
     let i = claude::read_dir(Path::new(DIR));
     assert_eq!((i.files, i.sessions.len(), i.malformed), (3, 3, 2));
     let s = session(&i.sessions, "0000000000ba");
-    assert_eq!((s.turns, s.peak_prompt_tokens), (2, 9));
+    assert_eq!((s.turns, s.peak_prompt_tokens), (3, 9));
+}
+
+#[test]
+fn message_id_keys_a_response_with_no_request_id() {
+    // msg_22 has no requestId and is split over two records: one turn, its usage counted once (max, not sum).
+    let i = claude::read_dir(Path::new(DIR));
+    let s = session(&i.sessions, "0000000000ba");
+    assert_eq!(s.tokens_in, (1 + 2 + 3) + (2 + 3 + 4) + 5);
+    assert_eq!(s.tokens_out, (4 + 5) + 1);
+}
+
+#[test]
+fn plain_lists_each_session_on_one_line() {
+    let i = claude::read_dir(Path::new(DIR));
+    let text = loopview::plain::sessions(&i.sessions);
+    assert!(text.starts_with("Claude Code sessions: 3\n"), "{text}");
+    let line = text.lines().find(|l| l.starts_with("c00000ba-")).expect("line for session ba");
+    assert_eq!(line, "c00000ba-0000-4000-8000-0000000000ba model-a turns 3 tools 0 errors 0 peak 9");
+    assert_eq!(loopview::plain::sessions(&[]), "");
 }
 
 #[test]

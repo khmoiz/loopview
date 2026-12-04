@@ -1924,3 +1924,32 @@ fn plain_c_does_not_quit() {
     app.handle_key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT));
     assert!(!app.quit, "Shift-C is not Ctrl-C");
 }
+
+/// Transcripts only, the `--claude-code` run: no metrics file.
+fn transcript_app() -> App {
+    let mut app = App::new(data::empty(), PathBuf::from("none.json"), "jobhunter-loop".into(), NOW);
+    app.metrics.sessions = loopview::claude::read_dir(std::path::Path::new("tests/fixtures/claude_code")).sessions;
+    app
+}
+
+#[test]
+fn sessions_page_lists_fixture_sessions_with_their_top_tools() {
+    let mut app = transcript_app();
+    app.page = Page::Sessions;
+    let text = screen_text(&app, 80, 24);
+    assert!(text.contains("c00000ba"), "{text}");
+    assert!(text.contains("Read 1"), "top tools cut: {text}");
+    assert!(text.contains("3 sessions"), "status line lacks the session count: {text}");
+}
+
+#[test]
+fn tokens_fill_shows_a_dash_when_the_window_is_unknown() {
+    let mut app = transcript_app();
+    app.metrics.context = None;
+    app.handle_key(key('6'));
+    let text = screen_text(&app, 120, 34);
+    assert!(text.contains("model-a"), "{text}");
+    // The screen is one string: a Window of "unknown" directly followed by the Fill cell "-".
+    let words: Vec<&str> = text.split_whitespace().collect();
+    assert!(words.windows(2).any(|w| w == ["unknown", "-"]), "{text}");
+}
