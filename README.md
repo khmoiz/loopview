@@ -243,7 +243,7 @@ Click a screen for full size.
 | `f` (Cards) | Cycle the filter: all, red, amber, green, open, then each worker and reviewer by name |
 | `r` | Reload metrics, Flow and queue files |
 | `?` | Show the keys |
-| `q` or `Esc` | Quit. Esc first closes help or clears the text filter. During action confirmation, either key cancels |
+| `q` or `Esc` | Quit. Esc first closes help or clears the text filter. During action confirmation, Esc always cancels. `q` cancels ordinary confirmation but enters text during typed confirmation |
 | `Ctrl-C` | Quit. During action confirmation, the first press cancels confirmation |
 
 ## How it works
