@@ -187,7 +187,8 @@ fn view(cli: &Cli) -> ExitCode {
         all.sort_by_key(|s| std::cmp::Reverse(s.last_record));
         claude::Ingest { sessions: all, ..Default::default() }
     });
-    let sessions_on = ingest.is_some();
+    // --demo is a session source too: its sessions come from the demo file (see below).
+    let sessions_on = ingest.is_some() || cli.demo;
     let ingest_only = ingest.is_some() && cli.file.is_none();
     if cli.check {
         if let Some(i) = &ingest {

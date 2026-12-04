@@ -97,6 +97,8 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                 tokens_in: n(o, "tokens_in"),
                 tokens_out: n(o, "tokens_out"),
                 last_record: o.get("last_record").and_then(Value::as_i64),
+                // No first-record field in the demo file: the oldest request time stands in for it.
+                first_record: requests.iter().filter_map(|r| r.get("time").and_then(Value::as_i64)).min(),
                 health: match o.get("health").and_then(Value::as_str) {
                     Some("alive") => Some("alive"),
                     Some("stalled") => Some("stalled"),

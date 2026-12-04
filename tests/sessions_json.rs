@@ -117,7 +117,17 @@ fn assert_valid(doc: &Value) {
 fn demo_json_validates_against_the_schema() {
     let doc = json_out(&["--demo", "--json"]);
     assert_eq!(doc["schema_version"], 1);
+    // --demo is a session source: its invented sessions are in the array, and validate.
+    assert_eq!(doc["sessions"].as_array().unwrap().len(), 7, "{doc}");
     assert_valid(&doc);
+}
+
+#[test]
+fn demo_session_prefix_adds_requests() {
+    let doc = json_out(&["--demo", "--json", "--session", "7f3a9c21"]);
+    assert_valid(&doc);
+    let hit = doc["sessions"].as_array().unwrap().iter().find(|s| s["id"] == "7f3a9c21-4b8e-4d2a-9e61-0c5d8b2f1a47");
+    assert_eq!(hit.unwrap()["requests"].as_array().unwrap().len(), 4);
 }
 
 #[test]
