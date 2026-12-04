@@ -98,15 +98,10 @@ pub fn next_due(sessions: &[Session], now: i64) -> Option<i64> {
         .min()
 }
 
-/// Takes the rest of a burst of events: returns once no event came for `quiet`, or after `cap` in total.
-fn settle(rx: &mpsc::Receiver<()>, quiet: Duration, cap: Duration) {
-    let end = std::time::Instant::now() + cap;
-    loop {
-        let left = end.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() || rx.recv_timeout(quiet.min(left)).is_err() {
-            return;
-        }
-    }
+/// Takes every event already queued, with no timer: one read then covers them all. Events that arrive during the
+/// read wake the next loop. (A short timed wait here took about 150 ms on macOS, where the OS stretches timers.)
+fn drain(rx: &mpsc::Receiver<()>) {
+    while rx.try_recv().is_ok() {}
 }
 
 /// Watches the dirs and writes events to `out` until the reader closes it (a closed pipe ends the watch with Ok).
@@ -146,8 +141,8 @@ pub fn run(
         if woke == Err(true) {
             return Ok(());
         }
-        // One write is often several file events: wait for the burst to end, then read once.
-        settle(&rx, Duration::from_millis(20), Duration::from_millis(100));
+        // One write is often several file events: take all queued ones, then read once.
+        drain(&rx);
         let rates;
         (sessions, rates) = read();
         let next = state(&sessions);
@@ -252,37 +247,21 @@ mod tests {
     }
 
     #[test]
-    fn settle_takes_a_burst_and_stops_at_the_cap() {
+    fn drain_takes_every_queued_event_at_once() {
         let (tx, rx) = mpsc::channel();
-        let t = std::thread::spawn(move || {
-            for _ in 0..2 {
-                std::thread::sleep(Duration::from_millis(10));
-                tx.send(()).unwrap();
-            }
-            std::thread::sleep(Duration::from_secs(2));
+        for _ in 0..5 {
             tx.send(()).unwrap();
-        });
-        // Wide margins: a busy macOS host can stretch a 20 ms timer to about 150 ms.
+        }
         let t0 = std::time::Instant::now();
-        settle(&rx, Duration::from_millis(50), Duration::from_secs(5));
-        assert!(t0.elapsed() < Duration::from_millis(1500), "returned on quiet, not at the cap");
-        assert!(rx.try_recv().is_err(), "both burst events taken");
-        t.join().unwrap();
-        let (tx, rx) = mpsc::channel();
-        let feed = std::thread::spawn(move || {
-            while tx.send(()).is_ok() {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        });
-        let t0 = std::time::Instant::now();
-        settle(&rx, Duration::from_millis(20), Duration::from_millis(100));
-        assert!(t0.elapsed() < Duration::from_secs(2), "a steady stream still ends at the cap");
-        drop(rx);
-        feed.join().unwrap();
+        drain(&rx);
+        assert!(rx.try_recv().is_err(), "all queued events taken");
+        assert!(t0.elapsed() < Duration::from_millis(50), "no timer: returns at once");
+        drop(tx);
+        drain(&rx); // a closed channel also returns at once
     }
 
     #[test]
-    fn two_writes_10ms_apart_give_one_refresh() {
+    fn two_writes_10ms_apart_give_at_most_two_refreshes() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
         let d = std::env::temp_dir().join(format!("loopview-settle-{}", std::process::id()));
@@ -315,7 +294,9 @@ mod tests {
         std::fs::write(&f, "1\n2\n").unwrap();
         wait_for(before + 1);
         std::thread::sleep(Duration::from_millis(500));
-        assert_eq!(reads.load(Ordering::SeqCst), before + 1, "two writes, one refresh");
+        // No timer: the second write can land during the first read and cause one more read, never more.
+        let n = reads.load(Ordering::SeqCst) - before;
+        assert!((1..=2).contains(&n), "two writes gave {n} refreshes");
         let _ = std::fs::remove_file(&f);
     }
 }

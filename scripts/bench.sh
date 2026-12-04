@@ -59,29 +59,30 @@ def once(argv, stdin):
     subprocess.run(argv, input=stdin, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
     return time.perf_counter() - t0
 
-def watch_change(path, i):
-    """Seconds from one append to the next --watch event line."""
+def watch_changes(path, runs):
+    """Seconds from each append to the next --watch event line, in ONE long-running watch.
+    A new watch per run measured macOS start-up: FSEvents can deliver late just after a stream starts."""
     p = subprocess.Popen([bin_, "--watch", "--json", "--claude-code", out], stdout=subprocess.PIPE, text=True)
     got = threading.Event()
-    seen = []
     def reader():
-        for line in p.stdout:
-            seen.append(line)
+        for _ in p.stdout:
             got.set()
     threading.Thread(target=reader, daemon=True).start()
     got.wait(30)  # first full event after start
-    time.sleep(0.5)
-    got.clear()
-    t0 = time.perf_counter()
-    # A tool_use with no result changes the session state, so one event is due.
-    with open(path, "a") as f:
-        f.write(json.dumps({"type": "assistant", "sessionId": f"bench{i}", "timestamp": "2026-12-04T12:00:00.000Z",
-                            "message": {"content": [{"type": "tool_use", "id": f"z{i}", "name": "Bash"}]}}) + "\n")
-    ok = got.wait(30)
-    dt = time.perf_counter() - t0
+    time.sleep(1.0)
+    times = []
+    for i in range(runs):
+        got.clear()
+        t0 = time.perf_counter()
+        # A tool_use with no result changes the session state, so one event is due.
+        with open(path, "a") as f:
+            f.write(json.dumps({"type": "assistant", "sessionId": f"bench{i}", "timestamp": "2026-12-04T12:00:00.000Z",
+                                "message": {"content": [{"type": "tool_use", "id": f"z{i}", "name": "Bash"}]}}) + "\n")
+        times.append(time.perf_counter() - t0 if got.wait(30) else float("nan"))
+        time.sleep(0.3)
     p.kill()
     p.wait()
-    return dt if ok else float("nan")
+    return times
 
 def mcp_second():
     """Seconds for a second list_sessions call in one --mcp process, with no file change between the calls."""
@@ -104,7 +105,7 @@ for name, (argv, stdin) in cases.items():
     once(argv, stdin)  # warm the file cache, not counted
     results[name] = [once(argv, stdin) for _ in range(runs)]
 results["--mcp second call, no change"] = [mcp_second() for _ in range(runs)]
-results["--watch one change"] = [watch_change(first, i) for i in range(runs)]
+results["--watch one change"] = watch_changes(first, runs)
 
 print(f"\n| case | runs (s) | median (s) |\n|---|---|---|")
 for name, ts in results.items():
