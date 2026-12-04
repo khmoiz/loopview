@@ -1,11 +1,15 @@
 //! Reads Claude Code transcripts (`<dir>/*/*.jsonl`). Read only. Keeps counts, token numbers and tool names;
 //! never prompt, code or error text.
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::Deserialize;
 use serde_json::Value;
+
+use crate::lax::{Lax, Obj};
 
 /// One transcript session. Usage is counted once per request.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -281,17 +285,57 @@ pub fn read_dir(dir: &Path) -> Ingest {
     out
 }
 
-/// Puts each child right after its parent, keeping the given order inside each level. Returns (session, is child).
-/// A child whose parent is not in the list stays at the top level.
+/// Depth-first tree order: each child comes right after its parent, its own children right after it, and so on.
+/// Every session appears exactly once. Returns (session, has a parent in the list).
+/// A session whose parent is not in the list is a top-level entry, as is one in a parent cycle (a cycle gets its
+/// first member, in list order, at top level).
 pub fn nest<'a>(list: &[&'a Session]) -> Vec<(&'a Session, bool)> {
-    let ids: HashSet<&str> = list.iter().map(|s| s.id.as_str()).collect();
-    let is_child = |s: &Session| s.parent_id.as_deref().is_some_and(|p| p != s.id && ids.contains(p));
+    // The first occurrence of each id is the node that takes its children.
+    let mut first: HashMap<&str, usize> = HashMap::with_capacity(list.len());
+    for (i, s) in list.iter().enumerate() {
+        first.entry(s.id.as_str()).or_insert(i);
+    }
+    // Parent node -> child nodes, in list order: one pass, no scan of the list per parent.
+    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); list.len()];
+    let mut has_parent = vec![false; list.len()];
+    for (i, s) in list.iter().enumerate() {
+        if let Some(&j) = s.parent_id.as_deref().filter(|p| *p != s.id).and_then(|p| first.get(p)) {
+            kids[j].push(i);
+            has_parent[i] = true;
+        }
+    }
     let mut out = Vec::with_capacity(list.len());
-    for s in list.iter().filter(|s| !is_child(s)) {
-        out.push((*s, false));
-        out.extend(list.iter().filter(|c| is_child(c) && c.parent_id.as_deref() == Some(&s.id)).map(|c| (*c, true)));
+    let mut done = vec![false; list.len()];
+    // Roots first (in list order), then any node a parent cycle kept out of them.
+    for i in (0..list.len()).filter(|&i| !has_parent[i]).chain(0..list.len()) {
+        if !done[i] {
+            emit_subtree(i, list, &kids, &mut done, &mut out);
+        }
     }
     out
+}
+
+/// Pushes `root` (at top level) and its descendants in depth-first order.
+fn emit_subtree<'a>(
+    root: usize,
+    list: &[&'a Session],
+    kids: &[Vec<usize>],
+    done: &mut [bool],
+    out: &mut Vec<(&'a Session, bool)>,
+) {
+    let mut stack = vec![(root, false)];
+    while let Some((i, child)) = stack.pop() {
+        if done[i] {
+            continue;
+        }
+        done[i] = true;
+        out.push((list[i], child));
+        for &k in kids[i].iter().rev() {
+            if !done[k] {
+                stack.push((k, true));
+            }
+        }
+    }
 }
 
 /// The number of sessions in `list` whose parent is `id`.
@@ -308,12 +352,75 @@ fn read_lines(
     child: Option<&(String, String)>,
     acc: &mut BTreeMap<String, Acc>,
 ) -> u64 {
-    for_each_object(r, |v| read_record(&v, stem, project, child, acc))
+    for_each_object::<Rec>(r, |v| read_record(&v, stem, project, child, acc))
 }
 
-/// Calls `f` with each line that is a JSON object. Returns the count of malformed lines.
+/// A line type for `for_each_object`: `Of<'a>` borrows its strings from the line where it can.
+pub(crate) trait Line {
+    type Of<'a>: serde::Deserialize<'a>;
+}
+
+/// The fields `read_record` reads from one Claude Code line. serde skips every other field.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Rec<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    message: Lax<Obj<Msg<'a>>>,
+    #[serde(rename = "sessionId", borrow)]
+    session_id: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    cwd: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    timestamp: Lax<Cow<'a, str>>,
+    #[serde(rename = "requestId", borrow)]
+    request_id: Lax<Cow<'a, str>>,
+}
+
+impl Line for Rec<'_> {
+    type Of<'a> = Rec<'a>;
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Msg<'a> {
+    #[serde(borrow)]
+    model: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    id: Lax<Cow<'a, str>>,
+    /// Only an array counts: a string `content` has no blocks.
+    #[serde(borrow)]
+    content: Lax<Vec<Lax<Obj<Block<'a>>>>>,
+    usage: Lax<Obj<Usage>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Block<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    name: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    id: Lax<Cow<'a, str>>,
+    is_error: Lax<bool>,
+    #[serde(borrow)]
+    tool_use_id: Lax<Cow<'a, str>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Usage {
+    input_tokens: Lax<u64>,
+    cache_read_input_tokens: Lax<u64>,
+    cache_creation_input_tokens: Lax<u64>,
+    output_tokens: Lax<u64>,
+}
+
+/// Calls `f` with each line that is a JSON object, read as `L`. Returns the count of malformed lines.
 /// An I/O error ends the input and counts once.
-pub(crate) fn for_each_object(mut r: impl BufRead, mut f: impl FnMut(Value)) -> u64 {
+pub(crate) fn for_each_object<L: Line>(mut r: impl BufRead, mut f: impl FnMut(L::Of<'_>)) -> u64 {
     let mut bad = 0;
     let mut line = Vec::new();
     loop {
@@ -337,43 +444,54 @@ pub(crate) fn for_each_object(mut r: impl BufRead, mut f: impl FnMut(Value)) -> 
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        match serde_json::from_slice::<Value>(&line).ok().filter(Value::is_object) {
-            Some(v) => f(v),
-            None => bad += 1,
+        // Same rule as a parse into `Value`: valid UTF-8 and one JSON object (a typed read alone takes an
+        // array as a struct and does not check text it skips).
+        let first = line.iter().find(|b| !b.is_ascii_whitespace());
+        if first != Some(&b'{') || std::str::from_utf8(&line).is_err() {
+            bad += 1;
+            continue;
+        }
+        match serde_json::from_slice::<L::Of<'_>>(&line) {
+            Ok(v) => f(v),
+            // A typed read refuses a repeated key that `Value` accepts (the last one wins): read it that way.
+            Err(_) => match serde_json::from_slice::<Value>(&line).ok().and_then(|v| L::Of::deserialize(v).ok()) {
+                Some(v) => f(v),
+                None => bad += 1,
+            },
         }
     }
     bad
 }
 
 fn read_record(
-    v: &Value,
+    v: &Rec,
     stem: &str,
     project: Option<&str>,
     child: Option<&(String, String)>,
     acc: &mut BTreeMap<String, Acc>,
 ) {
-    let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+    let kind = v.kind.str().unwrap_or("");
     if !matches!(kind, "user" | "assistant" | "system") {
         return;
     }
-    let msg = v.get("message");
-    let model = msg.and_then(|m| m.get("model")).and_then(Value::as_str);
+    let msg = v.message.get();
+    let model = msg.and_then(|m| m.model.str());
     if model == Some("<synthetic>") {
         return;
     }
     let id = match child {
         Some((own, _)) => own.clone(),
-        None => v.get("sessionId").and_then(Value::as_str).unwrap_or(stem).to_string(),
+        None => v.session_id.str().unwrap_or(stem).to_string(),
     };
     let a = acc.entry(id.clone()).or_default();
     a.s.id = id;
     a.s.parent_id = child.map(|(_, p)| p.clone());
-    match v.get("cwd").and_then(Value::as_str) {
+    match v.cwd.str() {
         Some(c) => a.s.cwd = Some(c.to_string()),
         None if a.s.cwd.is_none() => a.s.cwd = project.map(str::to_string),
         None => {}
     }
-    let time = v.get("timestamp").and_then(Value::as_str).and_then(crate::data::parse_iso);
+    let time = v.timestamp.str().and_then(crate::data::parse_iso);
     if let Some(t) = time {
         a.s.last_record = a.s.last_record.max(Some(t));
         a.s.first_record = Some(a.s.first_record.map_or(t, |f| f.min(t)));
@@ -381,9 +499,9 @@ fn read_record(
     // Assistant records belong to one request; user records carry tool results only.
     let ri = (kind == "assistant").then(|| {
         let key = v
-            .get("requestId")
-            .and_then(Value::as_str)
-            .or_else(|| msg.and_then(|m| m.get("id")).and_then(Value::as_str))
+            .request_id
+            .str()
+            .or_else(|| msg.and_then(|m| m.id.str()))
             .map_or_else(|| format!("line-{}", a.usage.len()), str::to_string);
         let n = a.s.requests.len();
         let i = *a.req.entry(key.clone()).or_insert(n);
@@ -396,26 +514,26 @@ fn read_record(
         }
         (key, i)
     });
-    let blocks = msg.and_then(|m| m.get("content")).and_then(Value::as_array).into_iter().flatten();
+    let blocks = msg.and_then(|m| m.content.0.as_ref()).into_iter().flatten().filter_map(Lax::get);
     for b in blocks {
-        match b.get("type").and_then(Value::as_str) {
+        match b.kind.str() {
             Some("tool_use") => {
                 a.s.tool_calls += 1;
-                let name = b.get("name").and_then(Value::as_str).unwrap_or("?");
+                let name = b.name.str().unwrap_or("?");
                 *a.s.tools.entry(name.to_string()).or_default() += 1;
                 if let Some((_, i)) = &ri {
                     let r = &mut a.s.requests[*i];
                     if !r.tools.iter().any(|t| &**t == name) {
                         r.tools.push(Arc::from(name));
                     }
-                    if let Some(id) = b.get("id").and_then(Value::as_str) {
+                    if let Some(id) = b.id.str() {
                         a.tool_req.insert(id.to_string(), (*i, Arc::from(name)));
                     }
                 }
             }
-            Some("tool_result") if b.get("is_error").and_then(Value::as_bool) == Some(true) => {
+            Some("tool_result") if b.is_error.0 == Some(true) => {
                 a.s.tool_errors += 1;
-                let id = b.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
+                let id = b.tool_use_id.str().unwrap_or("");
                 // Guard and hook blocks come back as error results too, so they count.
                 let (i, name) = a.tool_req.get(id).cloned().map_or((None, Arc::from("?")), |(i, n)| (Some(i), n));
                 if let Some(i) = i {
@@ -431,10 +549,14 @@ fn read_record(
     if let Some(m) = model {
         a.s.model = Some(m.to_string());
     }
-    let u = msg.and_then(|m| m.get("usage"));
-    let get = |k: &str| u.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
-    let now =
-        [get("input_tokens"), get("cache_read_input_tokens"), get("cache_creation_input_tokens"), get("output_tokens")];
+    let u = msg.and_then(|m| m.usage.get());
+    let get = |k: fn(&Usage) -> &Lax<u64>| u.and_then(|u| k(u).0).unwrap_or(0);
+    let now = [
+        get(|u| &u.input_tokens),
+        get(|u| &u.cache_read_input_tokens),
+        get(|u| &u.cache_creation_input_tokens),
+        get(|u| &u.output_tokens),
+    ];
     let seen = a.usage.entry(key).or_default();
     for (s, n) in seen.iter_mut().zip(now) {
         *s = (*s).max(n);
@@ -537,6 +659,36 @@ mod tests {
         let mut acc = BTreeMap::new();
         assert_eq!(read_lines(std::io::Cursor::new(data), "s1", None, None, &mut acc), 1);
         assert_eq!(acc["s1"].s.model.as_deref(), Some("m"));
+    }
+
+    /// Invented lines: unknown fields are skipped, a missing optional field is no error, `content` may be text
+    /// or an array, a field of another type reads as missing, and a repeated key keeps its last value.
+    #[test]
+    fn typed_read_skips_unknown_fields_and_takes_both_content_shapes() {
+        let text = [
+            // Extra fields at each level, no `cwd`, no `timestamp`, `content` as text.
+            r#"{"type":"user","sessionId":"s1","extra":{"deep":[1,2,{"x":"y"}]},"message":{"role":"user","content":"hi \"there\"","more":null}}"#,
+            // `content` as an array, usage with an unknown key and a wrong-typed count.
+            r#"{"type":"assistant","sessionId":"s1","requestId":"r1","message":{"model":"m","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"a":1}},"not a block"],"usage":{"input_tokens":5,"output_tokens":"7","new_kind":3}}}"#,
+            r#"{"type":"user","sessionId":"s1","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":"yes","content":[{"type":"text","text":"x"}]}]}}"#,
+            r#"{"type":"user","sessionId":"s1","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true}]}}"#,
+            // A repeated key: the last value wins, as in a parse into `Value`.
+            r#"{"type":"assistant","sessionId":"s1","requestId":"r2","message":{"model":"old","model":"new"}}"#,
+            // Valid JSON that is not one object, and text that is not JSON: malformed.
+            r#"["type","user"]"#,
+            r#"{"type":"user""#,
+        ]
+        .join("\n");
+        let mut acc = BTreeMap::new();
+        let bad = read_lines(std::io::Cursor::new(text), "s1", Some("/p"), None, &mut acc);
+        assert_eq!(bad, 2);
+        let s = finish(acc.remove("s1").expect("session"));
+        assert_eq!((s.tool_calls, s.tool_errors, s.turns), (1, 1, 2));
+        assert_eq!(s.tools.get("Read"), Some(&1));
+        assert_eq!((s.tokens_in, s.tokens_out), (5, 0));
+        assert_eq!(s.model.as_deref(), Some("new"));
+        assert_eq!(s.cwd.as_deref(), Some("/p"));
+        assert_eq!(s.last_record, None);
     }
 
     #[test]

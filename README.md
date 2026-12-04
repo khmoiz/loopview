@@ -441,6 +441,8 @@ cargo test
 
 The tests. Most of them draw a page into ratatui's `TestBackend` at a fixed size and check the cells. They cover every page at 80 columns, the Flow lanes at several terminal sizes, `NO_COLOR`, missing files, and failed reloads. The fixtures use made-up data.
 
+To time `--plain`, `--json`, one `--mcp` call and one `--watch` change on an invented tree, run `scripts/bench.sh [files] [avg_kb] [projects] [runs]` (bash and python3 only). `tests/budget.rs` fails when a run takes more than 3 times its budget.
+
 To rebuild the recording, install [VHS](https://github.com/charmbracelet/vhs) and run `cargo build --release && vhs demo.tape`.
 
 ## How it was built
