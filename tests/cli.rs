@@ -37,6 +37,16 @@ fn piped_stdout_is_plain_without_the_flag() {
 }
 
 #[test]
+fn help_lines_fit_130_columns() {
+    // Longer lines wrap mid-word in a 130-column terminal (the --check help did).
+    let out = bin().arg("--help").output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    for line in text.lines() {
+        assert!(line.chars().count() <= 130, "help line too wide: {line:?}");
+    }
+}
+
+#[test]
 fn help_and_version_exit_zero() {
     let help = bin().arg("--help").output().unwrap();
     assert_eq!(help.status.code(), Some(0));

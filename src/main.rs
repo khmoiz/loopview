@@ -47,7 +47,7 @@ struct Cli {
     /// Show the built-in demo board (invented data, board `demo`). Combines with --plain and --json.
     #[arg(long, conflicts_with_all = ["file", "flow", "queue", "board"])]
     demo: bool,
-    /// Check the three data files and print each problem. Exit 1 on an error, 0 with warnings only. Never writes your files. With --demo it writes the demo files to a temp folder and deletes them at exit.
+    /// Check the three data files; print each problem. Exit 1 on an error. Never writes your files.
     #[arg(long)]
     check: bool,
 }
