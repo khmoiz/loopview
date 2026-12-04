@@ -10,6 +10,7 @@ use loopview::app::{self, App};
 use loopview::banner;
 use loopview::check;
 use loopview::claude;
+use loopview::procs;
 use loopview::theme::Theme;
 use loopview::{data, plain, ui};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
@@ -197,6 +198,7 @@ fn view(cli: &Cli) -> ExitCode {
     };
     metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
     let now = now_epoch();
+    procs::set_health(&mut metrics.sessions, procs::list().as_deref(), now);
     if cli.json {
         let mut app = App::new(metrics, file, cli.board.clone(), now);
         if let Some(flow) = cli.flow.clone() {

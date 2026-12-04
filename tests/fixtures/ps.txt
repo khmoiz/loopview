@@ -1,0 +1,4 @@
+  PID  PPID  %CPU    RSS     ELAPSED COMM
+    1     0   0.1  12000 10-01:00:00 /sbin/launchd
+ 4242     1   3.5 204800    01:02:03 /opt/demo/bin/claude
+ 5151  4242   0.0   2048       00:09 /Applications/Demo.app/Contents/Helper App

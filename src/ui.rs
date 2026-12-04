@@ -1498,24 +1498,40 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         return no_data(f, area, "No data. Run with --claude-code [DIR].", t);
     }
     let body = section(f, area, "Claude Code sessions (turns, tool calls, tool errors, peak prompt)", t);
-    // The six fixed columns (57) and their six gaps take the rest of the row; the tools column gets what is left.
-    let tools_w = (body.width as usize).saturating_sub(57 + 6).max(8);
+    // The seven fixed columns (57) and their seven gaps take the rest of the row; the tools column gets what is left.
+    let tools_w = (body.width as usize).saturating_sub(57 + 7).max(8);
     let rows = m
         .sessions
         .iter()
         .map(|s| {
             let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-            let tools = tools.iter().map(|(n, c)| format!("{n} {c}")).collect::<Vec<_>>().join(", ");
+            let tools = tools
+                .iter()
+                .map(|(n, c)| format!("{} {c}", clip(n, tools_w.saturating_sub(c.to_string().len() + 2))))
+                .collect::<Vec<_>>();
+            // Whole `name count` entries only, so every shown name keeps its count; `…` marks dropped ones.
+            let mut shown = String::new();
+            for (i, e) in tools.iter().enumerate() {
+                let sep = if shown.is_empty() { "" } else { ", " };
+                let more = usize::from(i + 1 < tools.len());
+                if !shown.is_empty() && shown.chars().count() + sep.len() + e.chars().count() + more > tools_w {
+                    shown.push('…');
+                    break;
+                }
+                shown += sep;
+                shown += e;
+            }
             row_right(
                 vec![
                     s.id.chars().take(8).collect(),
-                    clip(s.model.as_deref().unwrap_or("?"), 18),
+                    clip(s.model.as_deref().map_or("?", |m| m.strip_prefix("claude-").unwrap_or(m)), 15),
                     s.turns.to_string(),
                     s.tool_calls.to_string(),
                     s.tool_errors.to_string(),
                     count(Some(s.peak_prompt_tokens)),
-                    clip_words(&tools, tools_w),
+                    s.health.unwrap_or("-").to_string(),
+                    clip(&shown, tools_w),
                 ],
                 &[2, 3, 4, 5],
             )
@@ -1523,17 +1539,18 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .collect();
     let widths = vec![
         Constraint::Length(8),
-        Constraint::Length(18),
+        Constraint::Length(15),
+        Constraint::Length(5),
+        Constraint::Length(5),
         Constraint::Length(6),
-        Constraint::Length(6),
+        Constraint::Length(11),
         Constraint::Length(7),
-        Constraint::Length(12),
         Constraint::Min(8),
     ];
     table_right(
         f,
         body,
-        &["Session", "Model", "Turns", "Tools", "Errors", "Peak prompt", "Top tools"],
+        &["Session", "Model", "Turns", "Tools", "Errors", "Peak prompt", "Health", "Top tools"],
         rows,
         widths,
         None,
