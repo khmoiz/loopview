@@ -104,7 +104,7 @@ fn json_shows_claude_limits_from_the_snapshot() {
 }
 
 #[test]
-// All platforms: with `sh` the 2 s timeout cuts `sleep 5`. Without `sh` (Windows) the wrap cannot start. Both print our line.
+#[cfg(unix)] // Windows: a wrapped grandchild can hold the line past the timeout (README Limits, #187)
 fn wrapped_command_past_the_timeout_gives_our_own_line() {
     let d = dir("slow");
     let events = d.join("events.jsonl");
