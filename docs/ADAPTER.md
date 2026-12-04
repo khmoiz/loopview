@@ -24,7 +24,7 @@ Feeds Health, Cards, Roles, Fails, Tokens and Models.
 
 Optional fields for the context fill on the Tokens page:
 
-- `cards[].peak_prompt_tokens` (integer): the largest input token count of one run of the card. The exporter writes it.
+- `cards[].peak_prompt_tokens` (integer): the largest prompt of one model call for the card, in tokens. A model call is one API request. The prompt is all input tokens of that request: uncached input plus cache read plus cache write. Output tokens do not count. The exporter writes it.
 - `models.<model>.context_window` (integer): the context window of the model, in tokens. The loop owner sets it in the exporter config. Without it, the model shows no fill.
 
 Example (from `demo/metrics.json`):
