@@ -104,12 +104,13 @@ fn json_shows_claude_limits_from_the_snapshot() {
 }
 
 #[test]
-#[cfg(unix)] // Windows: a wrapped grandchild can hold the line past the timeout (README Limits, #187)
 fn wrapped_command_past_the_timeout_gives_our_own_line() {
+    std::env::set_var("LOOPVIEW_DEBUG_WRAP", "1");
     let d = dir("slow");
     let events = d.join("events.jsonl");
     let start = Instant::now();
     let out = statusline(&events, SNAPSHOT, Some("sleep 5; echo late"));
+    eprintln!("DEBUG elapsed {:?} stderr:\n{}", start.elapsed(), String::from_utf8_lossy(&out.stderr));
     assert!(start.elapsed() < Duration::from_secs(4), "waited {:?}", start.elapsed());
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "ctx 42% · 5h 30% · wk 12%\n");

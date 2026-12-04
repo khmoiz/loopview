@@ -196,6 +196,13 @@ pub const WRAP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 /// WRAP_TIMEOUT. Stdin and stdout move on their own threads, so a child that reads late cannot block us.
 fn wrap(cmd: &str, input: String) -> Option<Vec<u8>> {
     use std::process::{Command, Stdio};
+    let t0 = std::time::Instant::now();
+    let dbg = std::env::var_os("LOOPVIEW_DEBUG_WRAP").is_some();
+    let d = move |m: &str| {
+        if dbg {
+            eprintln!("wrap {:>6} ms {m}", t0.elapsed().as_millis());
+        }
+    };
     let mut child = Command::new("sh")
         .args(["-c", cmd])
         .stdin(Stdio::piped())
@@ -203,9 +210,11 @@ fn wrap(cmd: &str, input: String) -> Option<Vec<u8>> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    d("spawned");
     if let Some(mut stdin) = child.stdin.take() {
         std::thread::spawn(move || {
             let _ = stdin.write_all(input.as_bytes());
+            d("stdin done");
         });
     }
     let mut stdout = child.stdout.take()?;
@@ -215,9 +224,12 @@ fn wrap(cmd: &str, input: String) -> Option<Vec<u8>> {
         let mut buf = Vec::new();
         // A status line is short: keep at most 64 KiB.
         let _ = (&mut stdout).take(64 * 1024).read_to_end(&mut buf);
+        d("reader eof");
         let _ = tx.send(buf);
     });
-    match rx.recv_timeout(WRAP_TIMEOUT) {
+    let r = rx.recv_timeout(WRAP_TIMEOUT);
+    d(if r.is_ok() { "recv ok" } else { "recv timeout" });
+    match r {
         Ok(buf) => {
             // The child may close stdout and keep running: wait only until the same deadline.
             while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
@@ -231,8 +243,10 @@ fn wrap(cmd: &str, input: String) -> Option<Vec<u8>> {
         }
         Err(_) => {
             // shortcut: only `sh` is killed. A grandchild that keeps the pipe open lives on, but we no longer wait.
-            let _ = child.kill();
-            let _ = child.wait();
+            let k = child.kill();
+            d(&format!("killed {k:?}"));
+            let w = child.wait();
+            d(&format!("waited {w:?}"));
             None
         }
     }
