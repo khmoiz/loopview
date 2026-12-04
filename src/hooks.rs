@@ -64,15 +64,31 @@ pub fn line(input: &str, now: i64) -> Option<String> {
 }
 
 /// Appends `line` to `path`, first moving a full file to `.1`. Errors are for tests; `--hook` ignores them.
+/// A symlink at `path` is never written through (another user could point it at a file of yours).
+/// On unix a new file gets mode 0600: the lines hold your folder paths.
 pub fn append(path: &Path, line: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(std::io::Error::other("events file is a symlink"));
+    }
+    // shortcut: two hooks that rotate at the same moment can both rename, and one old `.1` is lost. Fine for a
+    // 5 MiB activity log. Take a lock file (or rotate in the reader) if users need every old line kept.
     if std::fs::metadata(path).is_ok_and(|m| m.len() + line.len() as u64 > MAX_BYTES) {
         std::fs::rename(path, rotated(path))?;
     }
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // shortcut: the symlink check above runs before the open, so a link made between the two is followed.
+        // O_NOFOLLOW would close that gap, but its value differs per OS and CPU and std has no name for it.
+        options.mode(0o600);
+    }
     // One write of one short line: with append mode, two hooks at once do not mix their lines.
-    std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(line.as_bytes())
+    options.open(path)?.write_all(line.as_bytes())
 }
 
 /// `--hook`: reads stdin, writes one line or nothing. Never fails, never prints.
@@ -92,6 +108,8 @@ pub struct Event {
     pub time: i64,
     pub event: String,
     pub tool: Option<String>,
+    /// `notification_type` of a Notification line.
+    pub kind: Option<String>,
 }
 
 /// Every sink line per session id, oldest first (`.1` before the current file). Bad lines are skipped.
@@ -106,7 +124,12 @@ pub fn read(path: &Path) -> HashMap<String, Vec<Event>> {
             else {
                 continue;
             };
-            out.entry(session).or_default().push(Event { time, event, tool: text("tool") });
+            out.entry(session).or_default().push(Event {
+                time,
+                event,
+                tool: text("tool"),
+                kind: text("notification_type"),
+            });
         }
     }
     out
@@ -125,7 +148,7 @@ fn mark(e: &Event) -> Option<String> {
 }
 
 /// Applies hook events on top of the process health from `procs::set_health`. Only the newest event at or after
-/// the session's last transcript record counts: PermissionRequest or Notification turns alive or stalled into
+/// the session's last transcript record counts: PermissionRequest or a `permission_prompt` Notification turns alive or stalled into
 /// `waiting`; SessionEnd turns any recent health into `gone`. Stop fires after every turn: it never sets `gone`, it only ends `waiting`. Looping always wins. Also fills `marks`.
 pub fn apply(sessions: &mut [Session], events: &HashMap<String, Vec<Event>>) {
     for s in sessions {
@@ -137,7 +160,10 @@ pub fn apply(sessions: &mut [Session], events: &HashMap<String, Vec<Event>>) {
             continue;
         };
         s.health = match (s.health, last.event.as_str()) {
-            (Some("alive" | "stalled"), "PermissionRequest" | "Notification") => Some("waiting"),
+            (Some("alive" | "stalled"), "PermissionRequest") => Some("waiting"),
+            (Some("alive" | "stalled"), "Notification") if last.kind.as_deref() == Some("permission_prompt") => {
+                Some("waiting")
+            }
             (Some(h), "SessionEnd") if h != "looping" => Some("gone"),
             (h, _) => h,
         };
@@ -178,7 +204,11 @@ mod tests {
     }
 
     fn ev(time: i64, event: &str) -> Event {
-        Event { time, event: event.into(), tool: None }
+        Event { time, event: event.into(), tool: None, kind: None }
+    }
+
+    fn note(time: i64, kind: &str) -> Event {
+        Event { kind: Some(kind.into()), ..ev(time, "Notification") }
     }
 
     #[test]
@@ -193,6 +223,8 @@ mod tests {
             s("dead", Some("gone")),
             s("turn", Some("alive")),
             s("stop", Some("stalled")),
+            s("idle", Some("alive")),
+            s("perm", Some("alive")),
         ];
         let events = HashMap::from([
             ("wait".to_string(), vec![ev(100, "PermissionRequest")]),
@@ -203,17 +235,20 @@ mod tests {
             ("dead".to_string(), vec![ev(101, "Notification")]),
             ("turn".to_string(), vec![ev(101, "PermissionRequest"), ev(102, "Stop")]),
             ("stop".to_string(), vec![ev(101, "Stop")]),
+            ("idle".to_string(), vec![note(101, "idle_prompt")]),
+            ("perm".to_string(), vec![note(101, "permission_prompt")]),
         ]);
         apply(&mut list, &events);
         let got: Vec<_> = list.iter().map(|s| s.health).collect();
-        let want = ["waiting", "alive", "looping", "gone", "alive", "gone", "alive", "stalled"].map(Some);
+        let want =
+            ["waiting", "alive", "looping", "gone", "alive", "gone", "alive", "stalled", "alive", "waiting"].map(Some);
         assert_eq!(got, want);
     }
 
     #[test]
     fn failures_and_compaction_become_marks() {
         let mut list = vec![Session { id: "a".into(), ..Default::default() }];
-        let fail = Event { time: 5, event: "PostToolUseFailure".into(), tool: Some("Bash".into()) };
+        let fail = Event { time: 5, event: "PostToolUseFailure".into(), tool: Some("Bash".into()), kind: None };
         let events = HashMap::from([("a".to_string(), vec![ev(1, "PreCompact"), ev(2, "Stop"), fail])]);
         apply(&mut list, &events);
         assert_eq!(list[0].marks, [(1, "compact start".to_string()), (5, "tool failed Bash".to_string())]);

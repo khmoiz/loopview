@@ -69,6 +69,24 @@ fn good_input_appends_one_private_free_line() {
     assert_eq!((v["event"].as_str(), v["session"].as_str()), (Some("Notification"), Some("s-1")));
 }
 
+#[cfg(unix)]
+#[test]
+fn sink_file_is_0600_and_a_symlink_is_never_written_through() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir("perm");
+    let events = d.join("state/events.jsonl");
+    hook(&events, r#"{"hook_event_name":"Notification","session_id":"s-1","notification_type":"idle_prompt"}"#);
+    assert_eq!(std::fs::metadata(&events).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(loopview::hooks::read(&events)["s-1"][0].kind.as_deref(), Some("idle_prompt"));
+    // A link at the sink path: the hook still exits 0, and the target stays as it was.
+    let target = d.join("target.txt");
+    std::fs::write(&target, "keep\n").unwrap();
+    let link = d.join("state/linked.jsonl");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert_eq!(hook(&link, &payload("Stop", "s-1")).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep\n");
+}
+
 #[test]
 fn hook_takes_less_than_20_ms() {
     let d = dir("time");
