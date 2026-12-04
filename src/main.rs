@@ -440,6 +440,10 @@ fn watch(cli: &Cli) -> ExitCode {
     }
     // Parse state per file lives as long as the watch: a change reads only the new bytes.
     let (mut claude_cache, mut codex_cache) = (claude::Cache::default(), codex::Cache::default());
+    // A file append does not start or end a process: reuse one `ps` read for PS_TTL. A new session id gets a fresh read,
+    // so its process is seen at once. Cost: a process that ends without a hook line shows up to PS_TTL late.
+    const PS_TTL: Duration = Duration::from_secs(5);
+    let mut snap: Option<(ProcSnap, std::collections::HashSet<String>)> = None;
     let read = move || {
         let mut all = Vec::new();
         let mut rates = Rates::new();
@@ -448,7 +452,12 @@ fn watch(cli: &Cli) -> ExitCode {
             all.extend(i.sessions);
             rates.extend(i.rate_limits);
         }
-        set_health(&mut all, now_epoch());
+        let fresh =
+            snap.as_ref().is_some_and(|(s, ids)| s.at.elapsed() < PS_TTL && all.iter().all(|x| ids.contains(&x.id)));
+        if !fresh {
+            snap = Some((ProcSnap::take(), all.iter().map(|x| x.id.clone()).collect()));
+        }
+        apply_health(&mut all, &snap.as_ref().expect("set above").0, now_epoch());
         join_statusline(cli, &mut all, &mut rates);
         (all, rates)
     };
@@ -470,8 +479,25 @@ fn watch(cli: &Cli) -> ExitCode {
 
 /// Sets session health from the live process list and the agent cwds.
 fn set_health(sessions: &mut [loopview::claude::Session], now: i64) {
-    let list = procs::list();
-    let cwds = list.as_deref().map(|p| procs::cwds(&procs::agent_pids(p))).unwrap_or_default();
-    procs::set_health(sessions, list.as_deref(), &cwds, now);
+    apply_health(sessions, &ProcSnap::take(), now);
+}
+
+/// One `ps` (and agent cwd) read, with the time it was taken.
+struct ProcSnap {
+    list: Option<Vec<procs::Proc>>,
+    cwds: std::collections::HashMap<u32, String>,
+    at: Instant,
+}
+
+impl ProcSnap {
+    fn take() -> Self {
+        let list = procs::list();
+        let cwds = list.as_deref().map(|p| procs::cwds(&procs::agent_pids(p))).unwrap_or_default();
+        Self { list, cwds, at: Instant::now() }
+    }
+}
+
+fn apply_health(sessions: &mut [loopview::claude::Session], snap: &ProcSnap, now: i64) {
+    procs::set_health(sessions, snap.list.as_deref(), &snap.cwds, now);
     hooks::apply(sessions, &hooks::read(&hooks::events_path()));
 }
