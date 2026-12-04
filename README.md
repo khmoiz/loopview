@@ -51,7 +51,7 @@ Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` an
 
 Codex CLI transcripts: `loopview --codex [DIR]` reads `DIR/**/*.jsonl` (default `~/.codex/sessions`) the same way. Prompt tokens are `input_tokens`, which already holds cached input. Give both flags to read both sources. A process named `codex` counts as an agent for session health.
 
-Subagent sessions show under the session that started them: the parent row shows `+N` children, each child row starts with `├` or `└`. `--plain` adds `children N` to a parent line and `parent <id>` to a child line. `--json` gives each child its `parent_id`. Each session keeps its own usage and health. A request id in both a parent and a child file counts once, with the parent. Symlinked `subagents` folders and files are skipped.
+Subagent sessions show under the session that started them. The parent row shows `+N`, where N counts all its descendants (children, grandchildren, and so on). Each child row starts with `├` or `└`. Each level below the first indents 2 columns more. `--plain` adds `children N` (all descendants, the same count as `+N`) to a parent line and `parent <id>` to a child line. `--json` gives each child its `parent_id`. Each session keeps its own usage and health. A request id in both a parent and a child file counts once, with the parent. Symlinked `subagents` folders and files are skipped.
 
 ```sh
 loopview --claude-code                          # ~/.claude/projects
@@ -388,7 +388,6 @@ It was built as the monitor for one system: my own agent loop.
 - `--watch` reacts to file changes. An agent that exits writes no file. Without the [agent hooks](#agent-hooks-opt-in), its `session_gone` event can come up to 10 minutes late, at the next age check.
 - `--watch` reads the process list at most once every 5 s. A process start or exit can show up to 5 s late. A new session id reads the list at once.
 - A run of failing test commands while you write tests can show `looping`. It clears on the next success.
-- On Windows, a `LOOPVIEW_STATUSLINE_CMD` that starts child processes can hold the status line past the 2 s limit (#187).
 
 What it does not do:
 

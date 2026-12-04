@@ -2170,3 +2170,34 @@ fn every_demo_session_has_distinct_requests_and_one_error() {
         }
     }
 }
+
+/// Column (chars, not bytes) of the first `pat` in `line`.
+fn col_of(line: &str, pat: &str) -> Option<usize> {
+    line.find(pat).map(|b| line[..b].chars().count())
+}
+
+/// p -> a -> g (invented): g sits one indent step (2 columns) right of a, p counts both (+2), at 80x24 and 120x34.
+#[test]
+fn sessions_page_indents_grandchildren_one_step_further() {
+    use loopview::claude::Session;
+    let sess = |id: &str, parent: Option<&str>| Session {
+        id: id.into(),
+        parent_id: parent.map(Into::into),
+        ..Default::default()
+    };
+    let mut app = App::new(data::empty(), PathBuf::from("none.json"), "jobhunter-loop".into(), NOW);
+    app.metrics.sessions = vec![
+        sess("p0000001", None),
+        sess("agent-a000002", Some("p0000001")),
+        sess("agent-g000003", Some("agent-a000002")),
+    ];
+    app.page = Page::Sessions;
+    for (w, h, parent) in [(80, 24, "p0000 +2"), (120, 34, "p0000001 +2")] {
+        let text = rows(&app, &Theme::new(true, false), w, h);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.iter().any(|l| l.contains(parent)), "{w}x{h}: {text}");
+        let a = lines.iter().find(|l| l.contains("└ a")).unwrap_or_else(|| panic!("{w}x{h}: {text}"));
+        let g = lines.iter().find(|l| l.contains("└ g")).unwrap_or_else(|| panic!("{w}x{h}: {text}"));
+        assert_eq!(col_of(g, "└ g"), col_of(a, "└ a").map(|c| c + 2), "{w}x{h}:\n{text}");
+    }
+}
