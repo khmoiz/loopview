@@ -52,6 +52,7 @@
         "repo",
         "branch",
         "card",
+        "context_percent",
         "requests"
       ],
       "properties": {
@@ -180,6 +181,13 @@
             "null"
           ],
           "description": "Board card id that the session works on: a known card id (Flow or metrics) in the worktree folder name, else in the branch, as a whole token. Null when none matches."
+        },
+        "context_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Context fill in percent (0 to 100) from the newest `loopview --statusline` snapshot of this session (Claude Code `context_window.used_percentage`). Null without a snapshot."
         },
         "requests": {
           "type": [

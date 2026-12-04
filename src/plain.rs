@@ -142,6 +142,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
         "repo": s.repo,
         "branch": s.branch,
         "card": card,
+        "context_percent": s.context_pct,
         "requests": requests,
     })
 }

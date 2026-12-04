@@ -161,48 +161,51 @@ fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The header's limit segment for the first source with a snapshot: `· 5h 42% resets 15:40 · wk 13% resets Dec 04`.
-/// It tries the long form, then the short one (no reset times). Empty when neither fits in `room` columns, or when
-/// there is no snapshot. A reached limit is drawn in the error colour.
-/// Narrowest width that shows the Sessions Branch column.
+/// Narrowest width that shows the Sessions Branch and Ctx columns.
 const BRANCH_MIN_WIDTH: usize = 120;
 /// Narrowest width that shows the Sessions Card column.
 const CARD_MIN_WIDTH: usize = 140;
 
+/// The header's limit segment per source: `· codex 5h 42% resets 15:40 · wk 13% · claude 5h 30% ...`.
+/// It tries the long form, then the short one (no reset times), then drops the older snapshot and tries again.
+/// Empty when nothing fits in `room` columns, or when there is no snapshot. A reached limit is in the error colour.
 fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
     let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
-    // Claude sorts before Codex, so a `--statusline` snapshot wins the one header slot. The source name leads it.
-    let Some((source, r)) = app.metrics.rate_limits.iter().next().map(|(k, r)| (k.clone(), r.at(rate_now))) else {
-        return Vec::new();
-    };
     let generated = &app.metrics.generated;
-    // An old snapshot is still within its window but can be low: usage only grows until the reset. Say how old it is.
-    let age = crate::ratelimit::age_label(rate_now - r.time).map(|s| (s, data_age(rate_now - r.time, t).1));
-    for full in [true, false] {
-        let mut segs = crate::ratelimit::segments(&r, generated, full);
-        if segs.is_empty() {
-            continue;
+    // Codex first, then Claude. When both do not fit, the older snapshot goes first.
+    let mut sources: Vec<(String, crate::ratelimit::RateLimits)> = ["codex", "claude"]
+        .iter()
+        .filter_map(|k| Some((k.to_string(), app.metrics.rate_limits.get(*k)?.at(rate_now))))
+        .collect();
+    // One source's spans: `· codex 5h 42% resets 15:40 · wk 13% (12m ago)`. Empty when it has no window.
+    let one = |source: &str, r: &crate::ratelimit::RateLimits, full: bool| -> Vec<Span<'static>> {
+        let segs = crate::ratelimit::segments(r, generated, full);
+        let mut out = Vec::new();
+        for (i, (text, reached)) in segs.into_iter().enumerate() {
+            out.push(Span::styled(" · ", t.dim()));
+            let text = if i == 0 { format!("{source} {text}") } else { text };
+            out.push(Span::styled(text, if reached { paint(t, STUCK_C) } else { t.text() }));
         }
-        segs[0].0 = format!("{source} {}", segs[0].0);
-        let age_w = age.as_ref().map_or(0, |(s, _)| s.chars().count() + 1);
-        let width = segs.iter().map(|(s, _)| s.chars().count()).sum::<usize>() + 3 * (segs.len() - 1) + age_w;
-        if width + 3 <= room {
-            let mut out = vec![Span::styled(" · ", t.dim())];
-            for (i, (text, reached)) in segs.into_iter().enumerate() {
-                if i > 0 {
-                    out.push(Span::styled(" · ", t.dim()));
-                }
-                let style = if reached { paint(t, STUCK_C) } else { t.text() };
-                out.push(Span::styled(text, style));
-            }
-            if let Some((text, style)) = age.clone() {
-                out.push(Span::raw(" "));
-                out.push(Span::styled(text, style));
-            }
-            return out;
+        // An old snapshot is still within its window but can be low: usage only grows until the reset.
+        if let (false, Some(age)) = (out.is_empty(), crate::ratelimit::age_label(rate_now - r.time)) {
+            out.push(Span::raw(" "));
+            out.push(Span::styled(age, data_age(rate_now - r.time, t).1));
         }
+        out
+    };
+    loop {
+        for full in [true, false] {
+            let spans: Vec<Span<'static>> = sources.iter().flat_map(|(k, r)| one(k, r, full)).collect();
+            if !spans.is_empty() && Line::from(spans.clone()).width() <= room {
+                return spans;
+            }
+        }
+        if sources.len() <= 1 {
+            return Vec::new();
+        }
+        let oldest = sources.iter().enumerate().min_by_key(|(_, (_, r))| r.time).map_or(0, |(i, _)| i);
+        sources.remove(oldest);
     }
-    Vec::new()
 }
 
 /// Seconds of data age after which the Flow header turns amber (two engine cycles) and red (five cycles).
@@ -1653,11 +1656,16 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let card_on = body.width as usize >= CARD_MIN_WIDTH;
     let card_w = if card_on { 13 } else { 0 };
     // The seven fixed columns (49 plus Session) and their seven gaps take the rest; the tools column gets what is left.
-    let tools_w = (body.width as usize).saturating_sub(49 + session_w + 7 + branch_w + card_w).max(8);
+    // The Ctx column (statusline context percent) shows with Branch: its 4 columns and gap come out of tools too.
+    let ctx_w = if wide { 5 } else { 0 };
+    let tools_w = (body.width as usize).saturating_sub(49 + session_w + 7 + branch_w + card_w + ctx_w).max(8);
     // Numeric columns align right: Turns, Tools, Errors, Peak prompt. The base indexes are the Standard layout; the
     // Branch and Card columns each move them one step right.
     let shift = usize::from(wide) + usize::from(card_on);
-    let right_vec: Vec<usize> = [2, 3, 4, 5].iter().map(|i| i + shift).collect();
+    let mut right_vec: Vec<usize> = [2, 3, 4, 5].iter().map(|i| i + shift).collect();
+    if wide {
+        right_vec.push(6 + shift);
+    }
     let right: &[usize] = &right_vec;
     let ids = crate::cardlink::known_ids(app);
     let tree = crate::claude::nest(&app.visible_sessions());
@@ -1687,9 +1695,11 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 s.tool_calls.to_string(),
                 s.tool_errors.to_string(),
                 count(Some(s.peak_prompt_tokens)),
-                s.health.unwrap_or("-").to_string(),
-                clip(&shown, tools_w),
             ]);
+            if wide {
+                cells.push(s.context_pct.map_or("-".to_string(), |p| format!("{p:.0}%")));
+            }
+            cells.extend([s.health.unwrap_or("-").to_string(), clip(&shown, tools_w)]);
             let row = row_right(cells, right);
             // A looping session is the one to stop or nudge: the whole row takes the error colour.
             // A waiting session needs a human: amber.
@@ -1716,10 +1726,14 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Constraint::Length(5),
         Constraint::Length(6),
         Constraint::Length(11),
-        Constraint::Length(7),
-        Constraint::Min(8),
     ]);
-    names.extend(["Model", "Turns", "Tools", "Errors", "Peak prompt", "Health", "Top tools"]);
+    names.extend(["Model", "Turns", "Tools", "Errors", "Peak prompt"]);
+    if wide {
+        widths.push(Constraint::Length(4));
+        names.push("Ctx");
+    }
+    widths.extend([Constraint::Length(7), Constraint::Min(8)]);
+    names.extend(["Health", "Top tools"]);
     table_right(f, body, &names, rows, widths, Some(app.selected()), t, right);
 }
 
@@ -3512,19 +3526,35 @@ mod render_tests {
         assert!(head.chars().count() <= 80, "header wider than 80: {head:?}");
     }
 
-    /// A `--statusline` snapshot gives Claude limits: they take the header slot ahead of Codex.
+    /// Both sources fit: Codex, then Claude.
     #[test]
-    fn header_shows_claude_limits_from_a_statusline_snapshot() {
-        let input = r#"{"session_id":"s1","rate_limits":{"five_hour":{"used_percentage":30},"seven_day":{"used_percentage":12}}}"#;
-        let line = crate::hooks::statusline_line(input, 0).expect("snapshot line");
-        let v: serde_json::Value = serde_json::from_str(&line).expect("json");
-        let mut app = demo_with_limits(false);
-        let r = crate::ratelimit::from_payload(&v["rate_limits"], 0).expect("limits");
-        app.metrics.rate_limits.insert("claude".into(), r);
-        let (rows, _) = rows_of(app, Page::Cards, 80, 24, false);
+    fn header_shows_codex_then_claude_when_both_fit() {
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 200, 24, false);
         let head = rows[0].trim_end();
-        assert!(head.contains("claude 5h 30% · wk 12%"), "claude limits missing: {head:?}");
-        assert!(!head.contains("42%"), "codex shown next to claude: {head:?}");
+        let (codex, claude) = (head.find("codex 5h 42%"), head.find("claude 5h 30%"));
+        assert!(codex.is_some() && claude.is_some() && codex < claude, "both sources, codex first: {head:?}");
+    }
+
+    /// Only one fits: the older snapshot (demo Codex, 20 min old) goes, the newer Claude one stays.
+    #[test]
+    fn header_drops_the_older_source_when_both_do_not_fit() {
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 85, 24, false);
+        let head = rows[0].trim_end();
+        assert!(head.contains("claude 5h 30%"), "newer source missing: {head:?}");
+        assert!(!head.contains("codex"), "older source kept: {head:?}");
+        assert!(head.chars().count() <= 85, "header wider than 85: {head:?}");
+    }
+
+    /// The Ctx column shows from 120 columns with the statusline percent, and not below.
+    #[test]
+    fn sessions_ctx_column_from_120_columns() {
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, 120, 40, false);
+        let head = rows.iter().find(|r| r.contains("Peak prompt")).expect("header row");
+        assert!(head.contains("Ctx") && head.contains("Health") && head.contains("Model"), "{head:?}");
+        let row = rows.iter().find(|r| r.contains("7f3a9c21")).expect("demo row");
+        assert!(row.contains("74%") && row.contains("alive"), "{row:?}");
+        let (narrow, _) = rows_of(demo_with_limits(false), Page::Sessions, 119, 40, false);
+        assert!(narrow.iter().all(|r| !r.contains("Ctx")), "Ctx below 120");
     }
 
     #[test]

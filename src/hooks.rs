@@ -163,24 +163,53 @@ pub fn run_statusline(now: i64) {
     if let Some(l) = &line {
         let _ = append(&events_path(), l);
     }
-    let wrapped = std::env::var(ENV_STATUSLINE_CMD).ok().filter(|c| !c.trim().is_empty()).and_then(|cmd| {
-        let mut child = std::process::Command::new("sh")
-            .args(["-c", &cmd])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok()?;
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(input.as_bytes());
-        }
-        child.wait_with_output().ok().map(|o| o.stdout)
-    });
+    let wrapped =
+        std::env::var(ENV_STATUSLINE_CMD).ok().filter(|c| !c.trim().is_empty()).and_then(|cmd| wrap(&cmd, input));
     let mut out = std::io::stdout().lock();
     let _ = match wrapped {
         Some(bytes) => out.write_all(&bytes),
         None => writeln!(out, "{}", status_text(line.as_deref().unwrap_or("{}"))),
     };
+}
+
+/// Longest time a wrapped statusline command may run. After it the child is killed and loopview prints its own line.
+pub const WRAP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Runs `cmd` with `sh -c`, `input` on its stdin. Its stdout, or None when it fails to start or runs past
+/// WRAP_TIMEOUT. Stdin and stdout move on their own threads, so a child that reads late cannot block us.
+fn wrap(cmd: &str, input: String) -> Option<Vec<u8>> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("sh")
+        .args(["-c", cmd])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(input.as_bytes());
+        });
+    }
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        let _ = tx.send(buf);
+    });
+    match rx.recv_timeout(WRAP_TIMEOUT) {
+        Ok(buf) => {
+            let _ = child.wait();
+            Some(buf)
+        }
+        Err(_) => {
+            // shortcut: only `sh` is killed. A grandchild that keeps the pipe open lives on, but we no longer wait.
+            let _ = child.kill();
+            let _ = child.wait();
+            None
+        }
+    }
 }
 
 /// What the newest statusline lines say: the newest Claude limit snapshot, and context percent per session.

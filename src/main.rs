@@ -164,7 +164,8 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     // `--statusline` runs on every Claude Code status refresh: before clap too, always prints, always exits 0.
-    if std::env::args_os().skip(1).any(|a| a == "--statusline") {
+    // Only as the first argument: a value of another flag never turns into the statusline mode.
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--statusline") {
         hooks::run_statusline(now_epoch());
         return ExitCode::SUCCESS;
     }
