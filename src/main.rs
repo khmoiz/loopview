@@ -220,7 +220,9 @@ fn view(cli: &Cli) -> ExitCode {
     if cli.plain || !std::io::stdout().is_terminal() {
         // write_all, not print!: a closed pipe (`loopview --plain | head`) must end quietly, and print! panics on it.
         let queue_path = cli.queue.clone().unwrap_or_else(data::queue_file);
-        let text = plain::summary(&metrics, now) + &plain::queue(data::load_queue(&queue_path).as_ref());
+        let text = plain::summary(&metrics, now)
+            + &plain::sessions(&metrics.sessions)
+            + &plain::queue(data::load_queue(&queue_path).as_ref());
         let _ = std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes());
         return ExitCode::SUCCESS;
     }

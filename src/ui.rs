@@ -136,18 +136,25 @@ fn header(app: &App, t: &Theme) -> Line<'static> {
         return flow_header(flow, app, t);
     }
     let g = &app.metrics.generated;
-    let date = if g.len() >= 16 { g[..16].replace('T', " ") } else { "no data".to_string() };
-    Line::from(vec![
+    let mut spans = vec![
         Span::styled("loopview", t.text()),
         Span::styled(" · ", t.dim()),
         Span::styled(app.board.clone(), t.text()),
-        Span::styled(" · ", t.dim()),
-        Span::styled(scope_label(app.metrics.scope.as_deref()), t.text()),
-        Span::styled(" · metrics ", t.dim()),
-        Span::styled(date, t.text()),
-        Span::styled(" · ", t.dim()),
-        state_span(app.metrics.overall, t),
-    ])
+    ];
+    if g.is_empty() && !app.metrics.sessions.is_empty() {
+        // Transcripts only: there is no metrics file to date, so the count of sessions read stands in.
+        let n = app.metrics.sessions.len();
+        spans.push(Span::styled(format!(" · {n} sessions"), t.text()));
+    } else {
+        let date = if g.len() >= 16 { g[..16].replace('T', " ") } else { "no data".to_string() };
+        spans.push(Span::styled(" · ", t.dim()));
+        spans.push(Span::styled(scope_label(app.metrics.scope.as_deref()), t.text()));
+        spans.push(Span::styled(" · metrics ", t.dim()));
+        spans.push(Span::styled(date, t.text()));
+    }
+    spans.push(Span::styled(" · ", t.dim()));
+    spans.push(state_span(app.metrics.overall, t));
+    Line::from(spans)
 }
 
 /// Seconds of data age after which the Flow header turns amber (two engine cycles) and red (five cycles).
@@ -1458,7 +1465,7 @@ fn session_peaks(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .iter()
         .map(|name| {
             let n = m.sessions.iter().filter(|s| s.model.as_deref() == Some(*name)).count();
-            let fill = m.model_fill(name).map_or(String::new(), |x| pct(Some(x)));
+            let fill = m.model_fill(name).map_or("-".to_string(), |x| pct(Some(x)));
             let cells =
                 vec![name.to_string(), n.to_string(), count(m.model_peak(name)), count(m.window_of(name)), fill];
             row_right(cells, &[1, 2, 3, 4])
@@ -1491,7 +1498,8 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         return no_data(f, area, "No data. Run with --claude-code [DIR].", t);
     }
     let body = section(f, area, "Claude Code sessions (turns, tool calls, tool errors, peak prompt)", t);
-    let tools_w = (body.width as usize).saturating_sub(78).max(8);
+    // The seven fixed columns (64) and their seven gaps take the rest of the row; the tools column gets what is left.
+    let tools_w = (body.width as usize).saturating_sub(64 + 7).max(8);
     let rows = m
         .sessions
         .iter()
