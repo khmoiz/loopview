@@ -13,9 +13,27 @@ use crate::data::{self, Flow, Metrics, Queue, State};
 /// The finding text for a stage name the viewer does not read (past the first MAX_STAGES names).
 const PAST_MSG: &str = "is past the first 16 stages, which the viewer does not read";
 
-const METRICS: &str = "metrics";
-const FLOW: &str = "flow";
-const QUEUE: &str = "queue";
+pub const METRICS: &str = "metrics";
+pub const FLOW: &str = "flow";
+pub const QUEUE: &str = "queue";
+/// The three data files, in the order `--check` reads them.
+pub const FILES: [&str; 3] = [METRICS, FLOW, QUEUE];
+
+/// The top-level sections `--check` requires in each file, besides `generated`. tests/schema_sync.rs compares these
+/// with the `required` list of docs/schema/<file>.schema.json, so the two cannot drift.
+pub fn required(file: &str) -> &'static [&'static str] {
+    match file {
+        METRICS => &["health", "cards"],
+        FLOW => &["board", "cards", "side"],
+        QUEUE => &["queues", "cards"],
+        _ => &[],
+    }
+}
+
+/// The schema of a data file, relative to the repo root. `--check` names it on each finding line.
+pub fn schema_path(file: &str) -> String {
+    format!("docs/schema/{file}.schema.json")
+}
 /// A `generated` time more than this many seconds ahead of now is an error.
 const FUTURE_SECS: i64 = 300;
 /// Largest gap allowed between a stated cache_hit and cache_read / tokens_in.
@@ -89,9 +107,9 @@ impl Report {
 /// Runs every check on the three files. A file that cannot be used stops its own checks only.
 pub fn check(paths: &Paths, now: i64) -> Vec<Finding> {
     let mut rep = Report::default();
-    let metrics = load(&mut rep, METRICS, &paths.metrics, Level::Error, &["health", "cards"], data::parse, now);
-    let flow = load(&mut rep, FLOW, &paths.flow, Level::Warn, &["board", "cards", "side"], data::parse_flow, now);
-    let queue = load(&mut rep, QUEUE, &paths.queue, Level::Warn, &["queues", "cards"], data::parse_queue, now);
+    let metrics = load(&mut rep, METRICS, &paths.metrics, Level::Error, data::parse, now);
+    let flow = load(&mut rep, FLOW, &paths.flow, Level::Warn, data::parse_flow, now);
+    let queue = load(&mut rep, QUEUE, &paths.queue, Level::Warn, data::parse_queue, now);
     if let Some((raw, m)) = &metrics {
         metrics_checks(&mut rep, raw, m);
         threshold_checks(&mut rep, raw, m);
@@ -113,11 +131,11 @@ fn load<T>(
     file: &'static str,
     path: &Path,
     missing: Level,
-    need: &[&str],
     parse: fn(&str) -> Result<T, String>,
     now: i64,
 ) -> Option<(Value, T)> {
     let shown = path.display().to_string();
+    let need = required(file);
     let body = match std::fs::read_to_string(path) {
         Ok(b) => b,
         Err(e) => {
@@ -620,7 +638,7 @@ pub fn run(file: Option<PathBuf>, flow: Option<PathBuf>, queue: Option<PathBuf>,
             Level::Error => "error",
             Level::Warn => "warn",
         };
-        let line = format!("{label} {} {} ({}): {}", f.file, f.at, f.check, f.msg);
+        let line = format!("{label} {} {} ({}): {} (see {})", f.file, f.at, f.check, f.msg, schema_path(f.file));
         text += &visible(&line);
         text.push('\n');
     }
