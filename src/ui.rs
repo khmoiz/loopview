@@ -3225,6 +3225,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "Tab / Shift-Tab    next or previous page",
         "1 to 9, 0          jump to a page",
         "S                  Sessions (with --claude-code)",
+        "Health  alive · stalled >10m · gone no agent · - old",
         "Up / Down, j / k   move the selection",
         "Enter              open the selected row",
         "Backspace          clear filter, else go back",
