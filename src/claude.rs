@@ -338,9 +338,27 @@ fn emit_subtree<'a>(
     }
 }
 
-/// The number of sessions in `list` whose parent is `id`.
-pub fn child_count(list: &[Session], id: &str) -> usize {
-    list.iter().filter(|s| s.parent_id.as_deref() == Some(id)).count()
+/// The number of sessions in `list` below `id` at any depth (children, grandchildren, ...).
+/// A parent cycle ends at the list length, so it cannot hang; `id` never counts itself.
+pub fn descendant_count(list: &[Session], id: &str) -> usize {
+    let parent_of: HashMap<&str, &str> =
+        list.iter().filter_map(|s| Some((s.id.as_str(), s.parent_id.as_deref()?))).collect();
+    list.iter()
+        .filter(|s| {
+            if s.id == id {
+                return false;
+            }
+            let mut cur = s.parent_id.as_deref();
+            for _ in 0..list.len() {
+                match cur {
+                    None => return false,
+                    Some(p) if p == id => return true,
+                    Some(p) => cur = parent_of.get(p).copied(),
+                }
+            }
+            false
+        })
+        .count()
 }
 
 /// Reads one transcript. Returns the count of malformed lines.
