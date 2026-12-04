@@ -109,3 +109,14 @@ fn first_pass_never_exceeds_done_in_outcome_rows() {
         assert_eq!(&nums[..3], want, "{row}");
     }
 }
+
+#[test]
+fn executors_first_pass_rate_matches_card_outcomes() {
+    // Same cards[] source: haiku 6 first of 6 done, sonnet 1 first of 3 done.
+    let (roles, _) = screen(&demo_app(Page::Roles), 120, 34);
+    let end = roles.iter().position(|r| r.contains("Card outcomes per executor")).expect("outcome table");
+    for (name, want) in [("worker-haiku", "100.0%"), ("worker-sonnet", "33.3%")] {
+        let row = roles[..end].iter().find(|r| r.contains(name)).expect(name);
+        assert!(row.contains(want), "{row}");
+    }
+}

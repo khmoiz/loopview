@@ -941,7 +941,8 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             row(vec![
                 profile_label(&app.metrics, &a.name, ex_name_w),
                 cs.len().to_string(),
-                pct(a.first_pass),
+                // Same cards[] source as Card outcomes: done in one try over done.
+                pct(first_pass_rate(&cs)),
                 mean(mean_tries(&cs)),
             ])
         })
@@ -1099,6 +1100,12 @@ fn outcome_rows(cards: &[data::Card]) -> Vec<Row<'static>> {
             )
         })
         .collect()
+}
+
+fn first_pass_rate(cs: &[&data::Card]) -> Option<f64> {
+    let done = cs.iter().filter(|c| c.done).count();
+    let first = cs.iter().filter(|c| c.done && c.tries == 1).count();
+    (done > 0).then(|| first as f64 / done as f64)
 }
 
 fn num_opt(v: Option<u64>) -> String {
