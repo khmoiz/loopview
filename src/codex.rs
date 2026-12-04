@@ -135,7 +135,12 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
                     // The request this call belongs to is pushed at the next usage record.
                     streak.fail(&name, Some(s.requests.len()));
                 } else if is_cmd && code.is_some() {
-                    streak.ok();
+                    // A command that succeeds next to a failed one in the same call does not end the run.
+                    let id = item.and_then(|i| i.get("id")).and_then(Value::as_str).filter(|id| open.contains_key(*id));
+                    let id = id.map_or_else(|| last_id.clone(), str::to_string);
+                    if !open.get(&id).is_some_and(|(_, failed)| *failed) {
+                        streak.ok();
+                    }
                 }
             }
             // One record per response; `token_count` events and cumulative totals are ignored, they repeat this.

@@ -160,6 +160,16 @@ fn codex_any_successful_tool_output_ends_the_run() {
 }
 
 #[test]
+fn codex_a_passing_sibling_command_does_not_reset_a_failed_call() {
+    // One call runs two commands: the first exits 127, the second exits 0. Three such calls in a row still loop.
+    let call = |i: &str| {
+        [format!("call:shell:s{i}"), format!("fail:s{i}"), format!("pass:s{i}"), format!("out:s{i}"), "usage".into()]
+    };
+    let steps: Vec<String> = [call("1"), call("2"), call("3")].concat();
+    assert!(codex_loops(&steps.iter().map(String::as_str).collect::<Vec<_>>()));
+}
+
+#[test]
 fn codex_names_the_failed_call_by_call_id_not_the_newest_call() {
     // Two calls per request; the first (shell) fails, the newest call is a different tool each time.
     // By call_id: shell fails 3 times -> looping. By newest call: 3 different tools -> no loop.
