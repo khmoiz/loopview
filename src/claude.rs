@@ -75,6 +75,8 @@ pub fn read_dir(dir: &Path) -> Ingest {
         out.malformed += read_lines(std::io::BufReader::new(file), &stem, &mut acc);
     }
     out.sessions = acc.into_values().map(finish).collect();
+    // Newest first; None sorts last because Reverse(None) is the greatest.
+    out.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
     out
 }
 
