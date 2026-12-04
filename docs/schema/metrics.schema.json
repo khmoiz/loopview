@@ -49,6 +49,11 @@
           "tokens_out": { "type": "integer", "minimum": 0 },
           "total_tokens": { "type": "integer", "minimum": 0 },
           "tokens_per_run": { "type": "number" },
+          "peak_prompt_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Largest prompt of one model call (one API request) for the card: uncached input + cache read + cache write. Output tokens do not count."
+          },
           "heavy": { "type": "boolean" },
           "cost_usd": { "type": "number" }
         },
@@ -71,7 +76,14 @@
     "executors": { "type": "object" },
     "reviewers": { "type": "object" },
     "profiles": { "type": "object" },
-    "models": { "type": "object" },
+    "models": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": { "context_window": { "type": "integer", "minimum": 1 } },
+        "additionalProperties": true
+      }
+    },
     "areas": { "type": "object" },
     "context": { "type": "object" },
     "durations": { "type": "object" },

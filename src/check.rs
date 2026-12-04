@@ -293,6 +293,23 @@ fn metrics_checks(rep: &mut Report, raw: &Value, m: &Metrics) {
         }
     }
     let total_cards = m.cards.len() as u64;
+    for c in &m.cards {
+        let name = c.code.as_deref().unwrap_or(&c.id);
+        if let (Some(p), Some(model)) = (c.peak_prompt_tokens, m.card_model(c)) {
+            if let Some(w) = m.window_of(&model) {
+                if p > w {
+                    rep.warn(
+                        METRICS,
+                        "context-fill",
+                        name,
+                        format!(
+                            "peak_prompt_tokens {p} is above context_window {w} of {model}. Fix: check the exporter"
+                        ),
+                    );
+                }
+            }
+        }
+    }
     let done = m.cards.iter().filter(|c| c.done).count() as u64;
     if let Some(n) = m.sys_u64("cards") {
         if n != total_cards {

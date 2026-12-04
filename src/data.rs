@@ -170,6 +170,8 @@ pub struct Card {
     /// Input plus output tokens of all the card's runs. None without a usage run.
     pub total_tokens: Option<u64>,
     pub tokens_per_run: Option<f64>,
+    /// Largest prompt (input) token count of one run, from the exporter. None when the file has no field.
+    pub peak_prompt_tokens: Option<u64>,
     /// True when one run's input plus output is above policy.HEAVY_RUN_TOKENS. None without a usage run.
     pub heavy: Option<bool>,
 }
@@ -280,6 +282,8 @@ pub struct ModelRow {
     pub cache_hit: Option<f64>,
     /// tokens_in per run that carries usage.
     pub tokens_per_run: Option<f64>,
+    /// The model's context window in tokens, from the exporter. None when the file has no field.
+    pub context_window: Option<u64>,
     /// Estimate at policy.PRICES. None when the model has no price (shown as unknown, never 0).
     pub est_cost_usd: Option<f64>,
     pub last_seen: Option<String>,
@@ -860,6 +864,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
             cost_usd: num(c, "cost_usd"),
             total_tokens: uint(c, "total_tokens"),
             tokens_per_run: num(c, "tokens_per_run"),
+            peak_prompt_tokens: uint(c, "peak_prompt_tokens"),
             heavy: c.get("heavy").and_then(Value::as_bool),
         });
     }
@@ -915,6 +920,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
                 cache_read: uint(m, "cache_read"),
                 cache_hit: num(m, "cache_hit"),
                 tokens_per_run: num(m, "tokens_per_run"),
+                context_window: uint(m, "context_window"),
                 est_cost_usd: num(m, "est_cost_usd"),
                 last_seen: text(m, "last_seen"),
                 flags: strings(m, "flags"),
@@ -1047,6 +1053,47 @@ impl Metrics {
 
     pub fn card(&self, id: &str) -> Option<&Card> {
         self.cards.iter().find(|c| c.id == id)
+    }
+
+    /// The model a card ran on, through its executor's profile (as seen, else configured). None when either is missing.
+    pub fn card_model(&self, c: &Card) -> Option<String> {
+        c.executor.as_ref().and_then(|e| self.profiles.get(e)).and_then(|p| p.seen.clone().or(p.configured.clone()))
+    }
+
+    /// A model's context window. None when the model or its field is missing, or the window is 0.
+    pub fn window_of(&self, model: &str) -> Option<u64> {
+        self.models.iter().find(|m| m.name == model)?.context_window.filter(|w| *w > 0)
+    }
+
+    /// Largest peak prompt tokens over the model's cards. None when no card of it has the field.
+    pub fn model_peak(&self, model: &str) -> Option<u64> {
+        self.cards
+            .iter()
+            .filter(|c| self.card_model(c).as_deref() == Some(model))
+            .filter_map(|c| c.peak_prompt_tokens)
+            .max()
+    }
+
+    /// Fill of a model: its peak prompt tokens over its window. Not capped: above 1.0 means the exporter is wrong.
+    pub fn model_fill(&self, model: &str) -> Option<f64> {
+        Some(self.model_peak(model)? as f64 / self.window_of(model)? as f64)
+    }
+
+    /// The cards with the highest fill, highest first, ties by name: (name, model, peak, fill).
+    pub fn top_fill(&self, n: usize) -> Vec<(String, String, u64, f64)> {
+        let mut out: Vec<(String, String, u64, f64)> = self
+            .cards
+            .iter()
+            .filter_map(|c| {
+                let model = self.card_model(c)?;
+                let peak = c.peak_prompt_tokens?;
+                let fill = peak as f64 / self.window_of(&model)? as f64;
+                Some((c.code.clone().unwrap_or_else(|| c.id.clone()), model, peak, fill))
+            })
+            .collect();
+        out.sort_by(|a, b| b.3.total_cmp(&a.3).then_with(|| a.0.cmp(&b.0)));
+        out.truncate(n);
+        out
     }
 
     /// The name for a card or job id: "LOOP-28 loop guard: ..." or "Company · Role". Unknown ids stay as they are.
