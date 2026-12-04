@@ -12,7 +12,7 @@ use loopview::check;
 use loopview::procs;
 use loopview::theme::Theme;
 use loopview::{claude, codex, gitinfo, ratelimit};
-use loopview::{data, plain, ui};
+use loopview::{data, plain, ui, watch};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
 
@@ -61,6 +61,9 @@ struct Cli {
     /// Read Codex CLI transcripts in DIR (default ~/.codex/sessions). Alone: no metrics file. --file wins.
     #[arg(long, value_name = "DIR", num_args = 0..=1, conflicts_with = "demo")]
     codex: Option<Option<PathBuf>>,
+    /// With --json and a source: stay open, print one JSON line per session change.
+    #[arg(long, requires = "json", conflicts_with_all = ["check", "plain", "session", "file"])]
+    watch: bool,
 }
 
 /// The demo files. Their `generated` time is a placeholder that the write replaces with the current time.
@@ -175,6 +178,9 @@ fn view(cli: &Cli) -> ExitCode {
         eprintln!("loopview: --board takes letters, digits, '-' and '_' only: {}", cli.board);
         return ExitCode::from(2);
     }
+    if cli.watch {
+        return watch(cli);
+    }
     let sources = [
         (
             "claude-code",
@@ -207,6 +213,18 @@ fn view(cli: &Cli) -> ExitCode {
                 if let Some(h) = s.health {
                     println!("session {}: {h}", s.id);
                 }
+            }
+            let loops = sessions.iter().filter(|s| s.health == Some("looping")).count();
+            if loops > 0 {
+                println!(
+                    "error sessions (looping): {loops} session(s) where one tool failed {} times or more in a row",
+                    claude::LOOP_THRESHOLD
+                );
+                if !ingest_only {
+                    // Its own findings print too; the exit is 1 either way.
+                    let _ = check::run(cli.file.clone(), cli.flow.clone(), cli.queue.clone(), &cli.board, now_epoch());
+                }
+                return ExitCode::FAILURE;
             }
             if ingest_only {
                 return ExitCode::SUCCESS;
@@ -312,6 +330,34 @@ fn view(cli: &Cli) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("loopview: terminal error: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// `--watch --json`: watches the transcript dirs given by --claude-code and --codex.
+fn watch(cli: &Cli) -> ExitCode {
+    let claude_dir = cli.claude_code.as_ref().map(|d| d.clone().unwrap_or_else(claude::default_dir));
+    let codex_dir = cli.codex.as_ref().map(|d| d.clone().unwrap_or_else(codex::default_dir));
+    let dirs: Vec<PathBuf> = claude_dir.iter().chain(codex_dir.iter()).cloned().collect();
+    if dirs.is_empty() {
+        eprintln!("loopview: --watch needs --claude-code or --codex");
+        return ExitCode::from(2);
+    }
+    let read = || {
+        let mut all = Vec::new();
+        let mut rates = std::collections::BTreeMap::new();
+        for i in claude_dir.iter().map(|d| claude::read_dir(d)).chain(codex_dir.iter().map(|d| codex::read_dir(d))) {
+            all.extend(i.sessions);
+            rates.extend(i.rate_limits);
+        }
+        set_health(&mut all, now_epoch());
+        (all, rates)
+    };
+    match watch::run(&dirs, read, now_epoch, &mut std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("loopview: {e}");
             ExitCode::from(1)
         }
     }

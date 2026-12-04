@@ -12,3 +12,4 @@ pub mod procs;
 pub mod ratelimit;
 pub mod theme;
 pub mod ui;
+pub mod watch;

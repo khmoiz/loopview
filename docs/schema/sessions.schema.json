@@ -120,13 +120,14 @@
             "null"
           ],
           "enum": [
+            "looping",
             "alive",
             "stalled",
             "gone",
             "no data",
             null
           ],
-          "description": "alive, stalled or gone from the live agent processes. no data: no process data. null: no recent record."
+          "description": "looping: a record in the last 2 h and the transcript ends with one tool failing 3 times or more in a row; it wins over the rest. alive, stalled or gone from the live agent processes. no data: no process data. null: no recent record."
         },
         "top_tools": {
           "type": "array",
@@ -155,7 +156,7 @@
             "string",
             "null"
           ],
-          "description": "Parent session id for a subagent. Null until subagent support lands."
+          "description": "Id of the session that started this subagent. Null for a top-level session."
         },
         "repo": {
           "type": [

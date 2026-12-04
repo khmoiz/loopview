@@ -115,6 +115,8 @@ pub fn set_health(sessions: &mut [Session], procs: Option<&[Proc]>, cwds: &HashM
             }
         });
         s.health = match (alive, age) {
+            // A loop in an old transcript is history, not a state: it needs a record within RECENT_SECS.
+            (_, Some(_)) if s.looping => Some("looping"),
             (None, _) => Some("no data"),
             (_, None) => None,
             (Some(false), _) => Some("gone"),
@@ -154,6 +156,18 @@ mod tests {
         assert_eq!(s.iter().map(|s| s.health).collect::<Vec<_>>(), [Some("gone"), Some("gone"), None]);
         set_health(&mut s, None, &HashMap::new(), now);
         assert!(s.iter().all(|s| s.health == Some("no data")));
+    }
+
+    #[test]
+    fn looping_wins_over_alive_stalled_and_gone_but_not_old() {
+        let now = 10_000;
+        let l = |t| Session { last_record: Some(t), looping: true, ..Default::default() };
+        let mut s = vec![l(now - 60), l(now - STALLED_SECS - 1), l(now - RECENT_SECS - 1)];
+        let procs = parse_ps("1 0 0.0 10 1:00 /usr/local/bin/claude");
+        set_health(&mut s, Some(&procs), &HashMap::new(), now);
+        assert_eq!(s.iter().map(|s| s.health).collect::<Vec<_>>(), [Some("looping"), Some("looping"), None]);
+        set_health(&mut s, Some(&[]), &HashMap::new(), now);
+        assert_eq!(s[0].health, Some("looping"));
     }
 
     #[test]

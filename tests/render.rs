@@ -1943,6 +1943,50 @@ fn sessions_page_lists_fixture_sessions_with_their_top_tools() {
 }
 
 #[test]
+fn sessions_page_nests_subagents_under_their_parent() {
+    let mut app = App::new(data::empty(), PathBuf::from("none.json"), "jobhunter-loop".into(), NOW);
+    app.metrics.sessions = loopview::claude::read_dir(std::path::Path::new("tests/fixtures/claude_subagents")).sessions;
+    app.page = Page::Sessions;
+    // 80 wide: Session is 8, so ids give up chars. 120 wide: Session is 11.
+    for (w, h, parent, first, last) in
+        [(80, 24, "e0000 +2", "├ c20000", "└ c10000"), (120, 34, "e0000147 +2", "├ c2000002", "└ c1000001")]
+    {
+        let text = screen_text(&app, w, h);
+        let p = text.find(parent).expect("parent row with child count");
+        let a = text.find(first).expect("first child row");
+        let b = text.find(last).expect("last child row");
+        assert!(p < a && a < b, "{text}");
+    }
+}
+
+#[test]
+fn sessions_page_keeps_codex_names_and_a_three_digit_child_count_apart() {
+    use loopview::claude::Session;
+    let mut app = App::new(data::empty(), PathBuf::from("none.json"), "jobhunter-loop".into(), NOW);
+    let parent = Session { id: "p0000001-x".into(), model: Some("gpt-5.1-codex".into()), ..Default::default() };
+    let mut list = vec![parent];
+    for i in 0..100 {
+        list.push(Session {
+            id: format!("agent-k{i:07}"),
+            parent_id: Some("p0000001-x".into()),
+            model: Some("gpt-5-codex".into()),
+            ..Default::default()
+        });
+    }
+    app.metrics.sessions = list;
+    app.page = Page::Sessions;
+    for (w, h) in [(80, 24), (120, 34)] {
+        let text = rows(&app, &Theme::new(true, false), w, h);
+        let lines: Vec<&str> = text.lines().collect();
+        let row = lines.iter().find(|l| l.contains(" +100")).unwrap_or_else(|| panic!("parent row: {lines:#?}"));
+        // The count ends, then at least one space, then the whole model name (from 120 columns the Branch cell sits between).
+        let next = if w >= 120 { " +100 -" } else { " +100 gpt-5.1-codex" };
+        assert!(row.contains(next) && row.contains(" gpt-5.1-codex "), "{row}");
+        assert!(lines.iter().any(|l| l.contains("gpt-5-codex ")), "{lines:#?}");
+    }
+}
+
+#[test]
 fn tokens_fill_shows_a_dash_when_the_window_is_unknown() {
     let mut app = transcript_app();
     app.metrics.context = None;

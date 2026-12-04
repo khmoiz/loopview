@@ -1,6 +1,6 @@
 //! Reads Claude Code transcripts (`<dir>/*/*.jsonl`). Read only. Keeps counts, token numbers and tool names;
 //! never prompt, code or error text.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,6 +11,8 @@ use serde_json::Value;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Session {
     pub id: String,
+    /// The session that started this one (a subagent); None for a top-level session.
+    pub parent_id: Option<String>,
     /// The agent that wrote the transcript.
     pub source: Source,
     /// The last model seen in the session.
@@ -29,8 +31,10 @@ pub struct Session {
     pub first_record: Option<i64>,
     /// Epoch seconds of the newest record timestamp.
     pub last_record: Option<i64>,
-    /// alive, stalled or gone; None when there is no process data (Windows).
+    /// looping, alive, stalled or gone; None when there is no process data (Windows).
     pub health: Option<&'static str>,
+    /// The transcript ends with the same tool failing `LOOP_THRESHOLD` times or more in a row.
+    pub looping: bool,
     /// Project cwd: the newest record `cwd`, else the decoded project dir name. Used to match processes; never shown.
     pub cwd: Option<String>,
     /// One row per request, in first-seen order.
@@ -63,6 +67,48 @@ pub struct Request {
     pub tools: Vec<Arc<str>>,
     /// A tool result of this request was an error.
     pub error: bool,
+    /// A failed call of this request is part of the final loop (see `Session::looping`).
+    pub repeat: bool,
+}
+
+/// Failed calls of one tool in a row that make a session `looping`.
+pub const LOOP_THRESHOLD: u32 = 3;
+
+/// The current run of failed calls of one tool, while reading. Any successful result ends it.
+#[derive(Default)]
+pub(crate) struct Streak {
+    tool: Option<Arc<str>>,
+    count: u32,
+    /// Requests that hold a failed call of the run, so the detail view can mark them.
+    reqs: Vec<usize>,
+}
+
+impl Streak {
+    pub(crate) fn fail(&mut self, tool: &Arc<str>, req: Option<usize>) {
+        if self.tool.as_ref() != Some(tool) {
+            *self = Streak { tool: Some(tool.clone()), ..Default::default() };
+        }
+        self.count += 1;
+        if let Some(i) = req.filter(|i| !self.reqs.contains(i)) {
+            self.reqs.push(i);
+        }
+    }
+
+    pub(crate) fn ok(&mut self) {
+        *self = Streak::default();
+    }
+
+    /// Sets `looping` and the row markers when the run at the end reaches the threshold.
+    pub(crate) fn apply(self, s: &mut Session) {
+        s.looping = self.count >= LOOP_THRESHOLD;
+        if s.looping {
+            for i in self.reqs {
+                if let Some(r) = s.requests.get_mut(i) {
+                    r.repeat = true;
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -87,6 +133,8 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
             let requests = o.get("requests").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
             Session {
                 id: o.get("id").and_then(Value::as_str).unwrap_or("?").to_string(),
+                // The demo file has no subagents today; a `parent_id` there would nest like real data.
+                parent_id: o.get("parent_id").and_then(Value::as_str).map(str::to_string),
                 source: if o.get("source").and_then(Value::as_str) == Some("codex") {
                     Source::Codex
                 } else {
@@ -109,11 +157,13 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     Some("alive") => Some("alive"),
                     Some("stalled") => Some("stalled"),
                     Some("gone") => Some("gone"),
+                    Some("looping") => Some("looping"),
                     _ => None,
                 },
                 cwd: o.get("cwd").and_then(Value::as_str).map(str::to_string),
                 repo: o.get("repo").and_then(Value::as_str).map(str::to_string),
                 branch: o.get("branch").and_then(Value::as_str).map(str::to_string),
+                looping: o.get("health").and_then(Value::as_str) == Some("looping"),
                 requests: requests
                     .iter()
                     .map(|r| Request {
@@ -127,6 +177,7 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                             .map(|t| t.iter().filter_map(Value::as_str).map(Arc::from).collect())
                             .unwrap_or_default(),
                         error: r.get("error").and_then(Value::as_bool).unwrap_or(false),
+                        repeat: r.get("repeat").and_then(Value::as_bool).unwrap_or(false),
                     })
                     .collect(),
             }
@@ -145,38 +196,62 @@ struct Acc {
     usage: HashMap<String, [u64; 4]>,
     /// Request key to its index in `s.requests`.
     req: HashMap<String, usize>,
-    /// tool_use id to its index in `s.requests`, so a later error result flags the request.
-    tool_req: HashMap<String, usize>,
+    /// tool_use id to its request index and tool name, so a later result flags the request and feeds the streak.
+    tool_req: HashMap<String, (usize, Arc<str>)>,
+    streak: Streak,
 }
 
 /// Longer lines are skipped and counted as malformed, so one huge record cannot exhaust memory.
 /// shortcut: 16 MiB per line bounds memory, a real record over that is skipped; raise it if usage is lost.
 const MAX_LINE: u64 = 16 << 20;
 
-/// Reads every `<dir>/*/*.jsonl`, line by line. A missing or unreadable dir gives an empty result, never an error.
+/// Reads every `<dir>/*/*.jsonl` and every subagent file `<dir>/*/<session>/subagents/*.jsonl`, line by line.
+/// A missing or unreadable dir gives an empty result, never an error.
 /// Symlinks are skipped, so a link cannot pull in files from outside the transcript dir.
 pub fn read_dir(dir: &Path) -> Ingest {
     let mut acc: BTreeMap<String, Acc> = BTreeMap::new();
     let mut out = Ingest::default();
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
-        .collect();
+    let entries = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().collect::<Vec<_>>();
+    let is_dir = |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir());
+    let jsonl = |e: &std::fs::DirEntry| {
+        e.file_type().is_ok_and(|t| t.is_file()) && e.path().extension().is_some_and(|x| x == "jsonl")
+    };
+    // (file, parent session id): None for a top-level transcript.
+    let mut files: Vec<(PathBuf, Option<String>)> = Vec::new();
+    for project in entries(dir).into_iter().filter(is_dir) {
+        for e in entries(&project.path()) {
+            if jsonl(&e) {
+                files.push((e.path(), None));
+            } else if is_dir(&e) {
+                let parent = e.file_name().to_string_lossy().into_owned();
+                let sub = e.path().join("subagents");
+                // `subagents` itself must be a real folder: a symlink there could point outside the transcript dir.
+                if !std::fs::symlink_metadata(&sub).is_ok_and(|m| m.file_type().is_dir()) {
+                    continue;
+                }
+                files.extend(entries(&sub).into_iter().filter(jsonl).map(|f| (f.path(), Some(parent.clone()))));
+            }
+        }
+    }
     files.sort();
-    for path in files {
+    for (path, parent) in files {
         let Ok(file) = std::fs::File::open(&path) else { continue };
         out.files += 1;
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         // Claude Code names the project dir after its cwd with `/` as `-`.
         // shortcut: a `-` inside a dir name decodes as `/`; records with `cwd` avoid this.
-        let project = path.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().replace('-', "/"));
-        out.malformed += read_lines(std::io::BufReader::new(file), &stem, project.as_deref(), &mut acc);
+        let project_dir =
+            if parent.is_some() { path.parent().and_then(Path::parent).and_then(Path::parent) } else { path.parent() };
+        let project = project_dir.and_then(Path::file_name).map(|n| n.to_string_lossy().replace('-', "/"));
+        // A subagent record carries its parent's sessionId, so the file name keys the child.
+        let child = parent.as_ref().map(|p| (stem.clone(), p.clone()));
+        out.malformed += read_lines(std::io::BufReader::new(file), &stem, project.as_deref(), child.as_ref(), &mut acc);
+    }
+    // One request counts once: a child request id the parent also holds stays with the parent.
+    let parent_keys: HashSet<String> =
+        acc.values().filter(|a| a.s.parent_id.is_none()).flat_map(|a| a.usage.keys().cloned()).collect();
+    for a in acc.values_mut().filter(|a| a.s.parent_id.is_some()) {
+        a.usage.retain(|k, _| !parent_keys.contains(k));
     }
     out.sessions = acc.into_values().map(finish).collect();
     // Newest first; None sorts last because Reverse(None) is the greatest.
@@ -184,9 +259,34 @@ pub fn read_dir(dir: &Path) -> Ingest {
     out
 }
 
+/// Puts each child right after its parent, keeping the given order inside each level. Returns (session, is child).
+/// A child whose parent is not in the list stays at the top level.
+pub fn nest<'a>(list: &[&'a Session]) -> Vec<(&'a Session, bool)> {
+    let ids: HashSet<&str> = list.iter().map(|s| s.id.as_str()).collect();
+    let is_child = |s: &Session| s.parent_id.as_deref().is_some_and(|p| p != s.id && ids.contains(p));
+    let mut out = Vec::with_capacity(list.len());
+    for s in list.iter().filter(|s| !is_child(s)) {
+        out.push((*s, false));
+        out.extend(list.iter().filter(|c| is_child(c) && c.parent_id.as_deref() == Some(&s.id)).map(|c| (*c, true)));
+    }
+    out
+}
+
+/// The number of sessions in `list` whose parent is `id`.
+pub fn child_count(list: &[Session], id: &str) -> usize {
+    list.iter().filter(|s| s.parent_id.as_deref() == Some(id)).count()
+}
+
 /// Reads one transcript. Returns the count of malformed lines.
-fn read_lines(r: impl BufRead, stem: &str, project: Option<&str>, acc: &mut BTreeMap<String, Acc>) -> u64 {
-    for_each_object(r, |v| read_record(&v, stem, project, acc))
+/// `child` is (own id, parent id) for a subagent transcript.
+fn read_lines(
+    r: impl BufRead,
+    stem: &str,
+    project: Option<&str>,
+    child: Option<&(String, String)>,
+    acc: &mut BTreeMap<String, Acc>,
+) -> u64 {
+    for_each_object(r, |v| read_record(&v, stem, project, child, acc))
 }
 
 /// Calls `f` with each line that is a JSON object. Returns the count of malformed lines.
@@ -223,7 +323,13 @@ pub(crate) fn for_each_object(mut r: impl BufRead, mut f: impl FnMut(Value)) -> 
     bad
 }
 
-fn read_record(v: &Value, stem: &str, project: Option<&str>, acc: &mut BTreeMap<String, Acc>) {
+fn read_record(
+    v: &Value,
+    stem: &str,
+    project: Option<&str>,
+    child: Option<&(String, String)>,
+    acc: &mut BTreeMap<String, Acc>,
+) {
     let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
     if !matches!(kind, "user" | "assistant" | "system") {
         return;
@@ -233,9 +339,13 @@ fn read_record(v: &Value, stem: &str, project: Option<&str>, acc: &mut BTreeMap<
     if model == Some("<synthetic>") {
         return;
     }
-    let id = v.get("sessionId").and_then(Value::as_str).unwrap_or(stem).to_string();
+    let id = match child {
+        Some((own, _)) => own.clone(),
+        None => v.get("sessionId").and_then(Value::as_str).unwrap_or(stem).to_string(),
+    };
     let a = acc.entry(id.clone()).or_default();
     a.s.id = id;
+    a.s.parent_id = child.map(|(_, p)| p.clone());
     match v.get("cwd").and_then(Value::as_str) {
         Some(c) => a.s.cwd = Some(c.to_string()),
         None if a.s.cwd.is_none() => a.s.cwd = project.map(str::to_string),
@@ -277,17 +387,21 @@ fn read_record(v: &Value, stem: &str, project: Option<&str>, acc: &mut BTreeMap<
                         r.tools.push(Arc::from(name));
                     }
                     if let Some(id) = b.get("id").and_then(Value::as_str) {
-                        a.tool_req.insert(id.to_string(), *i);
+                        a.tool_req.insert(id.to_string(), (*i, Arc::from(name)));
                     }
                 }
             }
             Some("tool_result") if b.get("is_error").and_then(Value::as_bool) == Some(true) => {
                 a.s.tool_errors += 1;
                 let id = b.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
-                if let Some(&i) = a.tool_req.get(id) {
+                // Guard and hook blocks come back as error results too, so they count.
+                let (i, name) = a.tool_req.get(id).cloned().map_or((None, Arc::from("?")), |(i, n)| (Some(i), n));
+                if let Some(i) = i {
                     a.s.requests[i].error = true;
                 }
+                a.streak.fail(&name, i);
             }
+            Some("tool_result") => a.streak.ok(),
             _ => {}
         }
     }
@@ -350,6 +464,7 @@ fn skip_rest_of_line(r: &mut impl BufRead) -> std::io::Result<()> {
 
 fn finish(a: Acc) -> Session {
     let mut s = a.s;
+    a.streak.apply(&mut s);
     s.requests.shrink_to_fit();
     s.turns = a.usage.len() as u64;
     for (key, [i, cr, cw, o]) in a.usage {
@@ -398,7 +513,7 @@ mod tests {
             .as_bytes(),
         );
         let mut acc = BTreeMap::new();
-        assert_eq!(read_lines(std::io::Cursor::new(data), "s1", None, &mut acc), 1);
+        assert_eq!(read_lines(std::io::Cursor::new(data), "s1", None, None, &mut acc), 1);
         assert_eq!(acc["s1"].s.model.as_deref(), Some("m"));
     }
 
@@ -411,7 +526,7 @@ mod tests {
         .into_bytes();
         data.extend_from_slice(br#"{"type":"assistant""#);
         let mut acc = BTreeMap::new();
-        let bad = read_lines(std::io::BufReader::new(Broken(&data)), "s1", None, &mut acc);
+        let bad = read_lines(std::io::BufReader::new(Broken(&data)), "s1", None, None, &mut acc);
         assert_eq!(bad, 1);
         assert_eq!(acc["s1"].usage.len(), 1);
     }

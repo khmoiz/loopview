@@ -1559,7 +1559,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     let title = format!("Session {} requests (Bksp back)", s.id.chars().take(8).collect::<String>());
     let body = section(f, area, &title, t);
     // Five fixed columns and five gaps; the tools column gets the rest.
-    let tools_w = (body.width as usize).saturating_sub(8 + 13 + 8 + 7 + 3 + 5).max(8);
+    let tools_w = (body.width as usize).saturating_sub(8 + 13 + 8 + 7 + 7 + 5).max(8);
     let rows = s
         .requests
         .iter()
@@ -1572,7 +1572,14 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
                     clip(short_claude(r.model.as_deref()), 13),
                     count(Some(r.prompt)),
                     count(Some(r.output)),
-                    if r.error { "err" } else { "-" }.to_string(),
+                    // `rep` adds to `err`, never hides it: a loop row is still a failed request.
+                    match (r.error, r.repeat) {
+                        (true, true) => "err rep",
+                        (false, true) => "rep",
+                        (true, false) => "err",
+                        _ => "-",
+                    }
+                    .to_string(),
                     if tools.is_empty() { "-".to_string() } else { clip(&tools, tools_w) },
                 ],
                 &[2, 3],
@@ -1584,7 +1591,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
         Constraint::Length(13),
         Constraint::Length(8),
         Constraint::Length(7),
-        Constraint::Length(3),
+        Constraint::Length(7),
         Constraint::Min(8),
     ];
     let head = ["Time", "Model", "Prompt", "Output", "Err", "Tools"];
@@ -1602,17 +1609,22 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     // The headers name the columns, so the title shows only the active sort.
     let body = section(f, area, &format!("Agent sessions (sort: {})", app.session_sort.label()), t);
+    // Session is 11 wide from 100 columns up, else 8: narrow screens keep the 15-wide Model column for Codex names.
+    let session_w: usize = if body.width >= 100 { 11 } else { 8 };
     // The Branch column shows from 120 columns up. Its 20 columns and gap come out of the tools column.
     let wide = body.width as usize >= BRANCH_MIN_WIDTH;
     let branch_w = if wide { 21 } else { 0 };
-    // The seven fixed columns (57) and their seven gaps take the rest of the row; the tools column gets what is left.
-    let tools_w = (body.width as usize).saturating_sub(57 + 7 + branch_w).max(8);
+    // The seven fixed columns (49 plus Session) and their seven gaps take the rest; the tools column gets what is left.
+    let tools_w = (body.width as usize).saturating_sub(49 + session_w + 7 + branch_w).max(8);
     // Numeric columns align right: Turns, Tools, Errors, Peak prompt.
     let right: &[usize] = if wide { &[3, 4, 5, 6] } else { &[2, 3, 4, 5] };
-    let rows = app
-        .visible_sessions()
-        .into_iter()
-        .map(|s| {
+    let tree = crate::claude::nest(&app.visible_sessions());
+    let rows = tree
+        .iter()
+        .enumerate()
+        .map(|(i, &(s, child))| {
+            // `├` while more children of the same parent follow, `└` on the last one.
+            let last = !tree.get(i + 1).is_some_and(|n| n.1);
             let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
             let tools = tools
@@ -1620,7 +1632,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .map(|(n, c)| format!("{} {c}", clip(n, tools_w.saturating_sub(c.to_string().len() + 2))))
                 .collect::<Vec<_>>();
             let shown = whole_entries(&tools, tools_w);
-            let mut cells: Vec<String> = vec![s.id.chars().take(8).collect()];
+            let mut cells: Vec<String> = vec![session_cell(s, child.then_some(last), &m.sessions, session_w)];
             if wide {
                 cells.push(clip(s.branch.as_deref().unwrap_or("-"), 20));
             }
@@ -1633,10 +1645,16 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 s.health.unwrap_or("-").to_string(),
                 clip(&shown, tools_w),
             ]);
-            row_right(cells, right)
+            let row = row_right(cells, right);
+            // A looping session is the one to stop or nudge: the whole row takes the error colour.
+            if s.health == Some("looping") {
+                row.style(t.state(State::Red))
+            } else {
+                row
+            }
         })
         .collect();
-    let mut widths = vec![Constraint::Length(8)];
+    let mut widths = vec![Constraint::Length(session_w as u16)];
     let mut names = vec!["Session"];
     if wide {
         widths.push(Constraint::Length(20));
@@ -1653,6 +1671,25 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     ]);
     names.extend(["Model", "Turns", "Tools", "Errors", "Peak prompt", "Health", "Top tools"]);
     table_right(f, body, &names, rows, widths, Some(app.selected()), t, right);
+}
+
+/// The Session cell: a child is indented under its parent, a parent shows its child count.
+/// `child` is Some(is last child) for a child row. The cell never runs past `w` chars, so it cannot touch Model.
+fn session_cell(s: &crate::claude::Session, child: Option<bool>, all: &[crate::claude::Session], w: usize) -> String {
+    if let Some(last) = child {
+        let id = s.id.strip_prefix("agent-").unwrap_or(&s.id);
+        let id: String = id.chars().take(w.saturating_sub(2).min(8)).collect();
+        return format!("{} {id}", if last { '└' } else { '├' });
+    }
+    match crate::claude::child_count(all, &s.id) {
+        0 => s.id.chars().take(8).collect(),
+        n => {
+            // The id gives up chars so the count always shows whole.
+            let count = format!(" +{n}");
+            let id: String = s.id.chars().take(w.saturating_sub(count.len()).min(8)).collect();
+            format!("{id}{count}")
+        }
+    }
 }
 
 fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
@@ -3321,7 +3358,8 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "Tab / Shift-Tab    next or previous page",
         "1 to 9, 0          jump to a page",
         "S                  Sessions (with --claude-code)",
-        "Health  alive · stalled >10m · gone no agent · - old",
+        "Health  looping · alive · stalled >10m · gone · - old",
+        "Err     err failed · rep failed in the loop",
         "Up / Down, j / k   move the selection",
         "Enter              open the selected row",
         "Backspace          clear filter, else go back",
