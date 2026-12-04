@@ -975,7 +975,35 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let orch_body = section(f, orch, "Orchestrator (the chat model)", t);
     let orch_text = profile_label(&app.metrics, "default", orch_body.width as usize);
     f.render_widget(Paragraph::new(Line::styled(orch_text, t.text())), orch_body);
-    // On a tall body the per-role tokens take the rows the models table would leave empty. Usage with no span is left out, as on Tokens.
+    // On a tall body the card outcomes and the per-role tokens take the rows the models table would leave empty.
+    let outcomes = outcome_rows(&app.metrics.cards);
+    let bottom = if area.height >= TALL_BODY && !outcomes.is_empty() {
+        let [out_area, rest] =
+            Layout::vertical([Constraint::Length(outcomes.len() as u16 + 3), Constraint::Min(0)]).areas(bottom);
+        let out_body = section(f, out_area, "Card outcomes per executor (from cards)", t);
+        table_right(
+            f,
+            out_body,
+            &["Executor", "Cards", "Done", "First pass", "Escalated", "No ack", "Mean tries"],
+            outcomes,
+            vec![
+                Constraint::Min(18),
+                Constraint::Length(7),
+                Constraint::Length(7),
+                Constraint::Length(11),
+                Constraint::Length(11),
+                Constraint::Length(9),
+                Constraint::Length(11),
+            ],
+            None,
+            t,
+            &[1, 2, 3, 4, 5, 6],
+        );
+        rest
+    } else {
+        bottom
+    };
+    // Usage with no span is left out, as on Tokens.
     let roles_ctx: Vec<Group> =
         app.metrics.context_groups("per_role").into_iter().filter(|g| g.name != "not_in_span").collect();
     let bottom = if area.height >= TALL_BODY && !roles_ctx.is_empty() {
@@ -1011,6 +1039,36 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             t,
         );
     }
+}
+
+/// One row per executor from metrics.json cards[]: cards, done, first pass yes, escalated, done without ack, mean tries.
+fn outcome_rows(cards: &[data::Card]) -> Vec<Row<'static>> {
+    let mut by: BTreeMap<String, Vec<&data::Card>> = BTreeMap::new();
+    for c in cards {
+        by.entry(c.executor.clone().unwrap_or_else(|| "no data".to_string())).or_default().push(c);
+    }
+    by.into_iter()
+        .map(|(name, cs)| {
+            let n = cs.len();
+            let done = cs.iter().filter(|c| c.done).count();
+            let first = cs.iter().filter(|c| c.first_pass.as_deref() == Some("yes")).count();
+            let escalated = cs.iter().filter(|c| c.escalations > 0).count();
+            let no_ack = cs.iter().filter(|c| c.done_without_ack.unwrap_or(c.done && !c.acked)).count();
+            let tries = cs.iter().map(|c| c.tries).sum::<u64>() as f64 / n as f64;
+            row_right(
+                vec![
+                    name,
+                    n.to_string(),
+                    done.to_string(),
+                    first.to_string(),
+                    escalated.to_string(),
+                    no_ack.to_string(),
+                    mean(Some(tries)),
+                ],
+                &[1, 2, 3, 4, 5, 6],
+            )
+        })
+        .collect()
 }
 
 fn num_opt(v: Option<u64>) -> String {
@@ -2818,10 +2876,56 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 )
             })
             .collect();
+        let [detail_area, cards_area] =
+            Layout::vertical([Constraint::Length(app.metrics.models.len() as u16 + 2), Constraint::Min(0)])
+                .areas(detail_area);
         let detail = section(f, detail_area, "Cards and profiles per model", t);
         let widths =
             vec![Constraint::Length(18), Constraint::Length(7), Constraint::Length(24), Constraint::Length(15)];
         table_right(f, detail, &["Model", "Cards", "Profiles", "Tokens per run"], rows, widths, None, t, &[1, 3]);
+        // One row per card: the model its executor was seen on, with the card's tokens and cost.
+        if !app.metrics.cards.is_empty() {
+            let cards_body = section(f, cards_area, "Cards per model (tokens and cost per card)", t);
+            let card_rows = app
+                .metrics
+                .cards
+                .iter()
+                .map(|c| {
+                    let model = c
+                        .executor
+                        .as_ref()
+                        .and_then(|e| app.metrics.profiles.get(e))
+                        .map_or("no data".to_string(), |p| model_shown(p.seen.as_deref(), p.configured.as_deref()));
+                    row_right(
+                        vec![
+                            c.code.clone().unwrap_or_else(|| c.id.clone()),
+                            model,
+                            count(c.tokens_in),
+                            count(c.tokens_out),
+                            cost(c.cost_usd),
+                        ],
+                        &[2, 3, 4],
+                    )
+                })
+                .collect();
+            let widths = vec![
+                Constraint::Length(12),
+                Constraint::Min(18),
+                Constraint::Length(10),
+                Constraint::Length(10),
+                Constraint::Length(10),
+            ];
+            table_right(
+                f,
+                cards_body,
+                &["Card", "Model", "Tokens in", "Tokens out", "Cost"],
+                card_rows,
+                widths,
+                None,
+                t,
+                &[2, 3, 4],
+            );
+        }
     }
     // At 80 columns Cache write and Per run are dropped; the other columns stay.
     let wide = body.width >= 110;

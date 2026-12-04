@@ -10,9 +10,9 @@ use ratatui::Terminal;
 
 const DEMO: &str = include_str!("../demo/metrics.json");
 const NOW: i64 = 1_794_823_200; // fixed clock, as in tests/render.rs
-                                // Blank body rows per mille at 120x34 on origin/main (38de957): Roles 17 of 31, Models 24 of 31.
-const MAIN_ROLES_BLANK: usize = 548;
-const MAIN_MODELS_BLANK: usize = 774;
+                                // Blank body rows per mille at 120x34 on origin/main (a436e39): Roles 13 of 31, Models 18 of 31.
+const MAIN_ROLES_BLANK: usize = 419;
+const MAIN_MODELS_BLANK: usize = 580;
 
 fn demo_app(page: Page) -> App {
     let mut app = App::new(data::parse(DEMO).unwrap(), PathBuf::from("demo/metrics.json"), "demo".into(), NOW);
@@ -37,6 +37,8 @@ fn screen(app: &App, w: u16, h: u16) -> (Vec<String>, usize) {
 fn roles_at_120x34_shows_tokens_by_role_and_fills_more() {
     let (rows, blank) = screen(&demo_app(Page::Roles), 120, 34);
     let text = rows.join("\n");
+    assert!(text.contains("Card outcomes per executor"), "{text}");
+    assert!(text.contains("worker-sonnet"), "{text}");
     assert!(text.contains("Tokens per run by role"), "{text}");
     assert!(text.contains("Models (tokens per run)"), "{text}");
     assert!(blank < MAIN_ROLES_BLANK, "blank {blank} per mille, main {MAIN_ROLES_BLANK}\n{text}");
@@ -49,6 +51,8 @@ fn models_at_120x34_lists_cards_and_profiles() {
     assert!(text.contains("Cards and profiles per model"), "{text}");
     assert!(text.contains("worker-haiku"), "{text}");
     assert!(text.contains("Tokens per run"), "{text}");
+    assert!(text.contains("Cards per model"), "{text}");
+    assert!(text.contains("API-1") && text.contains("claude-haiku-5-5"), "{text}");
     assert!(blank < MAIN_MODELS_BLANK, "blank {blank} per mille, main {MAIN_MODELS_BLANK}\n{text}");
 }
 
@@ -59,5 +63,7 @@ fn short_terminal_has_no_tall_sections() {
         let text = rows.join("\n");
         assert!(!text.contains("Cards and profiles per model"), "{page:?}: {text}");
         assert!(!text.contains("Tokens per run by role"), "{page:?}: {text}");
+        assert!(!text.contains("Card outcomes per executor"), "{page:?}: {text}");
+        assert!(!text.contains("Cards per model"), "{page:?}: {text}");
     }
 }
