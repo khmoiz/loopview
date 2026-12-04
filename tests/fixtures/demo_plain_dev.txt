@@ -5,6 +5,32 @@ schema_fault_rate: 0.08 (amber; threshold green 0.05 or less; amber 0.15 or less
 pass_at_1: 0.72 (green; threshold green 0.6 or more; amber 0.4 or more)
 unhooked_actions: 0 (green; threshold green 0; amber 5 or less)
 Data age: <masked>
+Agent sessions: 7 (Claude Code 4, Codex 3)
+7f3a9c21-4b8e-4d2a-9e61-0c5d8b2f1a47 claude-sonnet-4-5 turns 42 tools 118 errors 3 peak 148200
+c2e8d104-91f6-4a3b-b7d2-5e0a6f9c3b18 gpt-5-codex turns 31 tools 77 errors 1 peak 96400
+4d91b6e7-2c05-4f8a-a3e9-71b0d4c6e852 claude-opus-4-5 turns 58 tools 164 errors 6 peak 171900
+a58e0f3c-6d27-4b91-8c40-e2f7193b5d06 claude-haiku-4-5 turns 17 tools 39 errors 2 peak 52300
+e1b7c4a9-0f52-4e83-b6d1-9a2c75f08e3d gpt-5-codex turns 26 tools 61 errors 1 peak 88100
+98c06d2b-e4a1-47f5-9b38-3d6e0a1c7f29 claude-sonnet-4-5 turns 73 tools 205 errors 4 peak 163500
+3b5f82e6-a9d0-4c17-8e24-6f1b09d3a7c5 gpt-5-codex turns 12 tools 28 errors 1 peak 41700
+Requests of the newest 5 sessions: session time model prompt output error tools
+7f3a9c21 11:54:51 sonnet-4-5 81425 1181 - Read,Grep
+7f3a9c21 11:56:27 sonnet-4-5 103595 1106 - Edit
+7f3a9c21 11:57:19 sonnet-4-5 125954 367 err Bash
+7f3a9c21 11:58:30 sonnet-4-5 148200 933 - Edit,Bash
+c2e8d104 11:51:31 gpt-5-codex 52240 702 - shell
+c2e8d104 11:52:42 gpt-5-codex 74125 748 - apply_patch
+c2e8d104 11:53:20 gpt-5-codex 96400 1856 err shell,update_plan
+4d91b6e7 11:32:02 opus-4-5 93924 1325 - TodoWrite,Read
+4d91b6e7 11:32:40 opus-4-5 120228 1951 - Grep,Glob
+4d91b6e7 11:33:24 opus-4-5 145254 1390 - Edit
+4d91b6e7 11:35:00 opus-4-5 171900 545 err Bash
+a58e0f3c 11:07:40 haiku-4-5 27965 1341 - Read
+a58e0f3c 11:08:24 haiku-4-5 39890 644 - Write
+a58e0f3c 11:10:00 haiku-4-5 52300 2200 err Bash
+e1b7c4a9 10:47:32 gpt-5-codex 48144 1929 - shell
+e1b7c4a9 10:49:08 gpt-5-codex 68117 2075 err shell,apply_patch
+e1b7c4a9 10:50:00 gpt-5-codex 88100 1370 - update_plan
 Owner queue (waits on you): 1
   API-20                   orchestrator     owner     5d  [dev] webhook signing key rotation
 Role queues

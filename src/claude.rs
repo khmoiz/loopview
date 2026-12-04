@@ -70,6 +70,60 @@ pub struct Ingest {
     pub malformed: u64,
 }
 
+/// The invented sessions of `--demo` (see demo/sessions.json). Health comes from the file, never from `ps`.
+pub fn demo_sessions(text: &str) -> Vec<Session> {
+    let v: Value = serde_json::from_str(text).unwrap_or_default();
+    let n = |o: &Value, k: &str| o.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let list = v.get("sessions").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    list.iter()
+        .map(|o| {
+            let model: Option<Arc<str>> = o.get("model").and_then(Value::as_str).map(Arc::from);
+            let requests = o.get("requests").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+            Session {
+                id: o.get("id").and_then(Value::as_str).unwrap_or("?").to_string(),
+                source: if o.get("source").and_then(Value::as_str) == Some("codex") {
+                    Source::Codex
+                } else {
+                    Source::Claude
+                },
+                model: model.as_deref().map(str::to_string),
+                turns: n(o, "turns"),
+                tool_calls: n(o, "tool_calls"),
+                tool_errors: n(o, "tool_errors"),
+                tools: o.get("tools").and_then(Value::as_object).map_or_else(BTreeMap::new, |m| {
+                    m.iter().map(|(k, c)| (k.clone(), c.as_u64().unwrap_or(0))).collect()
+                }),
+                peak_prompt_tokens: n(o, "peak_prompt_tokens"),
+                tokens_in: n(o, "tokens_in"),
+                tokens_out: n(o, "tokens_out"),
+                last_record: o.get("last_record").and_then(Value::as_i64),
+                health: match o.get("health").and_then(Value::as_str) {
+                    Some("alive") => Some("alive"),
+                    Some("stalled") => Some("stalled"),
+                    Some("gone") => Some("gone"),
+                    _ => None,
+                },
+                cwd: None,
+                requests: requests
+                    .iter()
+                    .map(|r| Request {
+                        time: r.get("time").and_then(Value::as_i64),
+                        model: model.clone(),
+                        prompt: n(r, "prompt"),
+                        output: n(r, "output"),
+                        tools: r
+                            .get("tools")
+                            .and_then(Value::as_array)
+                            .map(|t| t.iter().filter_map(Value::as_str).map(Arc::from).collect())
+                            .unwrap_or_default(),
+                        error: r.get("error").and_then(Value::as_bool).unwrap_or(false),
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
 pub fn default_dir() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join(".claude/projects")
 }
