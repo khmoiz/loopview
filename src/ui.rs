@@ -48,9 +48,18 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         title.spans.push(Span::styled(format!("filter: {} (Backspace clears)", app.text), t.text()));
     }
     f.render_widget(Paragraph::new(title), head);
-    let titles: Vec<&str> = Page::ALL.iter().map(|p| p.title()).collect();
+    let pages = app.pages();
+    let mut titles: Vec<&str> = pages.iter().map(|p| p.title()).collect();
+    // With the Sessions tab an 80-column row overflows: the other tabs then show their key only.
+    if titles.iter().map(|s| s.chars().count() + 1).sum::<usize>() > f.area().width as usize {
+        for (s, p) in titles.iter_mut().zip(&pages) {
+            if *p != app.page {
+                *s = &s[..1];
+            }
+        }
+    }
     let tabs_w = Tabs::new(titles)
-        .select(app.page.index())
+        .select(pages.iter().position(|p| *p == app.page).unwrap_or(0))
         .highlight_style(t.tab())
         .style(t.dim())
         // The mock's two-column gap needs 90 columns; below that the tabs stay on one row at 80.
@@ -68,6 +77,7 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         Page::Applications => applications(f, body, app, t),
         Page::Models => models(f, body, app, t),
         Page::Queue => queue(f, body, app, t),
+        Page::Sessions => sessions(f, body, app, t),
     }
     let keys = if app.page == Page::Flow {
         if f.area().width < 120 {
@@ -1265,6 +1275,9 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 type FillRow = (String, String, Option<u64>, Option<u64>, f64);
 
 fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    if app.metrics.context.is_none() && !app.metrics.sessions.is_empty() {
+        return session_peaks(f, area, app, t);
+    }
     if app.metrics.context.is_none() {
         return no_data(f, area, NO_METRICS, t);
     }
@@ -1433,6 +1446,92 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             .value_style(t.text());
         f.render_widget(chart, spark_body);
     }
+}
+
+/// Tokens with transcripts only: peak prompt tokens per model, with the fill when the model has a window.
+fn session_peaks(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    let m = &app.metrics;
+    let mut models: Vec<&str> = m.sessions.iter().filter_map(|s| s.model.as_deref()).collect();
+    models.sort_unstable();
+    models.dedup();
+    let rows = models
+        .iter()
+        .map(|name| {
+            let n = m.sessions.iter().filter(|s| s.model.as_deref() == Some(*name)).count();
+            let fill = m.model_fill(name).map_or(String::new(), |x| pct(Some(x)));
+            let cells =
+                vec![name.to_string(), n.to_string(), count(m.model_peak(name)), count(m.window_of(name)), fill];
+            row_right(cells, &[1, 2, 3, 4])
+        })
+        .collect();
+    let body = section(f, area, "Peak prompt tokens per model (Claude Code transcripts)", t);
+    let widths = vec![
+        Constraint::Min(18),
+        Constraint::Length(9),
+        Constraint::Length(12),
+        Constraint::Length(10),
+        Constraint::Length(9),
+    ];
+    table_right(
+        f,
+        right_margin(body),
+        &["Model", "Sessions", "Peak prompt", "Window", "Fill"],
+        rows,
+        widths,
+        None,
+        t,
+        &[1, 2, 3, 4],
+    );
+}
+
+/// Claude Code sessions: counts and tool names only, never prompt, code or error text.
+fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    let m = &app.metrics;
+    if m.sessions.is_empty() {
+        return no_data(f, area, "No data. Run with --claude-code [DIR].", t);
+    }
+    let body = section(f, area, "Claude Code sessions (turns, tool calls, tool errors, peak prompt)", t);
+    let tools_w = (body.width as usize).saturating_sub(70).max(8);
+    let rows = m
+        .sessions
+        .iter()
+        .map(|s| {
+            let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
+            tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+            let tools = tools.iter().map(|(n, c)| format!("{n} {c}")).collect::<Vec<_>>().join(", ");
+            row_right(
+                vec![
+                    s.id.chars().take(8).collect(),
+                    clip(s.model.as_deref().unwrap_or("?"), 18),
+                    s.turns.to_string(),
+                    s.tool_calls.to_string(),
+                    s.tool_errors.to_string(),
+                    count(Some(s.peak_prompt_tokens)),
+                    clip_words(&tools, tools_w),
+                ],
+                &[2, 3, 4, 5],
+            )
+        })
+        .collect();
+    let widths = vec![
+        Constraint::Length(8),
+        Constraint::Length(18),
+        Constraint::Length(6),
+        Constraint::Length(6),
+        Constraint::Length(7),
+        Constraint::Length(12),
+        Constraint::Min(8),
+    ];
+    table_right(
+        f,
+        body,
+        &["Session", "Model", "Turns", "Tools", "Errors", "Peak prompt", "Top tools"],
+        rows,
+        widths,
+        None,
+        t,
+        &[2, 3, 4, 5],
+    );
 }
 
 fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
@@ -3100,6 +3199,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
     let mut lines: Vec<String> = [
         "Tab / Shift-Tab    next or previous page",
         "1 to 9, 0          jump to a page",
+        "S                  Sessions (with --claude-code)",
         "Up / Down, j / k   move the selection",
         "Enter              open the selected row",
         "Backspace          clear filter, else go back",

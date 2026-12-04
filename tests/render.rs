@@ -106,6 +106,8 @@ fn missing_areas_show_the_fix_line() {
 #[test]
 fn every_page_renders_at_80_columns() {
     let mut app = app_from(GOOD);
+    // One session, so the Sessions tab is shown too.
+    app.metrics.sessions = vec![loopview::claude::Session { id: "s-1".into(), ..Default::default() }];
     for p in Page::ALL {
         app.page = p;
         let (text, _) = screen(&app, &Theme::new(true, false), 80, 24);
