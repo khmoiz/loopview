@@ -402,3 +402,10 @@ fn check_with_missing_actions_config_equals_clean_home_with_no_env_override() {
     assert_eq!(clean_out, pinned_out);
     assert!(!pinned_out.contains("(actions)"), "no actions finding");
 }
+
+#[test]
+fn check_names_the_schema_once_for_a_file_with_findings() {
+    let (_, out) = planted();
+    assert!(out.lines().any(|l| l.starts_with("error metrics ")), "{out}");
+    assert_eq!(out.matches("schema for metrics: docs/schema/metrics.schema.json").count(), 1, "{out}");
+}
