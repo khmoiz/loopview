@@ -1986,3 +1986,21 @@ fn sessions_top_tools_keep_every_shown_count_at_80_columns() {
     assert!(text.contains("Read 22…") || text.contains("Read 22, Grep 7…"), "{text}");
     assert!(!text.contains("Grep…"), "{text}");
 }
+
+/// Enter on a session opens one row per request; Bksp goes back to the list.
+#[test]
+fn session_detail_lists_requests_and_bksp_goes_back() {
+    let mut app = transcript_app();
+    app.page = Page::Sessions;
+    let pos = app.metrics.sessions.iter().position(|s| s.id.starts_with("b0000334")).unwrap();
+    for _ in 0..pos {
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let text = screen_text(&app, 80, 24);
+    assert!(text.contains("Session b0000334 requests"), "{text}");
+    assert!(text.contains("10:00:00") && text.contains("1.1 k") && text.contains("Read, Grep"), "{text}");
+    app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+    let text = screen_text(&app, 80, 24);
+    assert!(text.contains("Top tools") && !text.contains("requests (Bksp"), "{text}");
+}

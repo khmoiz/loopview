@@ -106,6 +106,9 @@ pub enum Target {
     Card(String),
     Actor(String),
     Job(String),
+    Session(String),
+    /// A request row in the open session; Enter does nothing on it.
+    Request(usize),
 }
 
 pub struct App {
@@ -163,6 +166,10 @@ pub struct App {
     pub actions_log: PathBuf,
     sel: [usize; PAGES],
     history: Vec<(Page, usize)>,
+    /// The session whose requests the Sessions page shows; None shows the session list.
+    pub session: Option<String>,
+    /// Local UTC offset in seconds for request times. 0 is UTC; main sets the real one.
+    pub utc_offset: i64,
 }
 
 impl App {
@@ -203,6 +210,8 @@ impl App {
             tick: 0,
             sel: [0; PAGES],
             history: Vec::new(),
+            session: None,
+            utc_offset: 0,
         }
     }
 
@@ -418,8 +427,18 @@ impl App {
                 .map(|(id, _, _)| Target::Card(id))
                 .chain(self.metrics.top_rows("top_jobs").into_iter().map(|(id, _, _)| Target::Job(id)))
                 .collect(),
+            Page::Sessions => match self.open_session() {
+                Some(s) => (0..s.requests.len()).map(Target::Request).collect(),
+                None => self.metrics.sessions.iter().map(|s| Target::Session(s.id.clone())).collect(),
+            },
             _ => Vec::new(),
         }
+    }
+
+    /// The session the detail view shows, if one is open and still loaded.
+    pub fn open_session(&self) -> Option<&crate::claude::Session> {
+        let id = self.session.as_deref()?;
+        self.metrics.sessions.iter().find(|s| s.id == id)
     }
 
     /// The selected row on this page, kept inside the list.
@@ -609,6 +628,7 @@ impl App {
 
     fn go(&mut self, page: Page) {
         self.history.push((self.page, self.selected()));
+        self.session = None;
         self.page = page;
         self.sel[page.index()] = 0;
     }
@@ -703,10 +723,15 @@ impl App {
                 Some(Target::Card(id)) => self.open_card(&id),
                 Some(Target::Actor(name)) => self.open_actor(&name),
                 Some(Target::Job(_)) => self.go(Page::Resumes),
-                None => {}
+                Some(Target::Session(id)) => {
+                    self.go(Page::Sessions);
+                    self.session = Some(id);
+                }
+                Some(Target::Request(_)) | None => {}
             },
             KeyCode::Backspace if !self.text.is_empty() => self.text.clear(),
             KeyCode::Backspace => {
+                self.session = None;
                 if let Some((page, sel)) = self.history.pop() {
                     self.page = page;
                     self.sel[page.index()] = sel;
@@ -718,5 +743,6 @@ impl App {
 
     fn set_page(&mut self, page: Page) {
         self.page = page;
+        self.session = None;
     }
 }

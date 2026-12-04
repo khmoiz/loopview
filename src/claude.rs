@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -28,6 +29,24 @@ pub struct Session {
     pub health: Option<&'static str>,
     /// Project cwd: the newest record `cwd`, else the decoded project dir name. Used to match processes; never shown.
     pub cwd: Option<String>,
+    /// One row per request, in first-seen order.
+    pub requests: Vec<Request>,
+}
+
+/// One model request. Names and numbers only.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Request {
+    /// Epoch seconds of the first record of the request.
+    pub time: Option<i64>,
+    /// Shared with the other requests of the same model, so 959 sessions stay small.
+    pub model: Option<Arc<str>>,
+    /// Input plus cache read plus cache write.
+    pub prompt: u64,
+    pub output: u64,
+    /// Tool names in call order, each once.
+    pub tools: Vec<Arc<str>>,
+    /// A tool result of this request was an error.
+    pub error: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -48,6 +67,10 @@ pub fn default_dir() -> PathBuf {
 struct Acc {
     s: Session,
     usage: HashMap<String, [u64; 4]>,
+    /// Request key to its index in `s.requests`.
+    req: HashMap<String, usize>,
+    /// tool_use id to its index in `s.requests`, so a later error result flags the request.
+    tool_req: HashMap<String, usize>,
 }
 
 /// Longer lines are skipped and counted as malformed, so one huge record cannot exhaust memory.
@@ -131,9 +154,28 @@ fn read_lines(mut r: impl BufRead, stem: &str, project: Option<&str>, acc: &mut 
             None if a.s.cwd.is_none() => a.s.cwd = project.map(str::to_string),
             None => {}
         }
-        if let Some(t) = v.get("timestamp").and_then(Value::as_str).and_then(crate::data::parse_iso) {
+        let time = v.get("timestamp").and_then(Value::as_str).and_then(crate::data::parse_iso);
+        if let Some(t) = time {
             a.s.last_record = a.s.last_record.max(Some(t));
         }
+        // Assistant records belong to one request; user records carry tool results only.
+        let ri = (kind == "assistant").then(|| {
+            let key = v
+                .get("requestId")
+                .and_then(Value::as_str)
+                .or_else(|| msg.and_then(|m| m.get("id")).and_then(Value::as_str))
+                .map_or_else(|| format!("line-{}", a.usage.len()), str::to_string);
+            let n = a.s.requests.len();
+            let i = *a.req.entry(key.clone()).or_insert(n);
+            if i == n {
+                let model = model.map(|m| match a.s.requests.last().and_then(|r| r.model.clone()) {
+                    Some(last) if &*last == m => last,
+                    _ => Arc::from(m),
+                });
+                a.s.requests.push(Request { time, model, ..Default::default() });
+            }
+            (key, i)
+        });
         let blocks = msg.and_then(|m| m.get("content")).and_then(Value::as_array).into_iter().flatten();
         for b in blocks {
             match b.get("type").and_then(Value::as_str) {
@@ -141,22 +183,30 @@ fn read_lines(mut r: impl BufRead, stem: &str, project: Option<&str>, acc: &mut 
                     a.s.tool_calls += 1;
                     let name = b.get("name").and_then(Value::as_str).unwrap_or("?");
                     *a.s.tools.entry(name.to_string()).or_default() += 1;
+                    if let Some((_, i)) = &ri {
+                        let r = &mut a.s.requests[*i];
+                        if !r.tools.iter().any(|t| &**t == name) {
+                            r.tools.push(Arc::from(name));
+                        }
+                        if let Some(id) = b.get("id").and_then(Value::as_str) {
+                            a.tool_req.insert(id.to_string(), *i);
+                        }
+                    }
                 }
-                Some("tool_result") if b.get("is_error").and_then(Value::as_bool) == Some(true) => a.s.tool_errors += 1,
+                Some("tool_result") if b.get("is_error").and_then(Value::as_bool) == Some(true) => {
+                    a.s.tool_errors += 1;
+                    let id = b.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
+                    if let Some(&i) = a.tool_req.get(id) {
+                        a.s.requests[i].error = true;
+                    }
+                }
                 _ => {}
             }
         }
-        if kind != "assistant" {
-            continue;
-        }
+        let Some((key, _)) = ri else { continue };
         if let Some(m) = model {
             a.s.model = Some(m.to_string());
         }
-        let key = v
-            .get("requestId")
-            .and_then(Value::as_str)
-            .or_else(|| msg.and_then(|m| m.get("id")).and_then(Value::as_str))
-            .map_or_else(|| format!("line-{}", a.usage.len()), str::to_string);
         let u = msg.and_then(|m| m.get("usage"));
         let get = |k: &str| u.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
         let now = [
@@ -171,6 +221,29 @@ fn read_lines(mut r: impl BufRead, stem: &str, project: Option<&str>, acc: &mut 
         }
     }
     bad
+}
+
+/// The local UTC offset in seconds, from `date +%z`. 0 (UTC) when `date` is missing.
+/// shortcut: read once at start, so a DST change while running is not seen; restart to pick it up.
+pub fn local_offset() -> i64 {
+    let out = std::process::Command::new("date").arg("+%z").output().ok();
+    let z = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let num = |a: usize, b: usize| z.get(a..b).and_then(|x| x.parse::<i64>().ok());
+    match (z.get(..1), num(1, 3), num(3, 5)) {
+        (Some(sign), Some(h), Some(m)) => (if sign == "-" { -1 } else { 1 }) * (h * 3600 + m * 60),
+        _ => 0,
+    }
+}
+
+/// `HH:MM:SS` of epoch `t` at UTC offset `offset` seconds; `--:--:--` when unknown.
+pub fn hms(t: Option<i64>, offset: i64) -> String {
+    t.map_or_else(
+        || "--:--:--".to_string(),
+        |t| {
+            let s = (t + offset).rem_euclid(86_400);
+            format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+        },
+    )
 }
 
 /// Drops the bytes up to and including the next newline, without holding them.
@@ -195,9 +268,13 @@ fn skip_rest_of_line(r: &mut impl BufRead) -> std::io::Result<()> {
 
 fn finish(a: Acc) -> Session {
     let mut s = a.s;
+    s.requests.shrink_to_fit();
     s.turns = a.usage.len() as u64;
-    for [i, cr, cw, o] in a.usage.into_values() {
+    for (key, [i, cr, cw, o]) in a.usage {
         let prompt = i.saturating_add(cr).saturating_add(cw);
+        if let Some(r) = a.req.get(&key).and_then(|&n| s.requests.get_mut(n)) {
+            (r.prompt, r.output) = (prompt, o);
+        }
         s.peak_prompt_tokens = s.peak_prompt_tokens.max(prompt);
         s.tokens_in = s.tokens_in.saturating_add(prompt);
         s.tokens_out = s.tokens_out.saturating_add(o);

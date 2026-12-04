@@ -1491,9 +1491,69 @@ fn session_peaks(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     );
 }
 
+/// The model name without its `claude-` prefix; `?` when unknown.
+fn short_claude(m: Option<&str>) -> &str {
+    m.map_or("?", |m| m.strip_prefix("claude-").unwrap_or(m))
+}
+
+/// The entries joined by `, `, cut to `w` columns by whole entries, so no shown entry is cut; `…` marks dropped ones.
+fn whole_entries(entries: &[String], w: usize) -> String {
+    let mut shown = String::new();
+    for (i, e) in entries.iter().enumerate() {
+        let sep = if shown.is_empty() { "" } else { ", " };
+        let more = usize::from(i + 1 < entries.len());
+        if !shown.is_empty() && shown.chars().count() + sep.len() + e.chars().count() + more > w {
+            shown.push('…');
+            break;
+        }
+        shown += sep;
+        shown += e;
+    }
+    shown
+}
+
+/// One session's requests: time, model, prompt and output tokens, tool names, error flag. Bksp goes back.
+fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Session, t: &Theme) {
+    let title = format!("Session {} requests (Bksp back)", s.id.chars().take(8).collect::<String>());
+    let body = section(f, area, &title, t);
+    // Five fixed columns and five gaps; the tools column gets the rest.
+    let tools_w = (body.width as usize).saturating_sub(8 + 13 + 8 + 7 + 3 + 5).max(8);
+    let rows = s
+        .requests
+        .iter()
+        .map(|r| {
+            let names: Vec<String> = r.tools.iter().map(|n| n.to_string()).collect();
+            row_right(
+                vec![
+                    crate::claude::hms(r.time, app.utc_offset),
+                    clip(short_claude(r.model.as_deref()), 13),
+                    count(Some(r.prompt)),
+                    count(Some(r.output)),
+                    if r.error { "err" } else { "" }.to_string(),
+                    clip(&whole_entries(&names, tools_w), tools_w),
+                ],
+                &[2, 3],
+            )
+        })
+        .collect();
+    let widths = vec![
+        Constraint::Length(8),
+        Constraint::Length(13),
+        Constraint::Length(8),
+        Constraint::Length(7),
+        Constraint::Length(3),
+        Constraint::Min(8),
+    ];
+    let head = ["Time", "Model", "Prompt", "Output", "Err", "Tools"];
+    table_right(f, body, &head, rows, widths, Some(app.selected()), t, &[2, 3]);
+}
+
 /// Claude Code sessions: counts and tool names only, never prompt, code or error text.
 fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let m = &app.metrics;
+    if let Some(s) = app.open_session() {
+        return session_requests(f, area, app, s, t);
+    }
     if m.sessions.is_empty() {
         return no_data(f, area, "No data. Run with --claude-code [DIR].", t);
     }
@@ -1510,22 +1570,11 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .iter()
                 .map(|(n, c)| format!("{} {c}", clip(n, tools_w.saturating_sub(c.to_string().len() + 2))))
                 .collect::<Vec<_>>();
-            // Whole `name count` entries only, so every shown name keeps its count; `…` marks dropped ones.
-            let mut shown = String::new();
-            for (i, e) in tools.iter().enumerate() {
-                let sep = if shown.is_empty() { "" } else { ", " };
-                let more = usize::from(i + 1 < tools.len());
-                if !shown.is_empty() && shown.chars().count() + sep.len() + e.chars().count() + more > tools_w {
-                    shown.push('…');
-                    break;
-                }
-                shown += sep;
-                shown += e;
-            }
+            let shown = whole_entries(&tools, tools_w);
             row_right(
                 vec![
                     s.id.chars().take(8).collect(),
-                    clip(s.model.as_deref().map_or("?", |m| m.strip_prefix("claude-").unwrap_or(m)), 15),
+                    clip(short_claude(s.model.as_deref()), 15),
                     s.turns.to_string(),
                     s.tool_calls.to_string(),
                     s.tool_errors.to_string(),
@@ -1553,7 +1602,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         &["Session", "Model", "Turns", "Tools", "Errors", "Peak prompt", "Health", "Top tools"],
         rows,
         widths,
-        None,
+        Some(app.selected()),
         t,
         &[2, 3, 4, 5],
     );
