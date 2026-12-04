@@ -171,12 +171,15 @@ fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
     let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
     let Some(r) = app.metrics.rate_limits.values().next().map(|r| r.at(rate_now)) else { return Vec::new() };
     let generated = &app.metrics.generated;
+    // An old snapshot is still within its window but can be low: usage only grows until the reset. Say how old it is.
+    let age = crate::ratelimit::age_label(rate_now - r.time).map(|s| (s, data_age(rate_now - r.time, t).1));
     for full in [true, false] {
         let segs = crate::ratelimit::segments(&r, generated, full);
         if segs.is_empty() {
             continue;
         }
-        let width = segs.iter().map(|(s, _)| s.chars().count()).sum::<usize>() + 3 * (segs.len() - 1);
+        let age_w = age.as_ref().map_or(0, |(s, _)| s.chars().count() + 1);
+        let width = segs.iter().map(|(s, _)| s.chars().count()).sum::<usize>() + 3 * (segs.len() - 1) + age_w;
         if width + 3 <= room {
             let mut out = vec![Span::styled(" · ", t.dim())];
             for (i, (text, reached)) in segs.into_iter().enumerate() {
@@ -184,6 +187,10 @@ fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
                     out.push(Span::styled(" · ", t.dim()));
                 }
                 let style = if reached { paint(t, STUCK_C) } else { t.text() };
+                out.push(Span::styled(text, style));
+            }
+            if let Some((text, style)) = age.clone() {
+                out.push(Span::raw(" "));
                 out.push(Span::styled(text, style));
             }
             return out;

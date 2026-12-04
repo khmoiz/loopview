@@ -115,6 +115,17 @@ pub fn segments(r: &RateLimits, generated: &str, full: bool) -> Vec<(String, boo
     out
 }
 
+/// The age of an old snapshot for the header: `(12m ago)`, `(3h ago)`, `(2d ago)`. None while it is fresh (6 minutes
+/// or less, the Flow header's amber line), so a live snapshot shows no age.
+pub fn age_label(age_s: i64) -> Option<String> {
+    match age_s {
+        a if a <= 6 * 60 => None,
+        a if a < 3600 => Some(format!("({}m ago)", a / 60)),
+        a if a < 86_400 => Some(format!("({}h ago)", a / 3600)),
+        a => Some(format!("({}d ago)", a / 86_400)),
+    }
+}
+
 /// A short reset time: `HH:MM` for a window under a day, `Mon DD` for longer ones and for unknown lengths.
 fn reset_text(t: i64, generated: &str, minutes: Option<u64>) -> String {
     if minutes.is_some_and(|m| m < 24 * 60) {
@@ -151,6 +162,15 @@ pub fn json_value(r: &RateLimits) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn age_label_hides_fresh_snapshots_and_names_old_ones() {
+        assert_eq!(age_label(0), None);
+        assert_eq!(age_label(360), None);
+        assert_eq!(age_label(361).as_deref(), Some("(6m ago)"));
+        assert_eq!(age_label(2 * 3600 + 5).as_deref(), Some("(2h ago)"));
+        assert_eq!(age_label(3 * 86_400).as_deref(), Some("(3d ago)"));
+    }
 
     /// Invented payload: a 5h primary window with a fixed reset, and a weekly secondary with a relative reset.
     fn payload(reached: Value) -> Value {
