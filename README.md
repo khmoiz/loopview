@@ -47,7 +47,7 @@ cargo run --release -- --demo
 
 Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour entry otherwise. Set `NO_COLOR` to a non-empty value to turn off colour. Every state also has a symbol and a word, so nothing is lost.
 
-Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` and subagent files `DIR/*/<session>/subagents/*.jsonl` (default `~/.claude/projects`). Alone, it reads no metrics file. The `S` key opens the Sessions page: model, turns, tool calls, tool errors, peak prompt tokens, health and top tools per session. Enter lists the requests of a session. It shows tool names only, never prompt or tool text. Health is `alive` or `stalled` when an agent process runs in the session's folder, and `gone` when none does. With `--file`, the metrics file wins on a conflict. `--check` prints the count of malformed lines for each source.
+Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` and subagent files `DIR/*/<session>/subagents/*.jsonl` (default `~/.claude/projects`). Alone, it reads no metrics file. The `S` key opens the Sessions page: model, turns, tool calls, tool errors, peak prompt tokens, health and top tools per session. Enter lists the requests of a session. It shows tool names only, never prompt or tool text. Health is `alive` or `stalled` when an agent process runs in the session's folder, and `gone` when none does. With `--file`, the metrics file wins on a conflict. `--check` prints the count of malformed lines for each source, and exits 1 with one `looping` line when a session loops.
 
 Codex CLI transcripts: `loopview --codex [DIR]` reads `DIR/**/*.jsonl` (default `~/.codex/sessions`) the same way. Prompt tokens are `input_tokens`, which already holds cached input. Give both flags to read both sources. A process named `codex` counts as an agent for session health.
 
@@ -78,7 +78,7 @@ loopview --json --claude-code --codex --session 3f9a
 | `sessions[].started`, `last_record` | UTC time or null | Oldest and newest record. |
 | `sessions[].turns`, `tool_calls`, `errors` | integer | Model responses, tool calls, tool errors. |
 | `sessions[].peak_prompt_tokens` | integer | Largest prompt of one model call. Output does not count. |
-| `sessions[].health` | `alive`, `stalled`, `gone`, `no data` or null | From the live agent processes. |
+| `sessions[].health` | `looping`, `alive`, `stalled`, `gone`, `no data` or null | From the live agent processes. `looping` wins: one tool failed 3 times or more in a row at the end of a session with a record in the last 2 hours. |
 | `sessions[].top_tools` | array of `{name, calls}` | Up to 5 tools, most used first. |
 | `sessions[].parent_id`, `repo`, `branch` | string or null | Null until subagent, repo and branch support land. |
 | `sessions[].requests` | array or null | Null unless `--session` matched. Then one row per request: `time`, `model`, `prompt`, `output`, `error`, `tools`. |
@@ -117,7 +117,7 @@ loopview answers these on one screen. It is read only by default: it starts, sto
 | `8` | Apps | Specific to the project loopview was built for (see Limits). |
 | `9` | Models | One row per model that ran: runs, cache hit rate, estimated cost, and a flag when it was a fallback. |
 | `0` | Queue | The owner queue, the depth and age of each role queue, and every open card. |
-| `S` | Sessions | Shown with `--claude-code`, `--codex` or `--demo`. One row per transcript session: model, turns, tool calls, tool errors, peak prompt, health and top tools. Health is `alive`, `stalled` (no record for 10 minutes or more), `gone`, `no data` (no process list, as on Windows) or `-` (no record in the last 2 hours). Enter opens its requests. |
+| `S` | Sessions | Shown with `--claude-code`, `--codex` or `--demo`. One row per transcript session: model, turns, tool calls, tool errors, peak prompt, health and top tools. Health is `looping` (one tool failed 3 times or more in a row at the end). A looping row is red, and `rep` marks its failed requests. Else health is `alive`, `stalled` (no record for 10 minutes or more), `gone`, `no data` (no process list, as on Windows) or `-` (no record in the last 2 hours). Enter opens its requests. |
 
 <table>
 <tr>
@@ -300,6 +300,7 @@ It was built as the monitor for one system: my own agent loop.
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.
 - Session health matches agent processes by working folder, on macOS and Linux. On Windows it shows `no data`.
+- A run of failing test commands while you write tests can show `looping`. It clears on the next success.
 
 What it does not do:
 
