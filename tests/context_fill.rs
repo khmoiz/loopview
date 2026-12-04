@@ -100,3 +100,27 @@ fn check_is_quiet_at_or_below_the_window_and_without_fields() {
     let bare = doc(["\"total_tokens\":1", "\"total_tokens\":2"], "");
     assert!(metrics_findings(&bare, "ctx_bare").iter().all(|f| f.check != "context-fill"));
 }
+
+#[test]
+fn check_names_the_first_fill_field_of_the_wrong_type() {
+    let bad_card = doc(["\"peak_prompt_tokens\":-5", "\"peak_prompt_tokens\":1.5"], ",\"context_window\":200000");
+    let found: Vec<_> =
+        metrics_findings(&bad_card, "fill_bad_card").into_iter().filter(|f| f.check == "fill-field").collect();
+    assert_eq!(found.len(), 1, "one warning for the field kind: {found:?}");
+    assert_eq!(found[0].level, Level::Warn);
+    assert_eq!(found[0].at, "C-1");
+    assert!(found[0].msg.contains("peak_prompt_tokens"), "{}", found[0].msg);
+
+    let bad_model = doc(["\"peak_prompt_tokens\":10", "\"peak_prompt_tokens\":20"], ",\"context_window\":\"200000\"");
+    let found: Vec<_> =
+        metrics_findings(&bad_model, "fill_bad_model").into_iter().filter(|f| f.check == "fill-field").collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].at, "model-a");
+    assert!(found[0].msg.contains("context_window"), "{}", found[0].msg);
+}
+
+#[test]
+fn check_is_quiet_for_null_and_whole_fill_fields() {
+    let ok = doc(["\"peak_prompt_tokens\":null", "\"peak_prompt_tokens\":20"], ",\"context_window\":200000");
+    assert!(metrics_findings(&ok, "fill_ok").iter().all(|f| f.check != "fill-field"));
+}
