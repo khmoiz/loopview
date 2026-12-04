@@ -2021,3 +2021,33 @@ fn session_detail_shows_a_dash_for_empty_err_and_tools() {
     let cells: Vec<&str> = row.split_whitespace().collect();
     assert_eq!(cells[cells.len() - 2..], ["-", "-"], "{row:?}");
 }
+
+#[test]
+fn sessions_s_cycles_sort_orders_and_wraps() {
+    let mut app = app_from(GOOD);
+    app.metrics.sessions = loopview::claude::read_dir(std::path::Path::new("tests/fixtures/claude_code")).sessions;
+    app.handle_key(key('S'));
+    assert_eq!(app.page, Page::Sessions);
+    let order = |app: &App| -> Vec<String> { app.visible_sessions().iter().map(|s| s.id[..8].to_string()).collect() };
+    let newest = vec!["d0000001", "a0000319", "b0000334", "c00000ba"];
+    assert_eq!(order(&app), newest);
+    app.handle_key(key('s'));
+    assert_eq!(order(&app), vec!["b0000334", "a0000319", "d0000001", "c00000ba"], "peak prompt, largest first");
+    assert_eq!(app.status.as_deref(), Some("sort: peak prompt"));
+    app.handle_key(key('s'));
+    assert_eq!(order(&app), vec!["a0000319", "b0000334", "d0000001", "c00000ba"], "tool errors, most first");
+    app.handle_key(key('s'));
+    assert_eq!(order(&app), vec!["c00000ba", "d0000001", "a0000319", "b0000334"], "turns, most first");
+    app.handle_key(key('s'));
+    assert_eq!(order(&app), newest, "the cycle wraps to newest first");
+}
+
+#[test]
+fn sessions_enter_opens_the_row_shown_after_sort() {
+    let mut app = app_from(GOOD);
+    app.metrics.sessions = loopview::claude::read_dir(std::path::Path::new("tests/fixtures/claude_code")).sessions;
+    app.handle_key(key('S'));
+    app.handle_key(key('s'));
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.session.as_deref(), Some("b0000334-0000-4000-8000-000000000334"));
+}

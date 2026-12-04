@@ -1558,12 +1558,13 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if m.sessions.is_empty() {
         return no_data(f, area, "No data. Run with --claude-code [DIR].", t);
     }
+    // The title with a sort suffix is 82 columns, wider than an 80-column screen: the footer status shows the sort.
     let body = section(f, area, "Agent sessions (turns, tool calls, tool errors, peak prompt)", t);
     // The seven fixed columns (57) and their seven gaps take the rest of the row; the tools column gets what is left.
     let tools_w = (body.width as usize).saturating_sub(57 + 7).max(8);
-    let rows = m
-        .sessions
-        .iter()
+    let rows = app
+        .visible_sessions()
+        .into_iter()
         .map(|s| {
             let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
@@ -3280,6 +3281,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "Enter              open the selected row",
         "Backspace          clear filter, else go back",
         "s (Cards)          sort: worst state or card id",
+        "s (Sessions)       sort: newest, peak prompt, tool errors, turns",
         "f (Cards)          cycle the filter",
         "r                  reload the metrics file",
         "? or Esc           close this help",
