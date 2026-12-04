@@ -1676,6 +1676,15 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let right: &[usize] = &right_vec;
     let ids = crate::cardlink::known_ids(app);
     let tree = crate::claude::nest(&app.visible_sessions());
+    // nest emits each parent before its children, so a child's depth is its parent's depth + 1 (1 when the
+    // parent is not shown yet, which only a parent cycle causes).
+    let mut depths: Vec<usize> = Vec::with_capacity(tree.len());
+    let mut seen_depth: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for &(s, child) in &tree {
+        let d = if child { s.parent_id.as_deref().and_then(|p| seen_depth.get(p)).map_or(1, |d| d + 1) } else { 0 };
+        seen_depth.entry(s.id.as_str()).or_insert(d);
+        depths.push(d);
+    }
     let rows = tree
         .iter()
         .enumerate()
@@ -1689,7 +1698,8 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .map(|(n, c)| format!("{} {c}", clip(n, tools_w.saturating_sub(c.to_string().len() + 2))))
                 .collect::<Vec<_>>();
             let shown = whole_entries(&tools, tools_w);
-            let mut cells: Vec<String> = vec![session_cell(s, child.then_some(last), &m.sessions, session_w)];
+            let mut cells: Vec<String> =
+                vec![session_cell(s, child.then_some(last), depths[i], &m.sessions, session_w)];
             if wide {
                 cells.push(clip(s.branch.as_deref().unwrap_or("-"), 20));
             }
@@ -1758,15 +1768,24 @@ fn ctx_age(s: &crate::claude::Session, app: &App) -> Option<i64> {
     s.context_time.map(|c| now - c).filter(|a| *a > CTX_OLD_SECS)
 }
 
-/// The Session cell: a child is indented under its parent, a parent shows its child count.
-/// `child` is Some(is last child) for a child row. The cell never runs past `w` chars, so it cannot touch Model.
-fn session_cell(s: &crate::claude::Session, child: Option<bool>, all: &[crate::claude::Session], w: usize) -> String {
+/// The Session cell: a child is indented under its parent, a parent shows its descendant count.
+/// `child` is Some(is last child) for a child row; `depth` is its level (1 = direct child), each level below the
+/// first adds 2 columns of indent before the glyph. The cell never runs past `w` chars, so it cannot touch Model,
+/// and the id gives up chars before the glyph does.
+fn session_cell(
+    s: &crate::claude::Session,
+    child: Option<bool>,
+    depth: usize,
+    all: &[crate::claude::Session],
+    w: usize,
+) -> String {
     if let Some(last) = child {
+        let indent = (2 * depth.saturating_sub(1)).min(w.saturating_sub(2));
         let id = s.id.strip_prefix("agent-").unwrap_or(&s.id);
-        let id: String = id.chars().take(w.saturating_sub(2).min(8)).collect();
-        return format!("{} {id}", if last { '└' } else { '├' });
+        let id: String = id.chars().take(w.saturating_sub(indent + 2).min(8)).collect();
+        return format!("{}{} {id}", " ".repeat(indent), if last { '└' } else { '├' });
     }
-    match crate::claude::child_count(all, &s.id) {
+    match crate::claude::descendant_count(all, &s.id) {
         0 => s.id.chars().take(8).collect(),
         n => {
             // The id gives up chars so the count always shows whole.

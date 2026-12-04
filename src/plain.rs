@@ -246,7 +246,7 @@ pub fn sessions(list: &[Session]) -> String {
         // A subagent line names its parent; a parent line counts its children. Both go at the end, so older fields keep their place.
         let tree = match &s.parent_id {
             Some(p) => format!(" parent {}", field(p)),
-            None => match crate::claude::child_count(list, &s.id) {
+            None => match crate::claude::descendant_count(list, &s.id) {
                 0 => String::new(),
                 n => format!(" children {n}"),
             },
