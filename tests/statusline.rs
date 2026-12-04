@@ -114,6 +114,17 @@ fn wrapped_command_past_the_timeout_gives_our_own_line() {
 }
 
 #[test]
+fn wrapped_command_that_closes_stdout_and_keeps_running_is_cut_at_the_timeout() {
+    let d = dir("closed");
+    let events = d.join("events.jsonl");
+    let start = Instant::now();
+    let out = statusline(&events, SNAPSHOT, Some("echo theirs; exec >&-; sleep 5"));
+    assert!(start.elapsed() < Duration::from_secs(4), "waited {:?}", start.elapsed());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "theirs\n");
+}
+
+#[test]
 fn wrapped_command_that_reads_late_still_gets_all_stdin() {
     let d = dir("late");
     let events = d.join("events.jsonl");

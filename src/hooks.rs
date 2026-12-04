@@ -192,15 +192,24 @@ fn wrap(cmd: &str, input: String) -> Option<Vec<u8>> {
         });
     }
     let mut stdout = child.stdout.take()?;
+    let deadline = std::time::Instant::now() + WRAP_TIMEOUT;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
+        // A status line is short: keep at most 64 KiB.
+        let _ = (&mut stdout).take(64 * 1024).read_to_end(&mut buf);
         let _ = tx.send(buf);
     });
     match rx.recv_timeout(WRAP_TIMEOUT) {
         Ok(buf) => {
-            let _ = child.wait();
+            // The child may close stdout and keep running: wait only until the same deadline.
+            while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            if matches!(child.try_wait(), Ok(None)) {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             Some(buf)
         }
         Err(_) => {
