@@ -25,6 +25,8 @@ pub struct Session {
     pub peak_prompt_tokens: u64,
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// Epoch seconds of the oldest record timestamp.
+    pub first_record: Option<i64>,
     /// Epoch seconds of the newest record timestamp.
     pub last_record: Option<i64>,
     /// alive, stalled or gone; None when there is no process data (Windows).
@@ -178,6 +180,7 @@ fn read_record(v: &Value, stem: &str, project: Option<&str>, acc: &mut BTreeMap<
     let time = v.get("timestamp").and_then(Value::as_str).and_then(crate::data::parse_iso);
     if let Some(t) = time {
         a.s.last_record = a.s.last_record.max(Some(t));
+        a.s.first_record = Some(a.s.first_record.map_or(t, |f| f.min(t)));
     }
     // Assistant records belong to one request; user records carry tool results only.
     let ri = (kind == "assistant").then(|| {
