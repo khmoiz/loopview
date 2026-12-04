@@ -212,7 +212,35 @@ fn table(
     selected: Option<usize>,
     t: &Theme,
 ) {
-    let head = Row::new(header.iter().map(|h| Cell::from(h.to_string())).collect::<Vec<_>>()).style(t.dim());
+    table_right(f, area, header, rows, widths, selected, t, &[]);
+}
+
+/// `table`, with the header of the `right` columns right-aligned to match their values.
+#[allow(clippy::too_many_arguments)]
+fn table_right(
+    f: &mut Frame,
+    area: Rect,
+    header: &[&str],
+    rows: Vec<Row<'static>>,
+    widths: Vec<Constraint>,
+    selected: Option<usize>,
+    t: &Theme,
+    right: &[usize],
+) {
+    let head = Row::new(
+        header
+            .iter()
+            .enumerate()
+            .map(|(i, h)| {
+                if right.contains(&i) {
+                    Cell::from(Line::from(h.to_string()).right_aligned())
+                } else {
+                    Cell::from(h.to_string())
+                }
+            })
+            .collect::<Vec<_>>(),
+    )
+    .style(t.dim());
     let tbl = Table::new(rows, widths).header(head).style(t.text()).row_highlight_style(t.selected());
     let mut state = TableState::default().with_selected(selected);
     f.render_stateful_widget(tbl, area, &mut state);
@@ -241,6 +269,18 @@ fn table_spread(
 
 fn row(cells: Vec<String>) -> Row<'static> {
     Row::new(cells.into_iter().map(Cell::from).collect::<Vec<_>>())
+}
+
+/// A row whose cells at the `right` indexes are right-aligned, so numbers line up.
+fn row_right(cells: Vec<String>, right: &[usize]) -> Row<'static> {
+    let cell = |(i, c): (usize, String)| {
+        if right.contains(&i) {
+            Cell::from(Line::from(c).right_aligned())
+        } else {
+            Cell::from(c)
+        }
+    };
+    Row::new(cells.into_iter().enumerate().map(cell).collect::<Vec<_>>())
 }
 
 fn pct(v: Option<f64>) -> String {
@@ -942,14 +982,15 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         let [role_area, rest] =
             Layout::vertical([Constraint::Length(roles_ctx.len() as u16 + 3), Constraint::Min(0)]).areas(bottom);
         let role_body = section(f, role_area, "Tokens per run by role", t);
-        table(
+        table_right(
             f,
             role_body,
             &["Role", "Runs", "Tokens in", "Tokens out", "Cost"],
-            group_rows(&roles_ctx),
+            group_rows(&roles_ctx, &[1, 2, 3, 4]),
             group_widths(),
             None,
             t,
+            &[1, 2, 3, 4],
         );
         rest
     } else {
@@ -964,7 +1005,7 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             f,
             model_body,
             &["Model", "Runs", "Tokens in", "Tokens out", "Cost"],
-            group_rows(&models),
+            group_rows(&models, &[]),
             group_widths(),
             None,
             t,
@@ -976,17 +1017,20 @@ fn num_opt(v: Option<u64>) -> String {
     v.map_or("no data".to_string(), |n| n.to_string())
 }
 
-fn group_rows(groups: &[Group]) -> Vec<Row<'static>> {
+fn group_rows(groups: &[Group], right: &[usize]) -> Vec<Row<'static>> {
     groups
         .iter()
         .map(|g| {
-            row(vec![
-                g.name.clone(),
-                g.count.to_string(),
-                tokens_mean(g.tokens_in_mean),
-                tokens_mean(g.tokens_out_mean),
-                cost(g.cost_usd),
-            ])
+            row_right(
+                vec![
+                    g.name.clone(),
+                    g.count.to_string(),
+                    tokens_mean(g.tokens_in_mean),
+                    tokens_mean(g.tokens_out_mean),
+                    cost(g.cost_usd),
+                ],
+                right,
+            )
         })
         .collect()
 }
@@ -2760,11 +2804,22 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             .metrics
             .models
             .iter()
-            .map(|m| row(vec![m.name.clone(), num_opt(m.cards), m.profiles.join(", "), tokens_mean(m.tokens_per_run)]))
+            .map(|m| {
+                row_right(
+                    vec![
+                        m.name.clone(),
+                        num_opt(m.cards),
+                        clip_words(&m.profiles.join(", "), 24),
+                        tokens_mean(m.tokens_per_run),
+                    ],
+                    &[1, 3],
+                )
+            })
             .collect();
         let detail = section(f, detail_area, "Cards and profiles per model", t);
-        let widths = vec![Constraint::Length(18), Constraint::Length(7), Constraint::Min(10), Constraint::Length(15)];
-        table(f, detail, &["Model", "Cards", "Profiles", "Tokens per run"], rows, widths, None, t);
+        let widths =
+            vec![Constraint::Length(18), Constraint::Length(7), Constraint::Length(24), Constraint::Length(15)];
+        table_right(f, detail, &["Model", "Cards", "Profiles", "Tokens per run"], rows, widths, None, t, &[1, 3]);
     }
     // At 80 columns Cache write and Per run are dropped; the other columns stay.
     let wide = body.width >= 110;
