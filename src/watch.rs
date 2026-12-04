@@ -28,8 +28,8 @@ pub fn state(sessions: &[Session]) -> State {
 /// What a watch remembers per source: the limit its newest snapshot says was hit (`rate_limit_reached_type`).
 pub type Reached = BTreeMap<String, String>;
 
-pub fn reached(rates: &BTreeMap<String, RateLimits>) -> Reached {
-    rates.iter().filter_map(|(src, r)| Some((src.clone(), r.reached.clone()?))).collect()
+pub fn reached(rates: &BTreeMap<String, RateLimits>, now: i64) -> Reached {
+    rates.iter().filter_map(|(src, r)| Some((src.clone(), r.at(now).reached?))).collect()
 }
 
 /// One `rate_limit_reached` event per source whose snapshot newly has a reached limit (none before, or another
@@ -43,6 +43,14 @@ pub fn diff_reached(old: &Reached, new: &Reached, sessions: &[Session], time: i6
         }
     }
     out
+}
+
+/// The reached limits to remember after an event round. A limit of a source with no session was not reported, so
+/// it is not remembered: the first session of that source then gets the event.
+pub fn remember(old: &Reached, new: Reached, sessions: &[Session]) -> Reached {
+    new.into_iter()
+        .filter(|(src, k)| old.get(src) == Some(k) || sessions.iter().any(|s| source(s.source) == src))
+        .collect()
 }
 
 fn source(s: Source) -> &'static str {
@@ -112,7 +120,7 @@ pub fn run(
     }
     let (mut sessions, rates) = read();
     let mut last = state(&sessions);
-    let mut last_reached = reached(&rates);
+    let mut last_reached = reached(&rates, now());
     loop {
         let wait = next_due(&sessions, now()).map(|t| Duration::from_secs((t - now()).max(0) as u64));
         let woke = match wait {
@@ -129,11 +137,12 @@ pub fn run(
         let rates;
         (sessions, rates) = read();
         let next = state(&sessions);
-        let next_reached = reached(&rates);
         let t = now();
+        let next_reached = reached(&rates, t);
         let mut events = diff(&last, &next, t);
         events.extend(diff_reached(&last_reached, &next_reached, &sessions, t));
-        last_reached = next_reached;
+        // A limit hit while its source has no session is not marked seen, so the first session that appears gets it.
+        last_reached = remember(&last_reached, next_reached, &sessions);
         for e in events {
             // A closed reader (`| head -1`) is a normal end, not an error.
             if writeln!(out, "{e}").and_then(|()| out.flush()).is_err() {
@@ -198,8 +207,8 @@ mod tests {
             |id: &str, t| Session { id: id.into(), source: Source::Codex, last_record: Some(t), ..Default::default() };
         let sessions =
             [s("old", 1), s("new", 9), Session { id: "c".into(), last_record: Some(99), ..Default::default() }];
-        let none = reached(&rates(None));
-        let hit = reached(&rates(Some("primary")));
+        let none = reached(&rates(None), 1);
+        let hit = reached(&rates(Some("primary")), 1);
         let ev = diff_reached(&none, &hit, &sessions, 5);
         assert_eq!(ev.len(), 1);
         assert_eq!(
@@ -213,6 +222,11 @@ mod tests {
         assert_eq!(diff_reached(&none, &hit, &sessions, 8).len(), 1);
         // No session of that source: nothing to name, no event.
         assert!(diff_reached(&none, &hit, &sessions[2..], 5).is_empty());
+        // ...and the limit is not remembered, so the first codex session that appears still gets the event.
+        let kept = remember(&none, hit.clone(), &sessions[2..]);
+        assert!(kept.is_empty());
+        assert_eq!(diff_reached(&kept, &hit, &sessions, 6).len(), 1);
+        assert_eq!(remember(&none, hit.clone(), &sessions), hit);
     }
 
     #[test]

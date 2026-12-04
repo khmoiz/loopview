@@ -70,7 +70,12 @@ impl RateLimits {
                 _ => w.clone(),
             })
         };
-        RateLimits { primary: fix(&self.primary), secondary: fix(&self.secondary), ..self.clone() }
+        let primary = fix(&self.primary);
+        let secondary = fix(&self.secondary);
+        // Once every window has reset, the old reached flag is history, not a current limit.
+        let all_reset = [&primary, &secondary].iter().all(|w| w.as_ref().is_none_or(|w| w.stale));
+        let reached = if all_reset && (primary.is_some() || secondary.is_some()) { None } else { self.reached.clone() };
+        RateLimits { primary, secondary, reached, ..self.clone() }
     }
 }
 
@@ -251,6 +256,22 @@ mod tests {
         assert!(segs[1].0.starts_with("wk 13% resets"));
         assert_eq!(json_value(&r)["primary"]["stale"], json!(true));
         assert_eq!(json_value(&r)["secondary"]["stale"], json!(false));
+    }
+
+    #[test]
+    fn reached_clears_only_when_every_window_has_reset() {
+        let now = 1_764_900_000;
+        let snap = |p: i64, s: i64| {
+            json!({
+                "primary": {"used_percent": 100.0, "window_minutes": 300, "resets_at": p},
+                "secondary": {"used_percent": 40.0, "window_minutes": 10080, "resets_at": s},
+                "rate_limit_reached_type": "primary",
+            })
+        };
+        let one_reset = from_payload(&snap(now - 1, now + 1), 1).expect("snapshot").at(now);
+        assert!(one_reset.reached.is_some(), "a window still running keeps the flag");
+        let all_reset = from_payload(&snap(now - 1, now - 1), 1).expect("snapshot").at(now);
+        assert_eq!(all_reset.reached, None, "after every reset the old flag is history");
     }
 
     #[test]
