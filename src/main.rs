@@ -67,6 +67,7 @@ struct Cli {
 const DEMO_METRICS: &str = include_str!("../demo/metrics.json");
 const DEMO_FLOW: &str = include_str!("../demo/flow.json");
 const DEMO_QUEUE: &str = include_str!("../demo/queue.json");
+const DEMO_SESSIONS: &str = include_str!("../demo/sessions.json");
 const DEMO_TIME: &str = "__GENERATED__";
 
 /// Writes the demo files under the temp dir and makes that dir the current folder, so the default paths read them.
@@ -222,9 +223,15 @@ fn view(cli: &Cli) -> ExitCode {
             }
         }
     };
-    metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
     let now = now_epoch();
-    set_health(&mut metrics.sessions, now);
+    if cli.demo {
+        // Fixed times and health from the file, so the demo screens stay the same.
+        metrics.sessions = claude::demo_sessions(DEMO_SESSIONS);
+        metrics.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+    } else {
+        metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
+        set_health(&mut metrics.sessions, now);
+    }
     if cli.json {
         let mut app = App::new(metrics, file, cli.board.clone(), now);
         if let Some(flow) = cli.flow.clone() {
