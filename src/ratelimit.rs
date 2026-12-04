@@ -7,10 +7,14 @@ use serde_json::{json, Value};
 /// One limit window: how much of it is used and when it resets.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
+    /// Share of the window used. Codex may report more than 100. `RateLimits::at` sets it to 0 once the window reset.
     pub used_percent: f64,
-    pub window_minutes: u64,
+    /// Window length in minutes. None when the source sends null (Codex may).
+    pub window_minutes: Option<u64>,
     /// Epoch seconds. None when the snapshot had no reset time.
     pub resets_at: Option<i64>,
+    /// True when `resets_at` is at or before the time of the view. The window has reset, so `used_percent` is 0.
+    pub stale: bool,
 }
 
 /// One snapshot of a source's limits. `time` is the epoch of the record that held it.
@@ -29,17 +33,18 @@ pub const FIVE_HOURS: u64 = 300;
 /// One week, in minutes: the long window label `wk`.
 pub const WEEK: u64 = 10_080;
 
-/// Reads a `rate_limits` object. `time` is the epoch of the record it came from. None when neither window is valid.
+/// Reads a `rate_limits` object. `time` is the epoch of the record it came from. None when neither window has a
+/// `used_percent`. A window with a null `window_minutes` is kept.
 pub fn from_payload(v: &Value, time: i64) -> Option<RateLimits> {
     let window = |k: &str| -> Option<Window> {
         let w = v.get(k)?;
         let used_percent = w.get("used_percent")?.as_f64()?;
-        let window_minutes = w.get("window_minutes")?.as_u64()?;
+        let window_minutes = w.get("window_minutes").and_then(Value::as_u64);
         let resets_at = w
             .get("resets_at")
             .and_then(Value::as_i64)
             .or_else(|| w.get("resets_in_seconds").and_then(Value::as_i64).map(|s| time + s));
-        Some(Window { used_percent, window_minutes, resets_at })
+        Some(Window { used_percent, window_minutes, resets_at, stale: false })
     };
     let (primary, secondary) = (window("primary"), window("secondary"));
     if primary.is_none() && secondary.is_none() {
@@ -55,47 +60,64 @@ pub fn from_payload(v: &Value, time: i64) -> Option<RateLimits> {
     Some(RateLimits { time, primary, secondary, reached, plan })
 }
 
-/// The `rate_limits` block of the demo file: one object per source, null when the source has none.
-/// Each object carries its own `time`.
-pub fn demo(root: &Value) -> BTreeMap<String, RateLimits> {
+impl RateLimits {
+    /// The snapshot as seen at epoch `now`. A window whose reset is at or before `now` has reset: its used share
+    /// is 0 and it is marked `stale`. A window with no reset time is left as it is.
+    pub fn at(&self, now: i64) -> RateLimits {
+        let fix = |w: &Option<Window>| {
+            w.as_ref().map(|w| match w.resets_at {
+                Some(r) if r <= now => Window { used_percent: 0.0, stale: true, ..w.clone() },
+                _ => w.clone(),
+            })
+        };
+        RateLimits { primary: fix(&self.primary), secondary: fix(&self.secondary), ..self.clone() }
+    }
+}
+
+/// The demo file's `rate_limits` block: one object per source, null when the source has none. Each object gives
+/// `age_s` (seconds before `now`), and its windows give `resets_in_seconds`. So the demo stays valid at any run time.
+/// The snapshot `time` is `now - age_s`.
+pub fn demo(root: &Value, now: i64) -> BTreeMap<String, RateLimits> {
     let Some(obj) = root.get("rate_limits").and_then(Value::as_object) else { return BTreeMap::new() };
     obj.iter()
         .filter_map(|(k, v)| {
-            let time = v.get("time").and_then(Value::as_i64)?;
-            Some((k.clone(), from_payload(v, time)?))
+            let age = v.get("age_s").and_then(Value::as_i64)?;
+            Some((k.clone(), from_payload(v, now - age)?))
         })
         .collect()
 }
 
-/// The window's label: `5h`, `wk`, or its length in minutes.
-pub fn label(minutes: u64) -> String {
+/// The window's label: `5h`, `wk`, or its length in minutes. With no length, the slot name (`primary`/`secondary`).
+pub fn label(minutes: Option<u64>, slot: &str) -> String {
     match minutes {
-        FIVE_HOURS => "5h".to_string(),
-        WEEK => "wk".to_string(),
-        m => format!("{m}m"),
+        Some(FIVE_HOURS) => "5h".to_string(),
+        Some(WEEK) => "wk".to_string(),
+        Some(m) => format!("{m}m"),
+        None => slot.to_string(),
     }
 }
 
-/// The header pieces, one per window, each with a flag for a reached limit. `full` adds the reset times.
-/// The reset clock uses the wall-clock offset of `generated` (the metrics time), so no process starts.
+/// The header pieces, one per window, each with a flag for a reached limit. `full` adds the reset times. A stale
+/// window shows `0%` and no reset time. The reset clock uses the wall-clock offset of `generated` (the metrics time),
+/// so no process starts.
 pub fn segments(r: &RateLimits, generated: &str, full: bool) -> Vec<(String, bool)> {
     let mut out = Vec::new();
-    for w in [&r.primary, &r.secondary].into_iter().flatten() {
-        let mut text = format!("{} {:.0}%", label(w.window_minutes), w.used_percent);
-        if full {
+    for (slot, w) in [("primary", &r.primary), ("secondary", &r.secondary)] {
+        let Some(w) = w else { continue };
+        let mut text = format!("{} {:.0}%", label(w.window_minutes, slot), w.used_percent);
+        if full && !w.stale {
             if let Some(t) = w.resets_at {
                 text.push_str(&format!(" resets {}", reset_text(t, generated, w.window_minutes)));
             }
         }
-        let reached = r.reached.is_some();
-        out.push((text, reached));
+        out.push((text, r.reached.is_some()));
     }
     out
 }
 
-/// A short reset time: `HH:MM` for the 5h window, `Mon DD` for longer ones.
-fn reset_text(t: i64, generated: &str, minutes: u64) -> String {
-    if minutes < 24 * 60 {
+/// A short reset time: `HH:MM` for a window under a day, `Mon DD` for longer ones and for unknown lengths.
+fn reset_text(t: i64, generated: &str, minutes: Option<u64>) -> String {
+    if minutes.is_some_and(|m| m < 24 * 60) {
         crate::data::clock_at(generated, t).map_or("--:--".to_string(), |c| c[..5].to_string())
     } else {
         let iso = crate::data::iso_utc(t);
@@ -105,13 +127,17 @@ fn reset_text(t: i64, generated: &str, minutes: u64) -> String {
     }
 }
 
-/// `loopview --json` form of one source's snapshot. Keys match the Codex payload names.
+/// `loopview --json` form of one source's snapshot. Keys match the Codex payload names, plus `stale` per window.
 pub fn json_value(r: &RateLimits) -> Value {
     let win = |w: &Option<Window>| {
-        w.as_ref().map_or(
-            Value::Null,
-            |w| json!({"used_percent": w.used_percent, "window_minutes": w.window_minutes, "resets_at": w.resets_at}),
-        )
+        w.as_ref().map_or(Value::Null, |w| {
+            json!({
+                "used_percent": w.used_percent,
+                "window_minutes": w.window_minutes,
+                "resets_at": w.resets_at,
+                "stale": w.stale,
+            })
+        })
     };
     json!({
         "time": r.time,
@@ -126,6 +152,7 @@ pub fn json_value(r: &RateLimits) -> Value {
 mod tests {
     use super::*;
 
+    /// Invented payload: a 5h primary window with a fixed reset, and a weekly secondary with a relative reset.
     fn payload(reached: Value) -> Value {
         json!({
             "plan_type": "plus",
@@ -159,9 +186,9 @@ mod tests {
 
     #[test]
     fn labels_and_segments() {
-        assert_eq!(label(FIVE_HOURS), "5h");
-        assert_eq!(label(WEEK), "wk");
-        assert_eq!(label(60), "60m");
+        assert_eq!(label(Some(FIVE_HOURS), "primary"), "5h");
+        assert_eq!(label(Some(WEEK), "secondary"), "wk");
+        assert_eq!(label(Some(60), "primary"), "60m");
         let r = from_payload(&payload(Value::Null), 1_764_850_000).expect("snapshot");
         let short = segments(&r, "2026-12-04T14:00:00Z", false);
         assert_eq!(short, vec![("5h 42%".to_string(), false), ("wk 13%".to_string(), false)]);
@@ -170,14 +197,51 @@ mod tests {
         assert_eq!(full[1].0, "wk 13% resets Dec 04");
     }
 
+    /// A null window length keeps the window and labels it by its slot.
+    #[test]
+    fn null_window_length_is_kept_and_labelled_by_slot() {
+        let v = json!({
+            "primary": {"used_percent": 7.0, "window_minutes": null, "resets_at": 2_000},
+            "secondary": {"used_percent": 9.0, "window_minutes": null, "resets_at": 2_000},
+        });
+        let r = from_payload(&v, 1).expect("snapshot");
+        assert_eq!(r.primary.as_ref().and_then(|w| w.window_minutes), None);
+        let segs = segments(&r, "2026-12-04T14:00:00Z", false);
+        assert_eq!(segs[0].0, "primary 7%");
+        assert_eq!(segs[1].0, "secondary 9%");
+    }
+
+    /// A window whose reset is at or before the fixed `now` reads 0% and is stale. A later reset is kept.
+    #[test]
+    fn window_past_its_reset_is_stale_at_fixed_now() {
+        let now = 1_764_900_000;
+        let v = json!({
+            "primary": {"used_percent": 42.0, "window_minutes": 300, "resets_at": now - 1},
+            "secondary": {"used_percent": 13.0, "window_minutes": 10080, "resets_at": now + 1},
+        });
+        let r = from_payload(&v, 1).expect("snapshot").at(now);
+        let p = r.primary.as_ref().expect("primary kept");
+        assert!(p.stale);
+        assert_eq!(p.used_percent, 0.0);
+        let s = r.secondary.as_ref().expect("secondary kept");
+        assert!(!s.stale);
+        assert_eq!(s.used_percent, 13.0);
+        let segs = segments(&r, "2026-12-04T14:00:00Z", true);
+        assert_eq!(segs[0].0, "5h 0%", "stale window shows no reset time");
+        assert!(segs[1].0.starts_with("wk 13% resets"));
+        assert_eq!(json_value(&r)["primary"]["stale"], json!(true));
+        assert_eq!(json_value(&r)["secondary"]["stale"], json!(false));
+    }
+
     #[test]
     fn demo_block_is_per_source_and_null_stays_out() {
         let root = json!({"rate_limits": {
-            "codex": {"time": 500, "primary": {"used_percent": 1.0, "window_minutes": 300, "resets_at": 600}},
+            "codex": {"age_s": 100, "primary": {"used_percent": 1.0, "window_minutes": 300, "resets_in_seconds": 600}},
             "claude": null
         }});
-        let m = demo(&root);
+        let m = demo(&root, 1_000);
         assert_eq!(m.keys().collect::<Vec<_>>(), vec!["codex"]);
-        assert_eq!(m["codex"].time, 500);
+        assert_eq!(m["codex"].time, 900);
+        assert_eq!(m["codex"].primary.as_ref().and_then(|w| w.resets_at), Some(1_500));
     }
 }

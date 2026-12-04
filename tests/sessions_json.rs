@@ -205,3 +205,20 @@ fn empty_session_prefix_exits_one() {
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
 }
+
+/// Codex limits from an invented token_count fixture: both windows reach `rate_limits.codex` (the newest record
+/// wins), and `rate_limits.claude` is null because Claude transcripts carry no limits.
+#[test]
+fn codex_fixture_gives_both_windows_and_claude_is_null() {
+    let doc = json_out(&["--json", "--codex", "tests/fixtures/codex_limits"]);
+    let c = &doc["rate_limits"]["codex"];
+    assert_eq!(c["time"], serde_json::json!(1_893_578_400));
+    assert_eq!(c["primary"]["used_percent"], serde_json::json!(42.0));
+    assert_eq!(c["primary"]["window_minutes"], serde_json::json!(300));
+    assert_eq!(c["primary"]["resets_at"], serde_json::json!(1_893_585_600));
+    assert_eq!(c["primary"]["stale"], serde_json::json!(false));
+    assert_eq!(c["secondary"]["used_percent"], serde_json::json!(13.0));
+    assert_eq!(c["secondary"]["window_minutes"], serde_json::json!(10080));
+    assert_eq!(c["secondary"]["resets_at"], serde_json::json!(1_894_190_400));
+    assert!(doc["rate_limits"]["claude"].is_null());
+}

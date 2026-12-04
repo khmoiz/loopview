@@ -162,14 +162,14 @@
             "string",
             "null"
           ],
-          "description": "Null until repo detection lands."
+          "description": "Repo name: the main worktree folder, from the cwd git files. Null outside git."
         },
         "branch": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Null until branch detection lands."
+          "description": "Branch, or the short sha when HEAD is detached. Null outside git."
         },
         "requests": {
           "type": [
@@ -283,16 +283,20 @@
           "required": [
             "used_percent",
             "window_minutes",
-            "resets_at"
+            "resets_at",
+            "stale"
           ],
           "properties": {
             "used_percent": {
               "type": "number",
-              "description": "Share of the window used, 0 to 100."
+              "description": "Share of the window used. Codex may report more than 100. 0 when stale."
             },
             "window_minutes": {
-              "type": "integer",
-              "description": "Window length: 300 is the 5h window, 10080 is the weekly window."
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Window length: 300 is the 5h window, 10080 is the weekly window. Null when the source sends none; the header then labels the window primary or secondary."
             },
             "resets_at": {
               "type": [
@@ -300,6 +304,10 @@
                 "null"
               ],
               "description": "Epoch seconds when the window resets."
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "True when resets_at is at or before the time of the view. The window has reset: used_percent is 0."
             }
           }
         }

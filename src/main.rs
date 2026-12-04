@@ -231,7 +231,7 @@ fn view(cli: &Cli) -> ExitCode {
         // Fixed times and health from the file, so the demo screens stay the same.
         metrics.sessions = claude::demo_sessions(DEMO_SESSIONS);
         metrics.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
-        metrics.rate_limits = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v)).unwrap_or_default();
+        metrics.rate_limits = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v, now)).unwrap_or_default();
     } else {
         metrics.rate_limits = ingest.as_ref().map(|i| i.rate_limits.clone()).unwrap_or_default();
         metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();

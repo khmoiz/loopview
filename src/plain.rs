@@ -31,9 +31,11 @@ pub fn json(app: &App, sessions: Option<&[Session]>, session: Option<&str>) -> R
     let mut doc = serde_json::Map::new();
     doc.insert("schema_version".into(), json!(SCHEMA_VERSION));
     // Per source: the newest Codex limit snapshot, or null when the source has none.
+    // Windows whose reset has passed read 0 and `stale: true`, as the header shows them.
+    let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
     let rates: BTreeMap<&str, Value> = ["claude", codex::SOURCE]
         .into_iter()
-        .map(|k| (k, app.metrics.rate_limits.get(k).map_or(Value::Null, ratelimit::json_value)))
+        .map(|k| (k, app.metrics.rate_limits.get(k).map_or(Value::Null, |r| ratelimit::json_value(&r.at(rate_now)))))
         .collect();
     doc.insert("rate_limits".into(), json!(rates));
     if let Some(Value::Object(flow)) = flow_json(app) {

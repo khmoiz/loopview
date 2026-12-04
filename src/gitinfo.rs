@@ -1,7 +1,9 @@
 //! Repo and branch of a session, read from the project folder's git files. Read only.
 //! No `git` process starts: the functions read `.git/HEAD` and a worktree's `gitdir` file as text.
+//! Only those files are read, at most 4 KiB each. A `gitdir` path is taken as written; nothing else under it is read.
 use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::claude::Session;
@@ -49,20 +51,30 @@ pub fn fill(sessions: &mut [Session]) {
 }
 
 fn folder_name(dir: &Path) -> Option<String> {
-    dir.file_name()?.to_str().map(str::to_string)
+    let name: String = dir.file_name()?.to_str()?.chars().filter(|c| !c.is_control()).collect();
+    Some(name)
 }
 
 /// The git dir named by a `.git` file. A relative path is taken from the folder that holds the file.
 fn gitdir_file(base: &Path, dotgit: &Path) -> Option<PathBuf> {
-    let text = std::fs::read_to_string(dotgit).ok()?;
+    let text = read_small(dotgit)?;
     let path = text.lines().next()?.strip_prefix("gitdir:")?.trim();
     let p = PathBuf::from(path);
     Some(if p.is_relative() { base.join(p) } else { p })
 }
 
+/// At most 4 KiB of a file, as text. None when it cannot be read.
+fn read_small(p: &Path) -> Option<String> {
+    let mut buf = String::new();
+    std::fs::File::open(p).ok()?.take(4096).read_to_string(&mut buf).ok()?;
+    Some(buf)
+}
+
 /// `ref: refs/heads/<branch>` gives the branch. A bare sha (detached HEAD) gives its first 7 characters.
 fn head(git_dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let text = read_small(&git_dir.join("HEAD"))?;
+    // Control characters never reach the screen or the JSON.
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
     let line = text.trim();
     if let Some(r) = line.strip_prefix("ref:") {
         let r = r.trim();

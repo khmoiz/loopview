@@ -164,11 +164,15 @@ fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
 /// The header's limit segment for the first source with a snapshot: `· 5h 42% resets 15:40 · wk 13% resets Dec 04`.
 /// It tries the long form, then the short one (no reset times). Empty when neither fits in `room` columns, or when
 /// there is no snapshot. A reached limit is drawn in the error colour.
+/// Narrowest width that shows the Sessions Branch column.
+const BRANCH_MIN_WIDTH: usize = 120;
+
 fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
-    let Some(r) = app.metrics.rate_limits.values().next() else { return Vec::new() };
+    let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
+    let Some(r) = app.metrics.rate_limits.values().next().map(|r| r.at(rate_now)) else { return Vec::new() };
     let generated = &app.metrics.generated;
     for full in [true, false] {
-        let segs = crate::ratelimit::segments(r, generated, full);
+        let segs = crate::ratelimit::segments(&r, generated, full);
         if segs.is_empty() {
             continue;
         }
@@ -1591,8 +1595,8 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     // The headers name the columns, so the title shows only the active sort.
     let body = section(f, area, &format!("Agent sessions (sort: {})", app.session_sort.label()), t);
-    // The Branch column shows only in the wide band. Its 20 columns and gap come out of the tools column.
-    let wide = band_of(body.width as usize) == Band::Wide;
+    // The Branch column shows from 120 columns up. Its 20 columns and gap come out of the tools column.
+    let wide = body.width as usize >= BRANCH_MIN_WIDTH;
     let branch_w = if wide { 21 } else { 0 };
     // The seven fixed columns (57) and their seven gaps take the rest of the row; the tools column gets what is left.
     let tools_w = (body.width as usize).saturating_sub(57 + 7 + branch_w).max(8);
@@ -3383,7 +3387,7 @@ mod render_tests {
     fn demo_with_limits(reached: bool) -> App {
         let mut metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
         let root: serde_json::Value = serde_json::from_str(include_str!("../demo/sessions.json")).expect("demo json");
-        metrics.rate_limits = crate::ratelimit::demo(&root);
+        metrics.rate_limits = crate::ratelimit::demo(&root, 1_800_000_000);
         if reached {
             for r in metrics.rate_limits.values_mut() {
                 r.reached = Some("primary".into());
@@ -3430,8 +3434,12 @@ mod render_tests {
 
     #[test]
     fn sessions_branch_column_only_in_wide_band() {
-        let (narrow, _) = rows_of(demo_with_limits(false), Page::Sessions, 120, 34, false);
-        assert!(!narrow.iter().any(|r| r.contains("Branch")), "Branch shown at 120 columns");
+        let (narrow, _) = rows_of(demo_with_limits(false), Page::Sessions, 80, 24, false);
+        assert!(!narrow.iter().any(|r| r.contains("Branch")), "Branch shown at 80 columns");
+        let (mid, _) = rows_of(demo_with_limits(false), Page::Sessions, 119, 40, false);
+        assert!(!mid.iter().any(|r| r.contains("Branch")), "Branch shown at 119 columns");
+        let (line, _) = rows_of(demo_with_limits(false), Page::Sessions, 130, 40, false);
+        assert!(line.iter().any(|r| r.contains("Branch")), "Branch missing at 130 columns");
         let (wide, _) = rows_of(demo_with_limits(false), Page::Sessions, 160, 40, false);
         assert!(wide.iter().any(|r| r.contains("Branch")), "Branch missing at 160 columns");
         assert!(wide.iter().any(|r| r.contains("feat/rate-headroom")), "demo branch missing");
