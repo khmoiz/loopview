@@ -524,27 +524,84 @@ fn emit_subtree<'a>(
     }
 }
 
-/// The number of sessions in `list` below `id` at any depth (children, grandchildren, ...).
-/// A parent cycle ends at the list length, so it cannot hang; `id` never counts itself.
-pub fn descendant_count(list: &[Session], id: &str) -> usize {
-    let parent_of: HashMap<&str, &str> =
-        list.iter().filter_map(|s| Some((s.id.as_str(), s.parent_id.as_deref()?))).collect();
-    list.iter()
-        .filter(|s| {
-            if s.id == id {
-                return false;
+/// Everything a Sessions frame needs about the tree, built in one pass over the list (no walk per row).
+pub struct Tree<'a> {
+    /// Depth-first rows, as `nest` returns them.
+    pub rows: Vec<(&'a Session, bool)>,
+    /// The depth of each row: 0 at top level, 1 for a direct child, and so on.
+    pub depth: Vec<usize>,
+    /// The descendant count of each session id (see `descendant_counts`).
+    pub counts: HashMap<&'a str, usize>,
+}
+
+/// Builds the rows, their depths and the descendant counts for `list`. Each step is linear in the list size.
+pub fn tree<'a>(list: &[&'a Session]) -> Tree<'a> {
+    let rows = nest(list);
+    // A child's depth is its parent's depth + 1 (1 when the parent is not shown yet, which only a cycle causes).
+    let mut depth = Vec::with_capacity(rows.len());
+    let mut seen: HashMap<&str, usize> = HashMap::with_capacity(rows.len());
+    for &(s, child) in &rows {
+        let d = if child { s.parent_id.as_deref().and_then(|p| seen.get(p)).map_or(1, |d| d + 1) } else { 0 };
+        seen.entry(s.id.as_str()).or_insert(d);
+        depth.push(d);
+    }
+    Tree { rows, depth, counts: descendant_counts(list) }
+}
+
+/// The number of sessions below each id, at any depth (children, grandchildren, ...), in one linear pass.
+///
+/// The children-of map comes from `list` once; a post-order walk with a visited set then adds each node's subtree
+/// size to its parent. A node is visited once, so a parent cycle terminates. A cycle member counts only the nodes
+/// its walk reaches (a 2-node cycle `a <-> b` gives `a` 1 and `b` 0), and no count reaches the list length.
+/// A duplicate id keeps the count of its first occurrence.
+pub fn descendant_counts<'a>(list: &[&'a Session]) -> HashMap<&'a str, usize> {
+    let n = list.len();
+    // The first occurrence of each id is the node that takes its children (as in `nest`).
+    let mut first: HashMap<&str, usize> = HashMap::with_capacity(n);
+    for (i, s) in list.iter().enumerate() {
+        first.entry(s.id.as_str()).or_insert(i);
+    }
+    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut has_parent = vec![false; n];
+    for (i, s) in list.iter().enumerate() {
+        if let Some(&j) = s.parent_id.as_deref().filter(|p| *p != s.id).and_then(|p| first.get(p)) {
+            kids[j].push(i);
+            has_parent[i] = true;
+        }
+    }
+    let mut size = vec![1usize; n];
+    let mut visited = vec![false; n];
+    // (node, the node that walked into it, true when the node is finished and its size goes to that node).
+    let mut stack: Vec<(usize, Option<usize>, bool)> = Vec::new();
+    // Roots first, then every node a parent cycle kept out of them.
+    for root in (0..n).filter(|&i| !has_parent[i]).chain(0..n) {
+        stack.push((root, None, false));
+        while let Some((i, from, finished)) = stack.pop() {
+            if finished {
+                if let Some(p) = from {
+                    size[p] += size[i];
+                }
+                continue;
             }
-            let mut cur = s.parent_id.as_deref();
-            for _ in 0..list.len() {
-                match cur {
-                    None => return false,
-                    Some(p) if p == id => return true,
-                    Some(p) => cur = parent_of.get(p).copied(),
+            if visited[i] {
+                continue;
+            }
+            visited[i] = true;
+            stack.push((i, from, true));
+            for &k in &kids[i] {
+                if !visited[k] {
+                    stack.push((k, Some(i), false));
                 }
             }
-            false
-        })
-        .count()
+        }
+    }
+    let mut counts = HashMap::with_capacity(first.len());
+    for (i, s) in list.iter().enumerate() {
+        if first.get(s.id.as_str()) == Some(&i) {
+            counts.insert(s.id.as_str(), size[i] - 1);
+        }
+    }
+    counts
 }
 
 /// Reads one transcript. Returns the count of malformed lines.

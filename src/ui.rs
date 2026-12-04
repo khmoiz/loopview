@@ -1675,22 +1675,15 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     let right: &[usize] = &right_vec;
     let ids = crate::cardlink::known_ids(app);
-    let tree = crate::claude::nest(&app.visible_sessions());
-    // nest emits each parent before its children, so a child's depth is its parent's depth + 1 (1 when the
-    // parent is not shown yet, which only a parent cycle causes).
-    let mut depths: Vec<usize> = Vec::with_capacity(tree.len());
-    let mut seen_depth: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for &(s, child) in &tree {
-        let d = if child { s.parent_id.as_deref().and_then(|p| seen_depth.get(p)).map_or(1, |d| d + 1) } else { 0 };
-        seen_depth.entry(s.id.as_str()).or_insert(d);
-        depths.push(d);
-    }
+    // Rows, depths and descendant counts are built once per frame: no walk of the list per row.
+    let tree = crate::claude::tree(&app.visible_sessions());
     let rows = tree
+        .rows
         .iter()
         .enumerate()
         .map(|(i, &(s, child))| {
             // `├` while a later child of the same parent follows in this subtree, `└` on the last one.
-            let last = !tree[i + 1..].iter().take_while(|n| n.1).any(|n| n.0.parent_id == s.parent_id);
+            let last = !tree.rows[i + 1..].iter().take_while(|n| n.1).any(|n| n.0.parent_id == s.parent_id);
             let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
             let tools = tools
@@ -1699,7 +1692,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .collect::<Vec<_>>();
             let shown = whole_entries(&tools, tools_w);
             let mut cells: Vec<String> =
-                vec![session_cell(s, child.then_some(last), depths[i], &m.sessions, session_w)];
+                vec![session_cell(s, child.then_some(last), tree.depth[i], &tree.counts, session_w)];
             if wide {
                 cells.push(clip(s.branch.as_deref().unwrap_or("-"), 20));
             }
@@ -1768,32 +1761,33 @@ fn ctx_age(s: &crate::claude::Session, app: &App) -> Option<i64> {
     s.context_time.map(|c| now - c).filter(|a| *a > CTX_OLD_SECS)
 }
 
-/// The Session cell: a child is indented under its parent, a parent shows its descendant count.
-/// `child` is Some(is last child) for a child row; `depth` is its level (1 = direct child), each level below the
-/// first adds 2 columns of indent before the glyph. The cell never runs past `w` chars, so it cannot touch Model,
-/// and the id gives up chars before the glyph does.
+/// The Session cell: a child is indented under its parent, and every row with descendants shows `+N` (children,
+/// grandchildren, ...). `child` is Some(is last child) for a child row; `depth` is its level (1 = direct child), and
+/// each level below the first adds 2 columns of indent before the glyph. The cell never runs past `w` chars, so it
+/// cannot touch Model; the id gives up chars before the glyph and the count do.
 fn session_cell(
     s: &crate::claude::Session,
     child: Option<bool>,
     depth: usize,
-    all: &[crate::claude::Session],
+    counts: &std::collections::HashMap<&str, usize>,
     w: usize,
 ) -> String {
-    if let Some(last) = child {
-        let indent = (2 * depth.saturating_sub(1)).min(w.saturating_sub(2));
-        let id = s.id.strip_prefix("agent-").unwrap_or(&s.id);
-        let id: String = id.chars().take(w.saturating_sub(indent + 2).min(8)).collect();
-        return format!("{}{} {id}", " ".repeat(indent), if last { '└' } else { '├' });
-    }
-    match crate::claude::descendant_count(all, &s.id) {
-        0 => s.id.chars().take(8).collect(),
-        n => {
-            // The id gives up chars so the count always shows whole.
-            let count = format!(" +{n}");
-            let id: String = s.id.chars().take(w.saturating_sub(count.len()).min(8)).collect();
-            format!("{id}{count}")
+    let n = counts.get(s.id.as_str()).copied().unwrap_or(0);
+    let count = if n > 0 { format!(" +{n}") } else { String::new() };
+    let (prefix, id) = match child {
+        Some(last) => {
+            let indent = (2 * depth.saturating_sub(1)).min(w.saturating_sub(2));
+            let glyph = if last { '└' } else { '├' };
+            let id = s.id.strip_prefix("agent-").unwrap_or(&s.id);
+            (format!("{}{glyph} ", " ".repeat(indent)), id)
         }
-    }
+        None => (String::new(), s.id.as_str()),
+    };
+    // The prefix and count keep their place; the id gives up chars first.
+    let room = w.saturating_sub(prefix.chars().count() + count.len());
+    let id: String = id.chars().take(room.min(8)).collect();
+    let cell = format!("{prefix}{id}{count}");
+    cell.chars().take(w).collect()
 }
 
 fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
@@ -3583,6 +3577,35 @@ mod render_tests {
         assert!(head.contains("claude 5h 30%"), "newer source missing: {head:?}");
         assert!(!head.contains("codex"), "older source kept: {head:?}");
         assert!(head.chars().count() <= 85, "header wider than 85: {head:?}");
+    }
+
+    /// The Codex tree fixture: the middle session is a child with a child, so its row shows `+1`, and the root `+2`.
+    /// The leaf shows no count. Old code gave child rows no count.
+    #[test]
+    fn child_row_with_children_shows_plus_n_at_120x34() {
+        let mut app = demo_with_limits(false);
+        app.metrics.sessions = crate::codex::read_dir(std::path::Path::new("tests/fixtures/codex_tree")).sessions;
+        let (rows, _) = rows_of(app, Page::Sessions, 120, 34, false);
+        let row =
+            |id: &str| rows.iter().find(|r| r.contains(id)).unwrap_or_else(|| panic!("no row for {id}: {rows:?}"));
+        assert!(row("c0tree01").contains(" +2"), "root: {:?}", row("c0tree01"));
+        let middle = rows.iter().find(|r| r.contains('└') && r.contains(" +1")).expect("child row with +1");
+        assert!(!middle.contains("c0tree03"), "{middle:?}");
+    }
+
+    /// The Session cell never runs past its width, even at 1 or 2 columns, with or without a count.
+    #[test]
+    fn session_cell_stays_within_its_width() {
+        let child = crate::claude::Session { id: "agent-c0000001".into(), ..Default::default() };
+        let parent = crate::claude::Session { id: "p0000001".into(), ..Default::default() };
+        let counts = std::collections::HashMap::from([("p0000001", 12usize)]);
+        for w in 0..=12 {
+            let c = session_cell(&child, Some(true), 3, &counts, w);
+            assert!(c.chars().count() <= w, "child w={w}: {c:?}");
+            let p = session_cell(&parent, None, 0, &counts, w);
+            assert!(p.chars().count() <= w, "parent w={w}: {p:?}");
+        }
+        assert_eq!(session_cell(&parent, None, 0, &counts, 1), " ", "w=1 keeps the space, no glyph past it");
     }
 
     /// The Ctx column shows from 120 columns with the statusline percent, and not below.
