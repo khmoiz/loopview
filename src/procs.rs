@@ -92,9 +92,9 @@ pub fn cwds(pids: &[u32]) -> HashMap<u32, String> {
     }
 }
 
-/// The pids of agent processes.
+/// The pids of agent processes: Claude Code and Codex CLI.
 pub fn agent_pids(procs: &[Proc]) -> Vec<u32> {
-    procs.iter().filter(|p| p.name == "claude").map(|p| p.pid).collect()
+    procs.iter().filter(|p| p.name == "claude" || p.name == "codex").map(|p| p.pid).collect()
 }
 
 /// Sets `health` on each session: `no data` when `procs` is None, None (`-`) when not recent.
@@ -173,7 +173,7 @@ mod tests {
         let now = 10_000;
         let sess = |cwd: &str, t: i64| Session { cwd: Some(cwd.into()), last_record: Some(t), ..Default::default() };
         let mut s = vec![sess("/w/a", now - 60), sess("/w/b", now - 60), sess("/w/c", now + 500)];
-        let procs = parse_ps("7 1 0.0 10 1:00 claude\n8 1 0.0 10 1:00 claude\n9 1 0.0 10 1:00 zsh");
+        let procs = parse_ps("7 1 0.0 10 1:00 claude\n8 1 0.0 10 1:00 codex\n9 1 0.0 10 1:00 zsh");
         let cwds = parse_lsof("p7\nfcwd\nn/w/a\np8\nfcwd\nn/w/c\np9\nn/w/b\n");
         assert_eq!(cwds.len(), 3);
         set_health(&mut s, Some(&procs), &cwds, now);
