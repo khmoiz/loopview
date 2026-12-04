@@ -110,3 +110,47 @@ fn linked_subagents_folder_and_files_are_not_read() {
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!((i.files, i.sessions.len()), (0, 0), "{:?}", i.sessions.iter().map(|s| &s.id).collect::<Vec<_>>());
 }
+
+fn sess(id: &str, parent: Option<&str>) -> Session {
+    Session { id: id.to_string(), parent_id: parent.map(str::to_string), ..Session::default() }
+}
+
+/// Three levels plus an orphan child (its parent is not in the list). Order is today's order.
+/// Today a grandchild (level 3 under a child) is not listed at all; this pins that, and is a follow-up.
+#[test]
+fn nest_keeps_order_for_three_levels_and_an_orphan() {
+    let list = [
+        sess("top", None),
+        sess("orphan", Some("gone")),
+        sess("kid", Some("top")),
+        sess("grandkid", Some("kid")),
+        sess("kid2", Some("top")),
+        sess("other", None),
+    ];
+    let refs: Vec<&Session> = list.iter().collect();
+    let got: Vec<(&str, bool)> = claude::nest(&refs).into_iter().map(|(s, c)| (s.id.as_str(), c)).collect();
+    assert_eq!(got, [("top", false), ("kid", true), ("kid2", true), ("orphan", false), ("other", false)]);
+}
+
+/// 11,000 invented sessions: a tenth are children of an earlier session, the rest top level.
+/// Budget: 10 ms in a release build, 200 ms in a debug test build.
+#[test]
+fn nest_11000_sessions_is_within_budget() {
+    let list: Vec<Session> = (0..11_000)
+        .map(|i| {
+            let parent = if i % 10 == 9 { Some(format!("s{}", i / 2)) } else { None };
+            Session { id: format!("s{i}"), parent_id: parent, ..Session::default() }
+        })
+        .collect();
+    let refs: Vec<&Session> = list.iter().collect();
+    let budget_ms = if cfg!(debug_assertions) { 200 } else { 10 };
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..5 {
+        let t = std::time::Instant::now();
+        let n = claude::nest(&refs);
+        best = best.min(t.elapsed());
+        assert!(n.len() >= 10_000);
+    }
+    eprintln!("nest 11000: best {:?} (budget {budget_ms} ms, debug={})", best, cfg!(debug_assertions));
+    assert!(best.as_millis() < budget_ms, "nest took {best:?}");
+}

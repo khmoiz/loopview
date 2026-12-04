@@ -286,10 +286,17 @@ pub fn read_dir(dir: &Path) -> Ingest {
 pub fn nest<'a>(list: &[&'a Session]) -> Vec<(&'a Session, bool)> {
     let ids: HashSet<&str> = list.iter().map(|s| s.id.as_str()).collect();
     let is_child = |s: &Session| s.parent_id.as_deref().is_some_and(|p| p != s.id && ids.contains(p));
+    // Parent id -> children, in list order: one pass instead of a scan of the list per parent.
+    let mut kids: HashMap<&str, Vec<&'a Session>> = HashMap::new();
+    for c in list.iter().filter(|c| is_child(c)) {
+        kids.entry(c.parent_id.as_deref().unwrap_or_default()).or_default().push(*c);
+    }
     let mut out = Vec::with_capacity(list.len());
     for s in list.iter().filter(|s| !is_child(s)) {
         out.push((*s, false));
-        out.extend(list.iter().filter(|c| is_child(c) && c.parent_id.as_deref() == Some(&s.id)).map(|c| (*c, true)));
+        if let Some(cs) = kids.get(s.id.as_str()) {
+            out.extend(cs.iter().map(|c| (*c, true)));
+        }
     }
     out
 }
