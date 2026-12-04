@@ -315,7 +315,7 @@ pub struct Metrics {
     pub models: Vec<ModelRow>,
     /// Time to complete (metrics.py `durations`). None for files written before the section existed.
     pub durations: Option<Durations>,
-    /// Claude Code sessions from `--claude-code`. Empty without the flag.
+    /// Agent sessions from `--claude-code` and `--codex`. Empty without them.
     pub sessions: Vec<crate::claude::Session>,
 }
 

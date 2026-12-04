@@ -9,9 +9,9 @@ use loopview::actions;
 use loopview::app::{self, App};
 use loopview::banner;
 use loopview::check;
-use loopview::claude;
 use loopview::procs;
 use loopview::theme::Theme;
+use loopview::{claude, codex};
 use loopview::{data, plain, ui};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
@@ -58,6 +58,9 @@ struct Cli {
     /// Read Claude Code transcripts in DIR (default ~/.claude/projects). Alone: no metrics file. --file wins.
     #[arg(long, value_name = "DIR", num_args = 0..=1, conflicts_with = "demo")]
     claude_code: Option<Option<PathBuf>>,
+    /// Read Codex CLI transcripts in DIR (default ~/.codex/sessions). Alone: no metrics file. --file wins.
+    #[arg(long, value_name = "DIR", num_args = 0..=1, conflicts_with = "demo")]
+    codex: Option<Option<PathBuf>>,
 }
 
 /// The demo files. Their `generated` time is a placeholder that the write replaces with the current time.
@@ -171,16 +174,29 @@ fn view(cli: &Cli) -> ExitCode {
         eprintln!("loopview: --board takes letters, digits, '-' and '_' only: {}", cli.board);
         return ExitCode::from(2);
     }
-    let ingest = cli.claude_code.as_ref().map(|d| claude::read_dir(&d.clone().unwrap_or_else(claude::default_dir)));
+    let sources = [
+        (
+            "claude-code",
+            cli.claude_code.as_ref().map(|d| claude::read_dir(&d.clone().unwrap_or_else(claude::default_dir))),
+        ),
+        ("codex", cli.codex.as_ref().map(|d| codex::read_dir(&d.clone().unwrap_or_else(codex::default_dir)))),
+    ];
+    let ingest = sources.iter().any(|(_, i)| i.is_some()).then(|| {
+        let mut all: Vec<_> = sources.iter().flat_map(|(_, i)| i.iter().flat_map(|i| i.sessions.clone())).collect();
+        all.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+        claude::Ingest { sessions: all, ..Default::default() }
+    });
     let ingest_only = ingest.is_some() && cli.file.is_none();
     if cli.check {
         if let Some(i) = &ingest {
-            println!(
-                "claude-code: {} files, {} sessions, {} malformed lines skipped",
-                i.files,
-                i.sessions.len(),
-                i.malformed
-            );
+            for (name, i) in sources.iter().filter_map(|(n, i)| Some((n, i.as_ref()?))) {
+                println!(
+                    "{name}: {} files, {} sessions, {} malformed lines skipped",
+                    i.files,
+                    i.sessions.len(),
+                    i.malformed
+                );
+            }
             let mut sessions = i.sessions.clone();
             set_health(&mut sessions, now_epoch());
             for s in &sessions {

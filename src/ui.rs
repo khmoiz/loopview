@@ -1471,7 +1471,7 @@ fn session_peaks(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             row_right(cells, &[1, 2, 3, 4])
         })
         .collect();
-    let body = section(f, area, "Peak prompt tokens per model (Claude Code transcripts)", t);
+    let body = section(f, area, "Peak prompt tokens per model (agent transcripts)", t);
     let widths = vec![
         Constraint::Min(18),
         Constraint::Length(9),
@@ -1548,7 +1548,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     table_right(f, body, &head, rows, widths, Some(app.selected()), t, &[2, 3]);
 }
 
-/// Claude Code sessions: counts and tool names only, never prompt, code or error text.
+/// Agent sessions: counts and tool names only, never prompt, code or error text.
 fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let m = &app.metrics;
     if let Some(s) = app.open_session() {
@@ -1557,7 +1557,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if m.sessions.is_empty() {
         return no_data(f, area, "No data. Run with --claude-code [DIR].", t);
     }
-    let body = section(f, area, "Claude Code sessions (turns, tool calls, tool errors, peak prompt)", t);
+    let body = section(f, area, "Agent sessions (turns, tool calls, tool errors, peak prompt)", t);
     // The seven fixed columns (57) and their seven gaps take the rest of the row; the tools column gets what is left.
     let tools_w = (body.width as usize).saturating_sub(57 + 7).max(8);
     let rows = m
