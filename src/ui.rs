@@ -1530,7 +1530,12 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
                     clip(short_claude(r.model.as_deref()), 13),
                     count(Some(r.prompt)),
                     count(Some(r.output)),
-                    if r.error { "err" } else { "-" }.to_string(),
+                    match (r.repeat, r.error) {
+                        (true, _) => "rep",
+                        (_, true) => "err",
+                        _ => "-",
+                    }
+                    .to_string(),
                     if tools.is_empty() { "-".to_string() } else { clip(&tools, tools_w) },
                 ],
                 &[2, 3],
@@ -1573,7 +1578,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .map(|(n, c)| format!("{} {c}", clip(n, tools_w.saturating_sub(c.to_string().len() + 2))))
                 .collect::<Vec<_>>();
             let shown = whole_entries(&tools, tools_w);
-            row_right(
+            let row = row_right(
                 vec![
                     s.id.chars().take(8).collect(),
                     clip(short_claude(s.model.as_deref()), 15),
@@ -1585,7 +1590,13 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                     clip(&shown, tools_w),
                 ],
                 &[2, 3, 4, 5],
-            )
+            );
+            // A looping session is the one to stop or nudge: the whole row takes the error colour.
+            if s.health == Some("looping") {
+                row.style(t.state(State::Red))
+            } else {
+                row
+            }
         })
         .collect();
     let widths = vec![
@@ -3276,7 +3287,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "Tab / Shift-Tab    next or previous page",
         "1 to 9, 0          jump to a page",
         "S                  Sessions (with --claude-code)",
-        "Health  alive · stalled >10m · gone no agent · - old",
+        "Health  looping · alive · stalled >10m · gone · - old",
         "Up / Down, j / k   move the selection",
         "Enter              open the selected row",
         "Backspace          clear filter, else go back",

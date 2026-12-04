@@ -35,8 +35,8 @@
         },
         "health": {
           "type": ["string", "null"],
-          "enum": ["alive", "stalled", "gone", "no data", null],
-          "description": "alive, stalled or gone from the live agent processes. no data: no process data. null: no recent record."
+          "enum": ["looping", "alive", "stalled", "gone", "no data", null],
+          "description": "looping: a record in the last 2 h and the transcript ends with one tool failing 3 times or more in a row; it wins over the rest. alive, stalled or gone from the live agent processes. no data: no process data. null: no recent record."
         },
         "top_tools": {
           "type": "array",
