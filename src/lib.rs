@@ -9,6 +9,7 @@ pub mod codex;
 pub mod data;
 pub mod gitinfo;
 pub mod hooks;
+mod lax;
 pub mod mcp;
 pub mod plain;
 pub mod procs;

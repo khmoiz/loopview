@@ -4,9 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use std::borrow::Cow;
+
+use serde::Deserialize;
 use serde_json::Value;
 
-use crate::claude::{for_each_object, Ingest, Request, Session, Source};
+use crate::claude::{for_each_object, Ingest, Line, Request, Session, Source};
+use crate::lax::{Lax, Obj};
 use crate::ratelimit::{self, RateLimits};
 
 /// The key of this source's rate-limit snapshot in `Ingest::rate_limits` and the JSON output.
@@ -64,6 +68,91 @@ pub fn read_dir(dir: &Path) -> Ingest {
     out
 }
 
+/// The fields `parse_file` reads from one Codex line. serde skips every other field.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Rec<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    timestamp: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    payload: Lax<Obj<Payload<'a>>>,
+}
+
+impl Line for Rec<'_> {
+    type Of<'a> = Rec<'a>;
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Payload<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    id: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    cwd: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    model: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    name: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    call_id: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    response_id: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    source: Lax<Obj<Src<'a>>>,
+    #[serde(borrow)]
+    item: Lax<Obj<Item<'a>>>,
+    usage: Lax<Obj<Usage>>,
+    /// Kept whole (any JSON type, `null` too) for `ratelimit::from_payload`. Small, and only on `token_count`.
+    #[serde(deserialize_with = "any_value")]
+    rate_limits: Option<Value>,
+}
+
+fn any_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Src<'a> {
+    #[serde(borrow)]
+    subagent: Lax<Obj<Sub<'a>>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Sub<'a> {
+    #[serde(borrow)]
+    thread_spawn: Lax<Obj<Spawn<'a>>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Spawn<'a> {
+    #[serde(borrow)]
+    parent_thread_id: Lax<Cow<'a, str>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Item<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Lax<Cow<'a, str>>,
+    exit_code: Lax<i64>,
+    #[serde(borrow)]
+    id: Lax<Cow<'a, str>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Usage {
+    input_tokens: Lax<u64>,
+    output_tokens: Lax<u64>,
+}
+
 /// Reads one transcript into one session. Returns it and the count of malformed lines.
 pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
     let (s, bad, _) = parse_file(r, stem);
@@ -84,44 +173,49 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
     let mut last_id = String::new();
     // Open calls: call_id to tool name and "a command under it failed". Small: cleared past OPEN_MAX.
     let mut open: HashMap<String, (Arc<str>, bool)> = HashMap::new();
-    let bad = for_each_object(r, |v| {
-        let p = v.get("payload");
-        let get = |k: &str| p.and_then(|p| p.get(k));
-        let text = |k: &str| get(k).and_then(Value::as_str);
-        let time = v.get("timestamp").and_then(Value::as_str).and_then(crate::data::parse_iso);
+    let bad = for_each_object::<Rec>(r, |v| {
+        let p = v.payload.get();
+        // A text field of the payload; None when it or the payload is missing or not text.
+        macro_rules! text {
+            ($f:ident) => {
+                p.and_then(|p| p.$f.str())
+            };
+        }
+        let time = v.timestamp.str().and_then(crate::data::parse_iso);
         if let Some(t) = time {
             s.last_record = s.last_record.max(Some(t));
             s.first_record = Some(s.first_record.map_or(t, |f| f.min(t)));
         }
-        match v.get("type").and_then(Value::as_str).unwrap_or("") {
+        match v.kind.str().unwrap_or("") {
             // A subagent file can hold its parent's meta too; the first one is this session.
             "session_meta" if !has_id => {
-                if let Some(id) = text("id") {
+                if let Some(id) = text!(id) {
                     (s.id, has_id) = (id.to_string(), true);
                 }
-                if let Some(c) = text("cwd") {
+                if let Some(c) = text!(cwd) {
                     s.cwd = Some(c.to_string());
                 }
                 // A spawned subagent names the thread that started it.
-                let spawn = get("source").and_then(|x| x.get("subagent")).and_then(|x| x.get("thread_spawn"));
-                if let Some(p) = spawn.and_then(|x| x.get("parent_thread_id")).and_then(Value::as_str) {
+                let spawn =
+                    p.and_then(|p| p.source.get()).and_then(|x| x.subagent.get()).and_then(|x| x.thread_spawn.get());
+                if let Some(p) = spawn.and_then(|x| x.parent_thread_id.str()) {
                     s.parent_id = Some(p.to_string());
                 }
             }
             "turn_context" => {
-                if let Some(m) = text("model") {
+                if let Some(m) = text!(model) {
                     s.model = Some(m.to_string());
                 }
-                if let Some(c) = text("cwd") {
+                if let Some(c) = text!(cwd) {
                     s.cwd = Some(c.to_string());
                 }
             }
-            "response_item" if matches!(text("type"), Some("function_call" | "custom_tool_call")) => {
-                let name = text("name").unwrap_or("?");
+            "response_item" if matches!(text!(kind), Some("function_call" | "custom_tool_call")) => {
+                let name = text!(name).unwrap_or("?");
                 s.tool_calls += 1;
                 *s.tools.entry(name.to_string()).or_default() += 1;
                 last_tool = Arc::from(name);
-                last_id = text("call_id").unwrap_or("").to_string();
+                last_id = text!(call_id).unwrap_or("").to_string();
                 if open.len() >= OPEN_MAX {
                     open.clear();
                 }
@@ -131,20 +225,20 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
                 }
             }
             // A tool output carries no failure flag: it ends the run unless a command under that call failed.
-            "response_item" if text("type").is_some_and(|t| t.ends_with("_call_output")) => {
-                if let Some((_, false)) = text("call_id").and_then(|id| open.remove(id)) {
+            "response_item" if text!(kind).is_some_and(|t| t.ends_with("_call_output")) => {
+                if let Some((_, false)) = text!(call_id).and_then(|id| open.remove(id)) {
                     streak.ok();
                 }
             }
-            "event_msg" if text("type") == Some("item_completed") => {
-                let item = get("item");
-                let is_cmd = item.and_then(|i| i.get("type")).and_then(Value::as_str) == Some("CommandExecution");
-                let code = item.and_then(|i| i.get("exit_code")).and_then(Value::as_i64);
+            "event_msg" if text!(kind) == Some("item_completed") => {
+                let item = p.and_then(|p| p.item.get());
+                let is_cmd = item.and_then(|i| i.kind.str()) == Some("CommandExecution");
+                let code = item.and_then(|i| i.exit_code.0);
                 if is_cmd && code.is_some_and(|c| c != 0) {
                     s.tool_errors += 1;
                     pending.1 = true;
                     // Name the call by its id; the newest call only when no id matches.
-                    let id = item.and_then(|i| i.get("id")).and_then(Value::as_str).filter(|id| open.contains_key(*id));
+                    let id = item.and_then(|i| i.id.str()).filter(|id| open.contains_key(*id));
                     let id = id.map_or_else(|| last_id.clone(), str::to_string);
                     let name = match open.get_mut(&id) {
                         Some((n, failed)) => {
@@ -157,7 +251,7 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
                     streak.fail(&name, Some(s.requests.len()));
                 } else if is_cmd && code.is_some() {
                     // A command that succeeds next to a failed one in the same call does not end the run.
-                    let id = item.and_then(|i| i.get("id")).and_then(Value::as_str).filter(|id| open.contains_key(*id));
+                    let id = item.and_then(|i| i.id.str()).filter(|id| open.contains_key(*id));
                     let id = id.map_or_else(|| last_id.clone(), str::to_string);
                     if !open.get(&id).is_some_and(|(_, failed)| *failed) {
                         streak.ok();
@@ -165,8 +259,10 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
                 }
             }
             // `token_count` carries the account's limit windows (`payload.rate_limits`). Only the newest is kept.
-            "event_msg" if text("type") == Some("token_count") => {
-                let snap = get("rate_limits").and_then(|r| time.and_then(|t| ratelimit::from_payload(r, t)));
+            "event_msg" if text!(kind) == Some("token_count") => {
+                let snap = p
+                    .and_then(|p| p.rate_limits.as_ref())
+                    .and_then(|r| time.and_then(|t| ratelimit::from_payload(r, t)));
                 if let (Some(snap), Some(t)) = (snap, time) {
                     if rate.as_ref().is_none_or(|old| old.time <= t) {
                         rate = Some(snap);
@@ -175,14 +271,14 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
             }
             // One record per response; cumulative totals in `token_count` events repeat this, so they are not counted.
             "token_usage_record" => {
-                let Some(id) = text("response_id") else { return };
+                let Some(id) = text!(response_id) else { return };
                 if !seen.insert(id.to_string()) {
                     return;
                 }
-                let u = get("usage");
-                let n = |k: &str| u.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
+                let u = p.and_then(|p| p.usage.get());
                 // input_tokens already holds cached input; adding cached_input_tokens would count it twice.
-                let (prompt, output) = (n("input_tokens"), n("output_tokens"));
+                let n = |k: fn(&Usage) -> &Lax<u64>| u.and_then(|u| k(u).0).unwrap_or(0);
+                let (prompt, output) = (n(|u| &u.input_tokens), n(|u| &u.output_tokens));
                 let model = s.model.as_deref().map(|m| match s.requests.last().and_then(|r| r.model.clone()) {
                     Some(last) if &*last == m => last,
                     _ => Arc::from(m),
@@ -214,6 +310,23 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Invented lines with unknown fields, a missing payload and a wrong-typed exit code: none is malformed.
+    #[test]
+    fn typed_read_skips_unknown_fields() {
+        let text = [
+            r#"{"type":"session_meta","new":[1,{"a":"b"}],"payload":{"id":"c1","cwd":"/w","source":{"subagent":{"thread_spawn":{"parent_thread_id":"p1","depth":1}}}}}"#,
+            r#"{"type":"turn_context"}"#,
+            r#"{"type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"k1","arguments":"{\"x\":1}"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"k1","exit_code":"2"}}}"#,
+            r#"{"type":"token_usage_record","payload":{"response_id":"r1","usage":{"input_tokens":9,"output_tokens":4,"extra":1}}}"#,
+        ]
+        .join("\n");
+        let (s, bad) = read_file(std::io::Cursor::new(text), "demo");
+        assert_eq!(bad, 0);
+        assert_eq!((s.id.as_str(), s.parent_id.as_deref(), s.cwd.as_deref()), ("c1", Some("p1"), Some("/w")));
+        assert_eq!((s.tool_calls, s.tool_errors, s.turns, s.tokens_in, s.tokens_out), (1, 0, 1, 9, 4));
+    }
 
     /// Invented `token_count` records: the newest by record time wins, even when it is not the last line.
     #[test]

@@ -766,6 +766,7 @@ dependencies = [
  "crossterm",
  "notify",
  "ratatui",
+ "serde",
  "serde_json",
  "toml",
 ]
