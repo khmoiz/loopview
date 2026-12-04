@@ -8,6 +8,7 @@ pub mod claude;
 pub mod codex;
 pub mod data;
 pub mod gitinfo;
+pub mod mcp;
 pub mod plain;
 pub mod procs;
 pub mod ratelimit;
