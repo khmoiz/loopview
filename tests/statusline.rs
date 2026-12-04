@@ -73,6 +73,7 @@ fn finishes_under_20_ms() {
 }
 
 #[test]
+#[cfg(unix)] // the wrap runs `sh -c`
 fn wrapped_command_gets_stdin_and_its_output_is_printed() {
     let d = dir("wrap");
     let events = d.join("events.jsonl");
@@ -103,6 +104,7 @@ fn json_shows_claude_limits_from_the_snapshot() {
 }
 
 #[test]
+#[cfg(unix)] // the wrap runs `sh -c`
 fn wrapped_command_past_the_timeout_gives_our_own_line() {
     let d = dir("slow");
     let events = d.join("events.jsonl");
@@ -114,6 +116,7 @@ fn wrapped_command_past_the_timeout_gives_our_own_line() {
 }
 
 #[test]
+#[cfg(unix)] // the wrap runs `sh -c`
 fn wrapped_command_that_closes_stdout_and_keeps_running_is_cut_at_the_timeout() {
     let d = dir("closed");
     let events = d.join("events.jsonl");
@@ -125,6 +128,7 @@ fn wrapped_command_that_closes_stdout_and_keeps_running_is_cut_at_the_timeout() 
 }
 
 #[test]
+#[cfg(unix)] // the wrap runs `sh -c`
 fn wrapped_command_that_reads_late_still_gets_all_stdin() {
     let d = dir("late");
     let events = d.join("events.jsonl");
