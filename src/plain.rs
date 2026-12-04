@@ -133,7 +133,7 @@ pub fn sessions(list: &[Session]) -> String {
     }
     let mut out = format!("Claude Code sessions: {}\n", list.len());
     for s in list {
-        let model = visible(s.model.as_deref().unwrap_or("?"));
+        let model = field(s.model.as_deref().unwrap_or("?"));
         out += &format!(
             "{} {model} turns {} tools {} errors {} peak {}\n",
             visible(&s.id),
@@ -146,26 +146,39 @@ pub fn sessions(list: &[Session]) -> String {
     out
 }
 
-/// Sessions whose requests --plain lists; real data has tens of thousands of requests.
-/// shortcut: newest 5 sessions only, the TUI shows any session; add `--session <id>` if older ones are needed.
+/// Sessions whose requests --plain lists without --session; real data has tens of thousands of requests.
 pub const PLAIN_REQUEST_SESSIONS: usize = 5;
 
-/// One line per request of the newest PLAIN_REQUEST_SESSIONS sessions, under a header. Names and numbers only.
-pub fn requests(list: &[Session], offset: i64) -> String {
-    if list.is_empty() {
-        return String::new();
+/// A name as one field of a --plain line: escaped, and whitespace becomes `_` so the field split holds.
+fn field(s: &str) -> String {
+    visible(s).replace(char::is_whitespace, "_")
+}
+
+/// One line per request, under a header. With `session`, the sessions whose id starts with it (all of them);
+/// else the newest PLAIN_REQUEST_SESSIONS. Err when the prefix matches none. Names and numbers only.
+pub fn requests(list: &[Session], offset: i64, session: Option<&str>) -> Result<String, String> {
+    if session.is_none() && list.is_empty() {
+        return Ok(String::new());
     }
-    let n = PLAIN_REQUEST_SESSIONS.min(list.len());
-    let mut out = format!("Requests of the newest {n} sessions: session time model prompt output error tools\n");
-    for s in &list[..n] {
+    let picked: Vec<&Session> = match session {
+        Some(p) => list.iter().filter(|s| s.id.starts_with(p)).collect(),
+        None => list[..PLAIN_REQUEST_SESSIONS.min(list.len())].iter().collect(),
+    };
+    let head = match session {
+        Some(p) if picked.is_empty() => return Err(format!("No session id starts with {}.\n", field(p))),
+        Some(p) => format!("Requests of sessions starting with {}", field(p)),
+        None => format!("Requests of the newest {} sessions", picked.len()),
+    };
+    let mut out = format!("{head}: session time model prompt output error tools\n");
+    for s in picked {
         let id: String = visible(&s.id).chars().take(8).collect();
         for r in &s.requests {
             let model = r.model.as_deref().map_or("?", |m| m.strip_prefix("claude-").unwrap_or(m));
-            let tools: Vec<String> = r.tools.iter().map(|t| visible(t)).collect();
+            let tools: Vec<String> = r.tools.iter().map(|t| field(t)).collect();
             out += &format!(
                 "{id} {} {} {} {} {} {}\n",
                 crate::claude::hms(r.time, offset),
-                visible(model),
+                field(model),
                 r.prompt,
                 r.output,
                 if r.error { "err" } else { "-" },
@@ -173,7 +186,7 @@ pub fn requests(list: &[Session], offset: i64) -> String {
             );
         }
     }
-    out
+    Ok(out)
 }
 
 // The same lines for --plain, or why there are none.
@@ -181,5 +194,49 @@ pub fn queue(q: Result<&Queue, &String>) -> String {
     match q {
         Ok(q) => queue_lines(q).join("\n") + "\n",
         Err(e) => format!("{e}. Write the queue file (see demo/queue.json).\n"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::claude::Request;
+    use std::sync::Arc;
+
+    fn session(id: &str, model: &str, tool: &str) -> Session {
+        let req = Request { model: Some(Arc::from(model)), tools: vec![Arc::from(tool)], ..Default::default() };
+        Session { id: id.into(), model: Some(model.into()), requests: vec![req], ..Default::default() }
+    }
+
+    #[test]
+    fn session_prefix_lists_every_match_and_none_is_an_error() {
+        let list = vec![session("aa11", "m", "Read"), session("bb22", "m", "Read"), session("aa99", "m", "Read")];
+        let out = requests(&list, 0, Some("aa")).unwrap();
+        assert!(out.starts_with("Requests of sessions starting with aa:"), "{out}");
+        assert_eq!(out.lines().count(), 3, "header plus one row per matching session\n{out}");
+        assert!(!out.contains("bb22"));
+        let err = requests(&list, 0, Some("zz")).unwrap_err();
+        assert_eq!(err, "No session id starts with zz.\n");
+        assert!(requests(&[], 0, Some("aa")).is_err());
+    }
+
+    #[test]
+    fn without_session_only_the_newest_five_are_listed() {
+        let list: Vec<Session> = (0..7).map(|i| session(&format!("s{i}"), "m", "Read")).collect();
+        let out = requests(&list, 0, None).unwrap();
+        assert!(out.starts_with("Requests of the newest 5 sessions:"), "{out}");
+        assert_eq!(out.lines().count(), 6);
+        assert!(!out.contains("s5 "));
+    }
+
+    #[test]
+    fn spaces_in_model_and_tool_names_become_underscores() {
+        let list = vec![session("aa11", "gpt 4o mini", "Web Search")];
+        let out = requests(&list, 0, None).unwrap();
+        let row = out.lines().nth(1).unwrap();
+        assert_eq!(row.split(' ').count(), 7, "{row}");
+        assert!(row.contains(" gpt_4o_mini ") && row.ends_with(" Web_Search"), "{row}");
+        let s = sessions(&list);
+        assert!(s.contains("gpt_4o_mini turns"), "{s}");
     }
 }

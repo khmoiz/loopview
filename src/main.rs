@@ -46,6 +46,9 @@ struct Cli {
     /// Start with the rows narrowed to these terms (any term matches; Backspace or Esc clears).
     #[arg(long, value_name = "TEXT")]
     filter: Option<String>,
+    /// With --plain: the request rows of every session whose id starts with this prefix (exit 1 if none).
+    #[arg(long, value_name = "ID_PREFIX")]
+    session: Option<String>,
     /// Show the built-in demo board (invented data, board `demo`). Combines with --plain and --json.
     #[arg(long, conflicts_with_all = ["file", "flow", "queue", "board"])]
     demo: bool,
@@ -227,9 +230,16 @@ fn view(cli: &Cli) -> ExitCode {
     if cli.plain || !std::io::stdout().is_terminal() {
         // write_all, not print!: a closed pipe (`loopview --plain | head`) must end quietly, and print! panics on it.
         let queue_path = cli.queue.clone().unwrap_or_else(data::queue_file);
+        let requests = match plain::requests(&metrics.sessions, claude::local_offset(), cli.session.as_deref()) {
+            Ok(text) => text,
+            Err(why) => {
+                let _ = std::io::Write::write_all(&mut std::io::stdout(), why.as_bytes());
+                return ExitCode::from(1);
+            }
+        };
         let text = plain::summary(&metrics, now)
             + &plain::sessions(&metrics.sessions)
-            + &plain::requests(&metrics.sessions, claude::local_offset())
+            + &requests
             + &plain::queue(data::load_queue(&queue_path).as_ref());
         let _ = std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes());
         return ExitCode::SUCCESS;
