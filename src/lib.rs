@@ -6,5 +6,6 @@ pub mod check;
 pub mod claude;
 pub mod data;
 pub mod plain;
+pub mod procs;
 pub mod theme;
 pub mod ui;

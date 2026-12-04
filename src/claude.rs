@@ -22,6 +22,10 @@ pub struct Session {
     pub peak_prompt_tokens: u64,
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// Epoch seconds of the newest record timestamp.
+    pub last_record: Option<i64>,
+    /// alive, stalled or gone; None when there is no process data (Windows).
+    pub health: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -95,6 +99,9 @@ fn read_lines(r: impl BufRead, stem: &str, acc: &mut BTreeMap<String, Acc>) -> u
         let id = v.get("sessionId").and_then(Value::as_str).unwrap_or(stem).to_string();
         let a = acc.entry(id.clone()).or_default();
         a.s.id = id;
+        if let Some(t) = v.get("timestamp").and_then(Value::as_str).and_then(crate::data::parse_iso) {
+            a.s.last_record = a.s.last_record.max(Some(t));
+        }
         let blocks = msg.and_then(|m| m.get("content")).and_then(Value::as_array).into_iter().flatten();
         for b in blocks {
             match b.get("type").and_then(Value::as_str) {

@@ -1491,7 +1491,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         return no_data(f, area, "No data. Run with --claude-code [DIR].", t);
     }
     let body = section(f, area, "Claude Code sessions (turns, tool calls, tool errors, peak prompt)", t);
-    let tools_w = (body.width as usize).saturating_sub(70).max(8);
+    let tools_w = (body.width as usize).saturating_sub(78).max(8);
     let rows = m
         .sessions
         .iter()
@@ -1507,6 +1507,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                     s.tool_calls.to_string(),
                     s.tool_errors.to_string(),
                     count(Some(s.peak_prompt_tokens)),
+                    s.health.unwrap_or("-").to_string(),
                     clip_words(&tools, tools_w),
                 ],
                 &[2, 3, 4, 5],
@@ -1520,12 +1521,13 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Constraint::Length(6),
         Constraint::Length(7),
         Constraint::Length(12),
+        Constraint::Length(7),
         Constraint::Min(8),
     ];
     table_right(
         f,
         body,
-        &["Session", "Model", "Turns", "Tools", "Errors", "Peak prompt", "Top tools"],
+        &["Session", "Model", "Turns", "Tools", "Errors", "Peak prompt", "Health", "Top tools"],
         rows,
         widths,
         None,
