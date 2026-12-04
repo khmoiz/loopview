@@ -217,6 +217,13 @@ fn table(
 
 /// `table`, with the header of the `right` columns right-aligned to match their values.
 #[allow(clippy::too_many_arguments)]
+/// The area one column narrower, so a right-aligned last column keeps a column of margin.
+fn right_margin(area: Rect) -> Rect {
+    Rect { width: area.width.saturating_sub(1), ..area }
+}
+
+// shortcut: 8 args, clippy's limit is 7; a params struct is not worth it for one call-site family.
+#[allow(clippy::too_many_arguments)]
 fn table_right(
     f: &mut Frame,
     area: Rect,
@@ -930,11 +937,12 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .executors
         .iter()
         .map(|a| {
+            let cs = executor_cards(&app.metrics, &a.name);
             row(vec![
                 profile_label(&app.metrics, &a.name, ex_name_w),
-                num_opt(a.cards),
+                cs.len().to_string(),
                 pct(a.first_pass),
-                mean(a.mean_tries),
+                mean(mean_tries(&cs)),
             ])
         })
         .collect();
@@ -983,7 +991,7 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         let out_body = section(f, out_area, "Card outcomes per executor (from cards)", t);
         table_right(
             f,
-            out_body,
+            right_margin(out_body),
             &["Executor", "Cards", "Done", "First pass", "Escalated", "No ack", "Mean tries"],
             outcomes,
             vec![
@@ -1012,7 +1020,7 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         let role_body = section(f, role_area, "Tokens per run by role", t);
         table_right(
             f,
-            role_body,
+            right_margin(role_body),
             &["Role", "Runs", "Tokens in", "Tokens out", "Cost"],
             group_rows(&roles_ctx, &[1, 2, 3, 4]),
             group_widths(),
@@ -1041,7 +1049,30 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
 }
 
-/// One row per executor from metrics.json cards[]: cards, done, first pass yes, escalated, done without ack, mean tries.
+// One card source: cards[] only. The per-model and per-executor counts (Models, Roles) are
+// computed from it, never from the models[].cards or executors[].cards summaries, which drift.
+// A card's model is its executor's profile, as seen (else configured).
+
+/// The model a card ran on, through its executor's profile. "no data" when either is missing.
+fn card_model(m: &Metrics, c: &data::Card) -> String {
+    c.executor
+        .as_ref()
+        .and_then(|e| m.profiles.get(e))
+        .and_then(|p| p.seen.clone().or(p.configured.clone()))
+        .unwrap_or_else(|| "no data".to_string())
+}
+
+/// The cards of one executor, from cards[].
+fn executor_cards<'a>(m: &'a Metrics, name: &str) -> Vec<&'a data::Card> {
+    m.cards.iter().filter(|c| c.executor.as_deref() == Some(name)).collect()
+}
+
+/// Mean tries over the cards given; None when there are none.
+fn mean_tries(cs: &[&data::Card]) -> Option<f64> {
+    (!cs.is_empty()).then(|| cs.iter().map(|c| c.tries as f64).sum::<f64>() / cs.len() as f64)
+}
+
+/// One row per executor from metrics.json cards[]: cards, done, first pass (done on the first try), escalated, done without ack, mean tries.
 fn outcome_rows(cards: &[data::Card]) -> Vec<Row<'static>> {
     let mut by: BTreeMap<String, Vec<&data::Card>> = BTreeMap::new();
     for c in cards {
@@ -1051,10 +1082,9 @@ fn outcome_rows(cards: &[data::Card]) -> Vec<Row<'static>> {
         .map(|(name, cs)| {
             let n = cs.len();
             let done = cs.iter().filter(|c| c.done).count();
-            let first = cs.iter().filter(|c| c.first_pass.as_deref() == Some("yes")).count();
+            let first = cs.iter().filter(|c| c.done && c.tries == 1).count();
             let escalated = cs.iter().filter(|c| c.escalations > 0).count();
             let no_ack = cs.iter().filter(|c| c.done_without_ack.unwrap_or(c.done && !c.acked)).count();
-            let tries = cs.iter().map(|c| c.tries).sum::<u64>() as f64 / n as f64;
             row_right(
                 vec![
                     name,
@@ -1063,7 +1093,7 @@ fn outcome_rows(cards: &[data::Card]) -> Vec<Row<'static>> {
                     first.to_string(),
                     escalated.to_string(),
                     no_ack.to_string(),
-                    mean(Some(tries)),
+                    mean(mean_tries(&cs)),
                 ],
                 &[1, 2, 3, 4, 5, 6],
             )
@@ -2865,10 +2895,11 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             .models
             .iter()
             .map(|m| {
+                let cards = app.metrics.cards.iter().filter(|c| card_model(&app.metrics, c) == m.name).count();
                 row_right(
                     vec![
                         m.name.clone(),
-                        num_opt(m.cards),
+                        cards.to_string(),
                         clip_words(&m.profiles.join(", "), 24),
                         tokens_mean(m.tokens_per_run),
                     ],
@@ -2882,10 +2913,19 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         let detail = section(f, detail_area, "Cards and profiles per model", t);
         let widths =
             vec![Constraint::Length(18), Constraint::Length(7), Constraint::Length(24), Constraint::Length(15)];
-        table_right(f, detail, &["Model", "Cards", "Profiles", "Tokens per run"], rows, widths, None, t, &[1, 3]);
+        table_right(
+            f,
+            right_margin(detail),
+            &["Model", "Cards", "Profiles", "Tokens per run"],
+            rows,
+            widths,
+            None,
+            t,
+            &[1, 3],
+        );
         // One row per card: the model its executor was seen on, with the card's tokens and cost.
         if !app.metrics.cards.is_empty() {
-            let cards_body = section(f, cards_area, "Cards per model (tokens and cost per card)", t);
+            let cards_body = section(f, cards_area, "Card rows (tokens and cost per card)", t);
             let card_rows = app
                 .metrics
                 .cards
@@ -2917,7 +2957,7 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             ];
             table_right(
                 f,
-                cards_body,
+                right_margin(cards_body),
                 &["Card", "Model", "Tokens in", "Tokens out", "Cost"],
                 card_rows,
                 widths,

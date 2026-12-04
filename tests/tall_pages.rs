@@ -51,7 +51,7 @@ fn models_at_120x34_lists_cards_and_profiles() {
     assert!(text.contains("Cards and profiles per model"), "{text}");
     assert!(text.contains("worker-haiku"), "{text}");
     assert!(text.contains("Tokens per run"), "{text}");
-    assert!(text.contains("Cards per model"), "{text}");
+    assert!(text.contains("Card rows (tokens and cost per card)"), "{text}");
     assert!(text.contains("API-1") && text.contains("claude-haiku-5-5"), "{text}");
     assert!(blank < MAIN_MODELS_BLANK, "blank {blank} per mille, main {MAIN_MODELS_BLANK}\n{text}");
 }
@@ -65,5 +65,47 @@ fn short_terminal_has_no_tall_sections() {
         assert!(!text.contains("Tokens per run by role"), "{page:?}: {text}");
         assert!(!text.contains("Card outcomes per executor"), "{page:?}: {text}");
         assert!(!text.contains("Cards per model"), "{page:?}: {text}");
+    }
+}
+
+/// The first all-digit cell after `name` on each rendered row that starts with `name` (the Cards count).
+fn count_cells(rows: &[String], name: &str) -> Vec<String> {
+    rows.iter()
+        .filter_map(|r| {
+            let mut t = r.trim_start_matches(|c: char| !c.is_alphanumeric()).split_whitespace();
+            (t.next() == Some(name))
+                .then(|| t.find(|c| c.chars().all(|ch| ch.is_ascii_digit())).unwrap_or("").to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn model_and_executor_card_counts_agree_at_120x34() {
+    // Both tables count cards[] (demo: haiku 8 cards, sonnet 5). Each executor shows the same count in Executors and Card outcomes.
+    let (roles, _) = screen(&demo_app(Page::Roles), 120, 34);
+    for ex in ["worker-haiku", "worker-sonnet"] {
+        let counts = count_cells(&roles, ex);
+        assert!(counts.len() >= 2 && counts.iter().all(|c| c == &counts[0]), "{ex}: {counts:?}");
+    }
+    let (models, _) = screen(&demo_app(Page::Models), 120, 34);
+    // Only the "Cards and profiles per model" table: its rows follow the title (the Models-served table above has runs).
+    let at = models.iter().position(|r| r.contains("Cards and profiles per model")).expect("per-model table");
+    let per_model = &models[at..];
+    assert_eq!(count_cells(per_model, "claude-haiku-5-5"), ["8"]);
+    assert_eq!(count_cells(per_model, "claude-sonnet-5-5"), ["5"]);
+    assert_eq!(count_cells(&roles, "worker-haiku"), ["8", "8"]);
+    assert_eq!(count_cells(&roles, "worker-sonnet"), ["5", "5"]);
+}
+
+#[test]
+fn first_pass_never_exceeds_done_in_outcome_rows() {
+    // First pass = done on the first try. Demo: haiku 8 cards, 6 done, 6 first; sonnet 5 cards, 3 done, 1 first.
+    let (roles, _) = screen(&demo_app(Page::Roles), 120, 34);
+    let at = roles.iter().position(|r| r.contains("Card outcomes per executor")).expect("outcome table");
+    let rows = &roles[at..];
+    for (name, want) in [("worker-haiku", ["8", "6", "6"]), ("worker-sonnet", ["5", "3", "1"])] {
+        let row = rows.iter().find(|r| r.trim_start().starts_with(name)).expect(name);
+        let nums: Vec<&str> = row.split_whitespace().filter(|c| c.chars().all(|ch| ch.is_ascii_digit())).collect();
+        assert_eq!(&nums[..3], want, "{row}");
     }
 }
