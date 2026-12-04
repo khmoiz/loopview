@@ -47,6 +47,8 @@ cargo run --release -- --demo
 
 Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour entry otherwise. Set `NO_COLOR` to a non-empty value to turn off colour. Every state also has a symbol and a word, so nothing is lost.
 
+Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` (default `~/.claude/projects`). Alone, it reads no metrics file. The `S` key opens the Sessions page: turns, tool calls, tool errors and peak prompt per session. It shows tool names only, never prompt or tool text. With `--file`, the metrics file wins on a conflict. `--check` prints the count of malformed lines.
+
 No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits. `loopview --demo --json` prints the flow data as one JSON object.
 
 CI runs on Linux for every change. Pull requests into `release/*` and tags `v*` also build on macOS and Windows.

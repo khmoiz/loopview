@@ -315,6 +315,8 @@ pub struct Metrics {
     pub models: Vec<ModelRow>,
     /// Time to complete (metrics.py `durations`). None for files written before the section existed.
     pub durations: Option<Durations>,
+    /// Claude Code sessions from `--claude-code`. Empty without the flag.
+    pub sessions: Vec<crate::claude::Session>,
 }
 
 /// Stats of one row, in minutes. A row with no items is left out of the file.
@@ -927,6 +929,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
             })
             .collect(),
         durations: root.get("durations").filter(|d| d.is_object()).map(durations_of),
+        sessions: Vec::new(),
     })
 }
 
@@ -943,6 +946,11 @@ fn durations_of(d: &Value) -> Durations {
         cards: d.get("cards").map(stats),
         profiles: object(d.get("profiles")).map(|(k, v)| (k.clone(), stats(v))).collect(),
     }
+}
+
+/// Metrics with no data: the base for `--claude-code` without a metrics file.
+pub fn empty() -> Metrics {
+    parse(r#"{"health":{"overall":"unknown"}}"#).expect("a fixed valid document")
 }
 
 pub fn default_file() -> PathBuf {
@@ -1065,13 +1073,17 @@ impl Metrics {
         self.models.iter().find(|m| m.name == model)?.context_window.filter(|w| *w > 0)
     }
 
-    /// Largest peak prompt tokens over the model's cards. None when no card of it has the field.
+    /// Largest peak prompt tokens over the model's cards, else over its transcript sessions (the metrics file
+    /// wins on a conflict). None when neither has a value.
     pub fn model_peak(&self, model: &str) -> Option<u64> {
         self.cards
             .iter()
             .filter(|c| self.card_model(c).as_deref() == Some(model))
             .filter_map(|c| c.peak_prompt_tokens)
             .max()
+            .or_else(|| {
+                self.sessions.iter().filter(|s| s.model.as_deref() == Some(model)).map(|s| s.peak_prompt_tokens).max()
+            })
     }
 
     /// Fill of a model: its peak prompt tokens over its window. Not capped: above 1.0 means the exporter is wrong.
