@@ -1498,8 +1498,8 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         return no_data(f, area, "No data. Run with --claude-code [DIR].", t);
     }
     let body = section(f, area, "Claude Code sessions (turns, tool calls, tool errors, peak prompt)", t);
-    // The seven fixed columns (64) and their seven gaps take the rest of the row; the tools column gets what is left.
-    let tools_w = (body.width as usize).saturating_sub(64 + 7).max(8);
+    // The seven fixed columns (57) and their seven gaps take the rest of the row; the tools column gets what is left.
+    let tools_w = (body.width as usize).saturating_sub(57 + 7).max(8);
     let rows = m
         .sessions
         .iter()
@@ -1510,7 +1510,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             row_right(
                 vec![
                     s.id.chars().take(8).collect(),
-                    clip(s.model.as_deref().unwrap_or("?"), 18),
+                    clip(s.model.as_deref().unwrap_or("?"), 15),
                     s.turns.to_string(),
                     s.tool_calls.to_string(),
                     s.tool_errors.to_string(),
@@ -1524,11 +1524,11 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .collect();
     let widths = vec![
         Constraint::Length(8),
-        Constraint::Length(18),
+        Constraint::Length(15),
+        Constraint::Length(5),
+        Constraint::Length(5),
         Constraint::Length(6),
-        Constraint::Length(6),
-        Constraint::Length(7),
-        Constraint::Length(12),
+        Constraint::Length(11),
         Constraint::Length(7),
         Constraint::Min(8),
     ];
