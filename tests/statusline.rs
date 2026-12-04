@@ -159,3 +159,103 @@ fn json_sessions_carry_context_percent() {
     assert_eq!(s["context_percent"], 74.0);
     assert!(list.iter().all(|s| s.get("context_percent").is_some()), "context_percent missing, not null");
 }
+
+/// One Claude transcript line for `id` with an old record time, so health stays null on any test machine.
+fn transcript(d: &Path, id: &str) {
+    let line = format!(
+        r#"{{"type":"assistant","sessionId":"{id}","timestamp":"2020-01-01T00:00:00Z","cwd":"/work/demo","requestId":"r1","uuid":"u1","message":{{"id":"m1","model":"model-a","content":[],"usage":{{"input_tokens":1,"output_tokens":1}}}}}}"#
+    );
+    std::fs::create_dir_all(d.join("cc/proj")).unwrap();
+    std::fs::write(d.join("cc/proj").join(format!("{id}.jsonl")), line + "\n").unwrap();
+}
+
+/// Two sink lines out of time order: the newer one (time 2000, 61%) is first in the file.
+fn out_of_order_sink(events: &Path) {
+    let line = |t: i64, pct: u32| {
+        format!(
+            r#"{{"time":{t},"event":"statusline","session":"sl-test-1","context_pct":{pct},"rate_limits":{{"primary":{{"used_percent":{pct},"window_minutes":300,"resets_at":4102444800}}}}}}"#
+        )
+    };
+    std::fs::write(events, format!("{}\n{}\n", line(2000, 61), line(1000, 15))).unwrap();
+}
+
+#[test]
+fn json_takes_the_newest_snapshot_by_time_with_its_context_time() {
+    let d = dir("order");
+    let events = d.join("events.jsonl");
+    transcript(&d, "sl-test-1");
+    out_of_order_sink(&events);
+    let out = Command::new(BIN)
+        .args(["--json", "--claude-code"])
+        .arg(d.join("cc"))
+        .env("LOOPVIEW_EVENTS", &events)
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let s = v["sessions"].as_array().unwrap().iter().find(|s| s["id"] == "sl-test-1").expect("session").clone();
+    assert_eq!((s["context_percent"].clone(), s["context_time"].clone()), (61.0.into(), 2000.into()), "{s}");
+    assert_eq!(v["rate_limits"]["claude"]["primary"]["used_percent"], 61.0);
+}
+
+#[test]
+fn mcp_list_sessions_carries_context_and_rate_limits() {
+    let d = dir("mcp");
+    let events = d.join("events.jsonl");
+    transcript(&d, "sl-test-1");
+    out_of_order_sink(&events);
+    let mut child = Command::new(BIN)
+        .args(["--mcp", "--claude-code"])
+        .arg(d.join("cc"))
+        .env("LOOPVIEW_EVENTS", &events)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_sessions","arguments":{}}}"#;
+    writeln!(child.stdin.take().unwrap(), "{call}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let v: Value = serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let s = &v["sessions"][0];
+    assert_eq!((s["context_percent"].clone(), s["context_time"].clone()), (61.0.into(), 2000.into()), "{s}");
+    assert_eq!(v["rate_limits"]["claude"]["primary"]["used_percent"], 61.0, "{v}");
+    assert!(v["rate_limits"].get("codex").is_some_and(Value::is_null), "same shape as --json");
+}
+
+#[test]
+fn watch_sends_rate_limit_reached_for_claude_from_a_snapshot() {
+    use std::io::{BufRead, BufReader};
+    let d = dir("watch");
+    let events = d.join("events.jsonl");
+    transcript(&d, "sl-test-1");
+    let mut child = Command::new(BIN)
+        .args(["--watch", "--json", "--claude-code"])
+        .arg(d.join("cc"))
+        .env("LOOPVIEW_EVENTS", &events)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for l in BufReader::new(out).lines().map_while(Result::ok) {
+            if tx.send(l).is_err() {
+                break;
+            }
+        }
+    });
+    std::thread::sleep(Duration::from_millis(1000));
+    statusline(&events, &SNAPSHOT.replace(r#""used_percentage":30"#, r#""used_percentage":100"#), None);
+    let line = rx.recv_timeout(Duration::from_secs(10));
+    // Stop the watch before any assert: a live child keeps the test's output pipe open.
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let line = line.expect("an event line");
+    let e: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        (e["event"].as_str(), e["source"].as_str(), e["to"].as_str()),
+        (Some("rate_limit_reached"), Some("claude"), Some("primary")),
+        "{e}"
+    );
+    assert_eq!(e["session"], "sl-test-1");
+}

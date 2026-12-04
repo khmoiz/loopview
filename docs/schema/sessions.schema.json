@@ -53,6 +53,7 @@
         "branch",
         "card",
         "context_percent",
+        "context_time",
         "requests"
       ],
       "properties": {
@@ -188,6 +189,13 @@
             "null"
           ],
           "description": "Context fill in percent (0 to 100) from the newest `loopview --statusline` snapshot of this session (Claude Code `context_window.used_percentage`). Null without a snapshot."
+        },
+        "context_time": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Epoch seconds of the snapshot that gave `context_percent`. The newest snapshot by this time wins, not by its place in the file. Null without a snapshot."
         },
         "requests": {
           "type": [

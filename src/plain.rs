@@ -33,11 +33,7 @@ pub fn json(app: &App, sessions: Option<&[Session]>, session: Option<&str>) -> R
     // Per source: the newest Codex limit snapshot, or null when the source has none.
     // Windows whose reset has passed read 0 and `stale: true`, as the header shows them.
     let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
-    let rates: BTreeMap<&str, Value> = ["claude", codex::SOURCE]
-        .into_iter()
-        .map(|k| (k, app.metrics.rate_limits.get(k).map_or(Value::Null, |r| ratelimit::json_value(&r.at(rate_now)))))
-        .collect();
-    doc.insert("rate_limits".into(), json!(rates));
+    doc.insert("rate_limits".into(), rates_json(&app.metrics.rate_limits, rate_now));
     if let Some(Value::Object(flow)) = flow_json(app) {
         doc.extend(flow);
     }
@@ -101,6 +97,16 @@ fn flow_json(app: &App) -> Option<Value> {
     }))
 }
 
+/// The `rate_limits` object of `--json` and `--mcp` `list_sessions`: per source (`claude`, `codex`) the newest
+/// snapshot as seen at `now`, or null when the source has none.
+pub fn rates_json(rates: &BTreeMap<String, ratelimit::RateLimits>, now: i64) -> Value {
+    let out: BTreeMap<&str, Value> = ["claude", codex::SOURCE]
+        .into_iter()
+        .map(|k| (k, rates.get(k).map_or(Value::Null, |r| ratelimit::json_value(&r.at(now)))))
+        .collect();
+    json!(out)
+}
+
 /// One session of `--json`. Null, not missing, for a value the transcript does not give. `requests` is null
 /// unless `requests` is Some (`--session` matched this session).
 pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Request]>) -> Value {
@@ -143,6 +149,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
         "branch": s.branch,
         "card": card,
         "context_percent": s.context_pct,
+        "context_time": s.context_time,
         "requests": requests,
     })
 }

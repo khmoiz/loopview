@@ -164,7 +164,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "list_sessions",
-            "description": "Lists agent sessions (Claude Code, Codex), newest first. Returns `total` (all matches), `returned`, and up to `limit` sessions in the `loopview --json` session schema, without requests.",
+            "description": "Lists agent sessions (Claude Code, Codex), newest first. Returns `total` (all matches), `returned`, and up to `limit` sessions in the `loopview --json` session schema, without requests. Also `rate_limits`, the same object as `--json`.",
             "annotations": read_only,
             "inputSchema": {
                 "type": "object",
@@ -223,16 +223,19 @@ fn tools_call(
     let args = params.get("arguments").unwrap_or(&empty);
     let outcome = match name {
         "list_sessions" => {
-            let (sessions, ids) = load();
-            list_sessions(args, &sessions, &ids)
+            let (sessions, ids, rates) = load();
+            list_sessions(args, &sessions, &ids).map(|mut v| {
+                v["rate_limits"] = crate::plain::rates_json(&rates, now());
+                v
+            })
         }
         "get_session" => {
-            let (sessions, ids) = load();
+            let (sessions, ids, _) = load();
             get_session(args, &sessions, &ids)
         }
         "health" => Ok(health(&load().0)),
         "recent_errors" => {
-            let (sessions, ids) = load();
+            let (sessions, ids, _) = load();
             recent_errors(args, &sessions, now(), &ids)
         }
         _ => return Err((INVALID_PARAMS, format!("Unknown tool: {name}"))),
@@ -270,8 +273,9 @@ fn newest_first(mut sessions: Vec<&Session>) -> Vec<&Session> {
     sessions
 }
 
-/// What one tools/call reads: the sessions, and the card ids of the loaded board data (for each session's `card`).
-pub type Loaded = (Vec<Session>, Vec<String>);
+/// What one tools/call reads: the sessions, the card ids of the loaded board data (for each session's `card`), and
+/// the newest rate-limit snapshot per source.
+pub type Loaded = (Vec<Session>, Vec<String>, BTreeMap<String, crate::ratelimit::RateLimits>);
 
 /// `total` = matches, `returned` = rows in the reply, `sessions` = the newest rows.
 fn bounded_reply(matches: Vec<&Session>, limit: usize, requests: bool, ids: &[String]) -> Value {
@@ -360,7 +364,7 @@ mod tests {
     fn run(line: &str, sessions: Vec<Session>) -> Value {
         let mut input = std::io::Cursor::new(format!("{line}\n").into_bytes());
         let mut out = Vec::new();
-        serve(&mut input, &mut out, || (sessions.clone(), Vec::new()), || 1_000_000).unwrap();
+        serve(&mut input, &mut out, || (sessions.clone(), Vec::new(), BTreeMap::new()), || 1_000_000).unwrap();
         serde_json::from_slice(out.split(|b| *b == b'\n').next().unwrap()).unwrap()
     }
 

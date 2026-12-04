@@ -143,7 +143,11 @@ pub fn statusline_line(input: &str, now: i64) -> Option<String> {
     let (primary, secondary) =
         (window("five_hour", crate::ratelimit::FIVE_HOURS), window("seven_day", crate::ratelimit::WEEK));
     if primary.is_some() || secondary.is_some() {
-        out["rate_limits"] = json!({"primary": primary, "secondary": secondary});
+        // Claude sends no reached type: a window at 100% or more is the reached limit (`--watch` `rate_limit_reached`).
+        let full = |w: &Option<Value>| w.as_ref().and_then(|w| w["used_percent"].as_f64()).is_some_and(|p| p >= 100.0);
+        let reached =
+            [("primary", &primary), ("secondary", &secondary)].into_iter().find(|(_, w)| full(w)).map(|(k, _)| k);
+        out["rate_limits"] = json!({"primary": primary, "secondary": secondary, "rate_limit_reached_type": reached});
     }
     Some(out.to_string() + "\n")
 }
@@ -234,14 +238,16 @@ fn wrap(cmd: &str, input: String) -> Option<Vec<u8>> {
     }
 }
 
-/// What the newest statusline lines say: the newest Claude limit snapshot, and context percent per session.
+/// What the newest statusline lines say: the newest Claude limit snapshot, and per session the newest context
+/// percent with its snapshot time.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Statusline {
     pub rate_limits: Option<crate::ratelimit::RateLimits>,
-    pub context: HashMap<String, f64>,
+    pub context: HashMap<String, (f64, i64)>,
 }
 
-/// Reads the statusline lines of the sink (`.1` first, so later lines win). Bad lines are skipped.
+/// Reads the statusline lines of the sink. The newest `time` wins, not the file order (on equal times the later
+/// line wins, `.1` before the current file). Bad lines are skipped.
 pub fn read_statusline(path: &Path) -> Statusline {
     let mut out = Statusline::default();
     for p in [rotated(path), path.to_path_buf()] {
@@ -256,7 +262,9 @@ pub fn read_statusline(path: &Path) -> Statusline {
                 continue;
             };
             if let Some(pct) = v.get("context_pct").and_then(Value::as_f64) {
-                out.context.insert(session.to_string(), pct);
+                if out.context.get(session).is_none_or(|(_, old)| time >= *old) {
+                    out.context.insert(session.to_string(), (pct, time));
+                }
             }
             if let Some(r) = v.get("rate_limits").and_then(|r| crate::ratelimit::from_payload(r, time)) {
                 if out.rate_limits.as_ref().is_none_or(|old| time >= old.time) {
@@ -266,6 +274,23 @@ pub fn read_statusline(path: &Path) -> Statusline {
         }
     }
     out
+}
+
+/// Joins the snapshots into the loaded data: the Claude limits go into `rates` as `claude`, and each session gets
+/// its context percent and snapshot time (None without a snapshot). The screen, `--json`, `--watch` and `--mcp` call it.
+pub fn join_statusline(
+    sessions: &mut [Session],
+    rates: &mut std::collections::BTreeMap<String, crate::ratelimit::RateLimits>,
+    sl: &Statusline,
+) {
+    if let Some(r) = &sl.rate_limits {
+        rates.insert("claude".to_string(), r.clone());
+    }
+    for s in sessions {
+        let c = sl.context.get(&s.id);
+        s.context_pct = c.map(|c| c.0);
+        s.context_time = c.map(|c| c.1);
+    }
 }
 
 /// One sink line, read back.
@@ -386,7 +411,7 @@ mod tests {
         assert_eq!(read(&path)["a"].len(), 1, "statusline line read as a hook event");
         let sl = read_statusline(&path);
         assert_eq!(sl.rate_limits.as_ref().map(|r| r.time), Some(9));
-        assert_eq!(sl.context.get("a"), Some(&20.0), "last line per session wins");
+        assert_eq!(sl.context.get("a"), Some(&(50.0, 9)), "the newest time wins, not the last line");
         let _ = std::fs::remove_dir_all(&d);
     }
 
