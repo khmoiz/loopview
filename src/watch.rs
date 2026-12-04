@@ -98,6 +98,17 @@ pub fn next_due(sessions: &[Session], now: i64) -> Option<i64> {
         .min()
 }
 
+/// Takes the rest of a burst of events: returns once no event came for `quiet`, or after `cap` in total.
+fn settle(rx: &mpsc::Receiver<()>, quiet: Duration, cap: Duration) {
+    let end = std::time::Instant::now() + cap;
+    loop {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || rx.recv_timeout(quiet.min(left)).is_err() {
+            return;
+        }
+    }
+}
+
 /// Watches the dirs and writes events to `out` until the reader closes it (a closed pipe ends the watch with Ok).
 /// `read` gives all sessions with health set, and the newest rate-limit snapshot per source.
 /// `extra` is one more dir watched without its subdirs (the hook sink folder).
@@ -136,8 +147,7 @@ pub fn run(
             return Ok(());
         }
         // One write is often several file events: wait for the burst to end, then read once.
-        std::thread::sleep(Duration::from_millis(100));
-        while rx.try_recv().is_ok() {}
+        settle(&rx, Duration::from_millis(20), Duration::from_millis(100));
         let rates;
         (sessions, rates) = read();
         let next = state(&sessions);
@@ -239,5 +249,73 @@ mod tests {
         assert_eq!(next_due(&[s(100), s(50)], 100), Some(50 + STALLED_SECS + 1));
         assert_eq!(next_due(&[s(0)], STALLED_SECS + 1), Some(RECENT_SECS + 1));
         assert_eq!(next_due(&[s(0)], RECENT_SECS + 1), None);
+    }
+
+    #[test]
+    fn settle_takes_a_burst_and_stops_at_the_cap() {
+        let (tx, rx) = mpsc::channel();
+        let t = std::thread::spawn(move || {
+            for _ in 0..2 {
+                std::thread::sleep(Duration::from_millis(10));
+                tx.send(()).unwrap();
+            }
+            std::thread::sleep(Duration::from_secs(2));
+            tx.send(()).unwrap();
+        });
+        // Wide margins: a busy macOS host can stretch a 20 ms timer to about 150 ms.
+        let t0 = std::time::Instant::now();
+        settle(&rx, Duration::from_millis(50), Duration::from_secs(5));
+        assert!(t0.elapsed() < Duration::from_millis(1500), "returned on quiet, not at the cap");
+        assert!(rx.try_recv().is_err(), "both burst events taken");
+        t.join().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let feed = std::thread::spawn(move || {
+            while tx.send(()).is_ok() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let t0 = std::time::Instant::now();
+        settle(&rx, Duration::from_millis(20), Duration::from_millis(100));
+        assert!(t0.elapsed() < Duration::from_secs(2), "a steady stream still ends at the cap");
+        drop(rx);
+        feed.join().unwrap();
+    }
+
+    #[test]
+    fn two_writes_10ms_apart_give_one_refresh() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let d = std::env::temp_dir().join(format!("loopview-settle-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let d = d.canonicalize().unwrap();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let r = reads.clone();
+        let dirs = vec![d.clone()];
+        // The watch never ends here (nothing closes `out`); the thread ends with the test process.
+        std::thread::spawn(move || {
+            let read = move || {
+                r.fetch_add(1, Ordering::SeqCst);
+                (Vec::new(), BTreeMap::new())
+            };
+            run(&dirs, None, read, || 0, &mut std::io::sink())
+        });
+        let wait_for = |n: usize| {
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            while reads.load(Ordering::SeqCst) < n && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait_for(1);
+        // FSEvents can report the folder made just before the watch: let that settle, then count from here.
+        std::thread::sleep(Duration::from_millis(800));
+        let before = reads.load(Ordering::SeqCst);
+        let f = d.join("a.jsonl");
+        std::fs::write(&f, "1\n").unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+        std::fs::write(&f, "1\n2\n").unwrap();
+        wait_for(before + 1);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(reads.load(Ordering::SeqCst), before + 1, "two writes, one refresh");
+        let _ = std::fs::remove_file(&f);
     }
 }
