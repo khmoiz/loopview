@@ -224,30 +224,18 @@ fn wrap(cmd: &str, input: String) -> Option<Vec<u8>> {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             if matches!(child.try_wait(), Ok(None)) {
-                kill_tree(&mut child);
+                let _ = child.kill();
+                let _ = child.wait();
             }
             Some(buf)
         }
         Err(_) => {
-            // shortcut: on unix only `sh` is killed. A grandchild that keeps the pipe open lives on, but we no
-            // longer wait, and it holds no handle of ours. Upgrade to a process group if that ever matters.
-            kill_tree(&mut child);
+            // shortcut: only `sh` is killed. A grandchild that keeps the pipe open lives on, but we no longer wait.
+            let _ = child.kill();
+            let _ = child.wait();
             None
         }
     }
-}
-
-/// Stops the wrapped command. On Windows a child inherits our own stdout handle, so a grandchild that outlives
-/// `sh` (e.g. `sleep`) would keep our reader waiting: `taskkill /T` stops the whole tree.
-fn kill_tree(child: &mut std::process::Child) {
-    #[cfg(windows)]
-    let _ = std::process::Command::new("taskkill")
-        .args(["/T", "/F", "/PID", &child.id().to_string()])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 /// What the newest statusline lines say: the newest Claude limit snapshot, and per session the newest context
