@@ -374,19 +374,31 @@ pub(crate) fn file_id(m: &std::fs::Metadata) -> Option<(u64, u64)> {
 impl Cache {
     /// Reads what changed under `dir` since the last call and returns the same result as a full `read_dir`.
     pub fn refresh(&mut self, dir: &Path) -> Ingest {
+        self.refresh_with(dir, crate::par::threads())
+    }
+
+    /// `refresh` on at most `threads` threads. Tests use it to compare 1 thread with N.
+    #[doc(hidden)]
+    pub fn refresh_with(&mut self, dir: &Path, threads: usize) -> Ingest {
         let mut out = Ingest::default();
-        let mut seen: BTreeMap<PathBuf, FileState> = BTreeMap::new();
-        for (path, parent) in list_files(dir) {
-            let Ok(mut file) = std::fs::File::open(&path) else { continue };
-            out.files += 1;
+        // Each file reads on its own: old state in, new state out, on a few threads. Per-file work must not
+        // touch `self` or other shared state; work across files (the shared-session step) runs after the merge.
+        let jobs: Vec<_> = list_files(dir)
+            .into_iter()
+            .map(|(p, parent)| {
+                let old = self.files.remove(&p);
+                (p, parent, old)
+            })
+            .collect();
+        let done = crate::par::par_map(jobs, threads, |(path, parent, old)| {
+            let Ok(mut file) = std::fs::File::open(&path) else { return None };
             let meta = file.metadata().ok();
             let (len, mtime) = meta.as_ref().map_or((0, None), |m| (m.len(), m.modified().ok()));
             let id = meta.as_ref().and_then(file_id);
-            let old = self.files.remove(&path).filter(|f| f.parent == parent && f.id == id);
+            let old = old.filter(|f| f.parent == parent && f.id == id);
             let mut st = match old {
                 Some(f) if f.len == len && f.mtime == mtime => {
-                    seen.insert(path, f);
-                    continue;
+                    return Some((path, f));
                 }
                 // Append only: keep what was read when the file grew and the bytes before the offset did not change.
                 Some(f) if len >= f.off && mtime >= f.mtime && edge(&mut file, f.off) == f.edge => f,
@@ -414,8 +426,10 @@ impl Cache {
                 st.edge = edge(&mut file, end);
             }
             (st.off, st.len, st.mtime) = (end, len, mtime);
-            seen.insert(path, st);
-        }
+            Some((path, st))
+        });
+        let seen: BTreeMap<PathBuf, FileState> = done.into_iter().flatten().collect();
+        out.files = seen.len() as u64;
         self.files = seen;
         out.malformed = self.files.values().map(|f| f.view().1).sum();
 
