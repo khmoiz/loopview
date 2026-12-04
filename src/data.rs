@@ -317,6 +317,8 @@ pub struct Metrics {
     pub durations: Option<Durations>,
     /// Agent sessions from `--claude-code` and `--codex`. Empty without them.
     pub sessions: Vec<crate::claude::Session>,
+    /// Newest rate-limit snapshot per source (`codex`). Empty without a Codex transcript or a demo block.
+    pub rate_limits: BTreeMap<String, crate::ratelimit::RateLimits>,
 }
 
 /// Stats of one row, in minutes. A row with no items is left out of the file.
@@ -930,6 +932,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
             .collect(),
         durations: root.get("durations").filter(|d| d.is_object()).map(durations_of),
         sessions: Vec::new(),
+        rate_limits: BTreeMap::new(),
     })
 }
 

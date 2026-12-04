@@ -6,7 +6,9 @@ use serde_json::{json, Value};
 use crate::app::App;
 use crate::check::visible;
 use crate::claude::{Request, Session};
+use crate::codex;
 use crate::data::{self, Metrics, Queue, QueueCard, STATES};
+use crate::ratelimit;
 
 /// The wire columns of the Flow page, in order. A card on another wire stage is listed under its own name.
 const LANES: [&str; 6] = ["queued", "plan", "worker", "reviewer", "done", "advisor"];
@@ -28,6 +30,14 @@ pub fn json(app: &App, sessions: Option<&[Session]>, session: Option<&str>) -> R
     }
     let mut doc = serde_json::Map::new();
     doc.insert("schema_version".into(), json!(SCHEMA_VERSION));
+    // Per source: the newest Codex limit snapshot, or null when the source has none.
+    // Windows whose reset has passed read 0 and `stale: true`, as the header shows them.
+    let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
+    let rates: BTreeMap<&str, Value> = ["claude", codex::SOURCE]
+        .into_iter()
+        .map(|k| (k, app.metrics.rate_limits.get(k).map_or(Value::Null, |r| ratelimit::json_value(&r.at(rate_now)))))
+        .collect();
+    doc.insert("rate_limits".into(), json!(rates));
     if let Some(Value::Object(flow)) = flow_json(app) {
         doc.extend(flow);
     }
@@ -128,8 +138,8 @@ pub fn session_json(s: &Session, requests: Option<&[Request]>) -> Value {
         "health": s.health,
         "top_tools": top,
         "parent_id": s.parent_id,
-        "repo": null,
-        "branch": null,
+        "repo": s.repo,
+        "branch": s.branch,
         "requests": requests,
     })
 }
