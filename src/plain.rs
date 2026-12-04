@@ -6,7 +6,9 @@ use serde_json::{json, Value};
 use crate::app::App;
 use crate::check::visible;
 use crate::claude::Session;
+use crate::codex;
 use crate::data::{self, Metrics, Queue, QueueCard, STATES};
+use crate::ratelimit;
 
 /// The wire columns of the Flow page, in order. A card on another wire stage is listed under its own name.
 const LANES: [&str; 6] = ["queued", "plan", "worker", "reviewer", "done", "advisor"];
@@ -37,8 +39,14 @@ pub fn json(app: &App) -> Option<Value> {
     let health = json!({"colour": colour, "cause": cause});
     let refused: Vec<Value> =
         flow.engine.refused.iter().map(|(code, reason)| json!({"code": code, "reason": reason})).collect();
+    // Per source: the newest snapshot, or null when the source has none.
+    let rate_limits: BTreeMap<&str, Value> = ["claude", codex::SOURCE]
+        .into_iter()
+        .map(|k| (k, m.rate_limits.get(k).map_or(Value::Null, ratelimit::json_value)))
+        .collect();
     Some(json!({
         "board": app.board,
+        "rate_limits": rate_limits,
         "data_age_s": data::parse_iso(&flow.generated).map(|t| app.now - t),
         "counts": counts,
         "lanes": lanes,
