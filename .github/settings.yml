@@ -35,6 +35,7 @@ branches:
           - "drift / drift"
           - "dependency-review / dependency-review"
           - "review-gate"
+          - "pr-body / pr-body"
       enforce_admins: true
       required_linear_history: false
       required_conversation_resolution: true
