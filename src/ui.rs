@@ -1523,14 +1523,15 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
         .iter()
         .map(|r| {
             let names: Vec<String> = r.tools.iter().map(|n| n.to_string()).collect();
+            let tools = whole_entries(&names, tools_w);
             row_right(
                 vec![
                     crate::claude::hms(r.time, app.utc_offset),
                     clip(short_claude(r.model.as_deref()), 13),
                     count(Some(r.prompt)),
                     count(Some(r.output)),
-                    if r.error { "err" } else { "" }.to_string(),
-                    clip(&whole_entries(&names, tools_w), tools_w),
+                    if r.error { "err" } else { "-" }.to_string(),
+                    if tools.is_empty() { "-".to_string() } else { clip(&tools, tools_w) },
                 ],
                 &[2, 3],
             )
