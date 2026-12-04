@@ -55,6 +55,9 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
     let mut seen: HashSet<String> = HashSet::new();
     // Tool calls and errors since the last usage record belong to the next request.
     let mut pending: (Vec<Arc<str>>, bool) = (Vec::new(), false);
+    let mut streak = crate::claude::Streak::default();
+    // The name of the newest tool call: the command results below carry no tool name.
+    let mut last_tool: Arc<str> = Arc::from("?");
     let bad = for_each_object(r, |v| {
         let p = v.get("payload");
         let get = |k: &str| p.and_then(|p| p.get(k));
@@ -85,8 +88,9 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
                 let name = text("name").unwrap_or("?");
                 s.tool_calls += 1;
                 *s.tools.entry(name.to_string()).or_default() += 1;
+                last_tool = Arc::from(name);
                 if !pending.0.iter().any(|t| &**t == name) {
-                    pending.0.push(Arc::from(name));
+                    pending.0.push(last_tool.clone());
                 }
             }
             "event_msg" if text("type") == Some("item_completed") => {
@@ -96,6 +100,10 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
                 if is_cmd && code.is_some_and(|c| c != 0) {
                     s.tool_errors += 1;
                     pending.1 = true;
+                    // The request this call belongs to is pushed at the next usage record.
+                    streak.fail(&last_tool, Some(s.requests.len()));
+                } else if is_cmd && code.is_some() {
+                    streak.ok();
                 }
             }
             // One record per response; `token_count` events and cumulative totals are ignored, they repeat this.
@@ -113,7 +121,7 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
                     _ => Arc::from(m),
                 });
                 let (tools, error) = std::mem::take(&mut pending);
-                s.requests.push(Request { time, model, prompt, output, tools, error });
+                s.requests.push(Request { time, model, prompt, output, tools, error, repeat: false });
                 s.turns += 1;
                 s.peak_prompt_tokens = s.peak_prompt_tokens.max(prompt);
                 s.tokens_in = s.tokens_in.saturating_add(prompt);
@@ -131,6 +139,7 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
         }
         r.error |= pending.1;
     }
+    streak.apply(&mut s);
     s.requests.shrink_to_fit();
     (s, bad)
 }

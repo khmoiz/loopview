@@ -27,8 +27,10 @@ pub struct Session {
     pub tokens_out: u64,
     /// Epoch seconds of the newest record timestamp.
     pub last_record: Option<i64>,
-    /// alive, stalled or gone; None when there is no process data (Windows).
+    /// looping, alive, stalled or gone; None when there is no process data (Windows).
     pub health: Option<&'static str>,
+    /// The transcript ends with the same tool failing `LOOP_THRESHOLD` times or more in a row.
+    pub looping: bool,
     /// Project cwd: the newest record `cwd`, else the decoded project dir name. Used to match processes; never shown.
     pub cwd: Option<String>,
     /// One row per request, in first-seen order.
@@ -57,6 +59,48 @@ pub struct Request {
     pub tools: Vec<Arc<str>>,
     /// A tool result of this request was an error.
     pub error: bool,
+    /// A failed call of this request is part of the final loop (see `Session::looping`).
+    pub repeat: bool,
+}
+
+/// Failed calls of one tool in a row that make a session `looping`.
+pub const LOOP_THRESHOLD: u32 = 3;
+
+/// The current run of failed calls of one tool, while reading. Any successful result ends it.
+#[derive(Default)]
+pub(crate) struct Streak {
+    tool: Option<Arc<str>>,
+    count: u32,
+    /// Requests that hold a failed call of the run, so the detail view can mark them.
+    reqs: Vec<usize>,
+}
+
+impl Streak {
+    pub(crate) fn fail(&mut self, tool: &Arc<str>, req: Option<usize>) {
+        if self.tool.as_ref() != Some(tool) {
+            *self = Streak { tool: Some(tool.clone()), ..Default::default() };
+        }
+        self.count += 1;
+        if let Some(i) = req.filter(|i| !self.reqs.contains(i)) {
+            self.reqs.push(i);
+        }
+    }
+
+    pub(crate) fn ok(&mut self) {
+        *self = Streak::default();
+    }
+
+    /// Sets `looping` and the row markers when the run at the end reaches the threshold.
+    pub(crate) fn apply(self, s: &mut Session) {
+        s.looping = self.count >= LOOP_THRESHOLD;
+        if s.looping {
+            for i in self.reqs {
+                if let Some(r) = s.requests.get_mut(i) {
+                    r.repeat = true;
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -99,9 +143,11 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     Some("alive") => Some("alive"),
                     Some("stalled") => Some("stalled"),
                     Some("gone") => Some("gone"),
+                    Some("looping") => Some("looping"),
                     _ => None,
                 },
                 cwd: None,
+                looping: o.get("health").and_then(Value::as_str) == Some("looping"),
                 requests: requests
                     .iter()
                     .map(|r| Request {
@@ -115,6 +161,7 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                             .map(|t| t.iter().filter_map(Value::as_str).map(Arc::from).collect())
                             .unwrap_or_default(),
                         error: r.get("error").and_then(Value::as_bool).unwrap_or(false),
+                        repeat: r.get("repeat").and_then(Value::as_bool).unwrap_or(false),
                     })
                     .collect(),
             }
@@ -133,8 +180,9 @@ struct Acc {
     usage: HashMap<String, [u64; 4]>,
     /// Request key to its index in `s.requests`.
     req: HashMap<String, usize>,
-    /// tool_use id to its index in `s.requests`, so a later error result flags the request.
-    tool_req: HashMap<String, usize>,
+    /// tool_use id to its request index and tool name, so a later result flags the request and feeds the streak.
+    tool_req: HashMap<String, (usize, Arc<str>)>,
+    streak: Streak,
 }
 
 /// Longer lines are skipped and counted as malformed, so one huge record cannot exhaust memory.
@@ -264,17 +312,21 @@ fn read_record(v: &Value, stem: &str, project: Option<&str>, acc: &mut BTreeMap<
                         r.tools.push(Arc::from(name));
                     }
                     if let Some(id) = b.get("id").and_then(Value::as_str) {
-                        a.tool_req.insert(id.to_string(), *i);
+                        a.tool_req.insert(id.to_string(), (*i, Arc::from(name)));
                     }
                 }
             }
             Some("tool_result") if b.get("is_error").and_then(Value::as_bool) == Some(true) => {
                 a.s.tool_errors += 1;
                 let id = b.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
-                if let Some(&i) = a.tool_req.get(id) {
+                // Guard and hook blocks come back as error results too, so they count.
+                let (i, name) = a.tool_req.get(id).cloned().map_or((None, Arc::from("?")), |(i, n)| (Some(i), n));
+                if let Some(i) = i {
                     a.s.requests[i].error = true;
                 }
+                a.streak.fail(&name, i);
             }
+            Some("tool_result") => a.streak.ok(),
             _ => {}
         }
     }
@@ -337,6 +389,7 @@ fn skip_rest_of_line(r: &mut impl BufRead) -> std::io::Result<()> {
 
 fn finish(a: Acc) -> Session {
     let mut s = a.s;
+    a.streak.apply(&mut s);
     s.requests.shrink_to_fit();
     s.turns = a.usage.len() as u64;
     for (key, [i, cr, cw, o]) in a.usage {
