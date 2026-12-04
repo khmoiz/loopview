@@ -60,6 +60,29 @@ loopview --claude-code --plain --session <id-prefix>   # one session's requests,
 
 No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits. `loopview --demo --json` prints the flow data as one JSON object. With `--plain`, `--session <ID_PREFIX>` prints the request rows of each session whose id starts with that prefix.
 
+Agent sessions as JSON: add a session source to `--json`. The output gains `schema_version` (1) and a `sessions` array. Shape: `docs/schema/sessions.schema.json`.
+
+```sh
+loopview --json --claude-code --codex --session 3f9a
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | `1`. Bumped only when a field is dropped or changes meaning. |
+| `sessions[].id` | string | Session id from the transcript. |
+| `sessions[].source` | `claude_code` or `codex` | The agent that wrote it. |
+| `sessions[].model` | string or null | Last model seen. |
+| `sessions[].cwd` | string or null | Project folder from the transcript. |
+| `sessions[].started`, `last_record` | UTC time or null | Oldest and newest record. |
+| `sessions[].turns`, `tool_calls`, `errors` | integer | Model responses, tool calls, tool errors. |
+| `sessions[].peak_prompt_tokens` | integer | Largest prompt of one model call. Output does not count. |
+| `sessions[].health` | `alive`, `stalled`, `gone`, `no data` or null | From the live agent processes. |
+| `sessions[].top_tools` | array of `{name, calls}` | Up to 5 tools, most used first. |
+| `sessions[].parent_id`, `repo`, `branch` | string or null | Null until subagent, repo and branch support land. |
+| `sessions[].requests` | array or null | Null unless `--session` matched. Then one row per request: `time`, `model`, `prompt`, `output`, `error`, `tools`. |
+
+`sessions` is absent when no session source is on. Unknown values are null, never missing. The output holds counts and names only: no prompt or tool text.
+
 CI runs on Linux for every change. Pull requests into `release/*` and tags `v*` also build on macOS and Windows.
 
 ## What it is for

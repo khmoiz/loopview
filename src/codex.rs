@@ -62,6 +62,7 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
         let time = v.get("timestamp").and_then(Value::as_str).and_then(crate::data::parse_iso);
         if let Some(t) = time {
             s.last_record = s.last_record.max(Some(t));
+            s.first_record = Some(s.first_record.map_or(t, |f| f.min(t)));
         }
         match v.get("type").and_then(Value::as_str).unwrap_or("") {
             // A subagent file can hold its parent's meta too; the first one is this session.
