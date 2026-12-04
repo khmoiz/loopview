@@ -113,3 +113,18 @@ fn a_session_field_missing_from_the_schema_is_drift() {
 fn schema_path_sessions() -> String {
     "docs/schema/sessions.schema.json".to_string()
 }
+
+#[test]
+fn watch_events_match_the_events_schema() {
+    use loopview::watch::{diff, State, EVENTS};
+    let text = std::fs::read_to_string(repo("docs/schema/events.schema.json")).unwrap();
+    let schema: Value = serde_json::from_str(&text).unwrap();
+    let names: BTreeSet<String> =
+        schema["properties"]["event"]["enum"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().into()).collect();
+    assert_eq!(names, EVENTS.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>());
+    let new: State = [("x".to_string(), (loopview::claude::Source::Codex, Some("alive")))].into();
+    let e = &diff(&State::new(), &new, 1)[0];
+    assert_eq!(fields_drift("event", &keys(e), &keys(&schema["properties"])), Vec::<String>::new());
+    assert_eq!(schema_required(&text), keys(e), "every event field is required");
+    assert!(names.contains(e["event"].as_str().unwrap()));
+}
