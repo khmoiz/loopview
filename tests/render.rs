@@ -1969,3 +1969,15 @@ fn sessions_page_puts_the_live_session_first_at_80_columns() {
     let pos = |id: &str| rows.iter().position(|r| r.contains(id)).unwrap();
     assert!(pos("d0000001") < pos("a0000319"), "{rows:?}");
 }
+
+/// A cut Top tools list drops whole entries, so no shown name loses its count.
+#[test]
+fn sessions_top_tools_keep_every_shown_count_at_80_columns() {
+    let mut app = transcript_app();
+    let tools = [("Read", 22), ("Grep", 7), ("Glob", 4), ("Bash", 3)];
+    app.metrics.sessions[0].tools = tools.iter().map(|(n, c)| (n.to_string(), *c)).collect();
+    app.page = Page::Sessions;
+    let text = screen_text(&app, 80, 24);
+    assert!(text.contains("Read 22…") || text.contains("Read 22, Grep 7…"), "{text}");
+    assert!(!text.contains("Grep…"), "{text}");
+}

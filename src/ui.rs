@@ -1508,9 +1508,20 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
             let tools = tools
                 .iter()
-                .map(|(n, c)| format!("{} {c}", clip(n, tools_w.saturating_sub(c.to_string().len() + 1))))
-                .collect::<Vec<_>>()
-                .join(", ");
+                .map(|(n, c)| format!("{} {c}", clip(n, tools_w.saturating_sub(c.to_string().len() + 2))))
+                .collect::<Vec<_>>();
+            // Whole `name count` entries only, so every shown name keeps its count; `…` marks dropped ones.
+            let mut shown = String::new();
+            for (i, e) in tools.iter().enumerate() {
+                let sep = if shown.is_empty() { "" } else { ", " };
+                let more = usize::from(i + 1 < tools.len());
+                if !shown.is_empty() && shown.chars().count() + sep.len() + e.chars().count() + more > tools_w {
+                    shown.push('…');
+                    break;
+                }
+                shown += sep;
+                shown += e;
+            }
             row_right(
                 vec![
                     s.id.chars().take(8).collect(),
@@ -1520,7 +1531,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                     s.tool_errors.to_string(),
                     count(Some(s.peak_prompt_tokens)),
                     s.health.unwrap_or("-").to_string(),
-                    clip_words(&tools, tools_w),
+                    clip(&shown, tools_w),
                 ],
                 &[2, 3, 4, 5],
             )
