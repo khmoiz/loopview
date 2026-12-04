@@ -1680,8 +1680,8 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .iter()
         .enumerate()
         .map(|(i, &(s, child))| {
-            // `├` while more children of the same parent follow, `└` on the last one.
-            let last = !tree.get(i + 1).is_some_and(|n| n.1);
+            // `├` while a later child of the same parent follows in this subtree, `└` on the last one.
+            let last = !tree[i + 1..].iter().take_while(|n| n.1).any(|n| n.0.parent_id == s.parent_id);
             let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
             let tools = tools

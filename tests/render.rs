@@ -1943,6 +1943,30 @@ fn sessions_page_lists_fixture_sessions_with_their_top_tools() {
 }
 
 #[test]
+fn a_last_child_with_a_grandchild_gets_the_last_glyph() {
+    use loopview::claude::Session;
+    let s = |id: &str, parent: Option<&str>| Session {
+        id: id.into(),
+        parent_id: parent.map(str::to_string),
+        last_record: Some(NOW),
+        ..Default::default()
+    };
+    let mut app = App::new(data::empty(), PathBuf::from("none.json"), "jobhunter-loop".into(), NOW);
+    // p has children a and b; b (the last child) has a grandchild g.
+    app.metrics.sessions = vec![
+        s("p0000000", None),
+        s("a1111111", Some("p0000000")),
+        s("b2222222", Some("p0000000")),
+        s("g3333333", Some("b2222222")),
+    ];
+    app.page = Page::Sessions;
+    let text = screen_text(&app, 120, 34);
+    assert!(text.contains("├ a111"), "a has a later sibling: {text}");
+    assert!(text.contains("└ b222"), "b is the last child of p, even with g below it: {text}");
+    assert!(text.contains("└ g333"), "{text}");
+}
+
+#[test]
 fn sessions_page_nests_subagents_under_their_parent() {
     let mut app = App::new(data::empty(), PathBuf::from("none.json"), "jobhunter-loop".into(), NOW);
     app.metrics.sessions = loopview::claude::read_dir(std::path::Path::new("tests/fixtures/claude_subagents")).sessions;
