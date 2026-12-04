@@ -177,7 +177,7 @@ fn tools() -> Value {
         },
         {
             "name": "get_session",
-            "description": "Returns sessions whose id starts with `id`, in the `loopview --json` session schema, with requests (tool names only, never prompt text). At most 5 are returned; `total` says how many matched and `returned` how many are in the reply.",
+            "description": "Returns sessions whose id starts with `id`, in the `loopview --json` session schema, with requests. Each request has its time, model, `prompt` and `output` token counts, an error flag and the tool names. Never prompt or output text. At most 5 are returned; `total` says how many matched and `returned` how many are in the reply.",
             "annotations": read_only,
             "inputSchema": {
                 "type": "object",
