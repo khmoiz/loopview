@@ -1,4 +1,4 @@
-# Caller of the software-factory baseline, pinned to v0.9.0.
+# Caller of the software-factory baseline, pinned to v0.10.0.
 name: scorecard
 
 on:
@@ -15,4 +15,4 @@ jobs:
       contents: read
       actions: read
       security-events: write
-    uses: khmoiz/software-factory/.github/workflows/reusable-scorecard.yml@fa63edc44ce03b689104adb9a6b9fcfcef999a99  # v0.9.0
+    uses: khmoiz/software-factory/.github/workflows/reusable-scorecard.yml@5ac0c7e096cfc3566ac139ce1ffd711db2e27481  # v0.10.0
