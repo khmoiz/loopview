@@ -121,13 +121,14 @@
           ],
           "enum": [
             "looping",
+            "waiting",
             "alive",
             "stalled",
             "gone",
             "no data",
             null
           ],
-          "description": "looping: a record in the last 2 h and the transcript ends with one tool failing 3 times or more in a row; it wins over the rest. alive, stalled or gone from the live agent processes. no data: no process data. null: no recent record."
+          "description": "looping: a record in the last 2 h and the transcript ends with one tool failing 3 times or more in a row; it wins over the rest. waiting: the newest hook line (loopview --hook) at or after the last record is PermissionRequest or Notification, and the process is alive or stalled. A SessionEnd or Stop hook line there gives gone. alive, stalled or gone from the live agent processes. no data: no process data. null: no recent record."
         },
         "top_tools": {
           "type": "array",
