@@ -59,3 +59,57 @@ fn removing_a_required_field_from_a_schema_copy_is_drift() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("\"health\"") && found[0].contains("check.rs requires"), "{found:?}");
 }
+
+/// Field names of a JSON object, as a set.
+fn keys(v: &Value) -> BTreeSet<String> {
+    v.as_object().expect("an object").keys().cloned().collect()
+}
+
+/// The `properties` names of one $defs entry of the sessions schema.
+fn def_props(schema: &Value, name: &str) -> BTreeSet<String> {
+    keys(&schema["$defs"][name]["properties"])
+}
+
+/// One line per way the code output and the schema disagree about field names. Empty when they match.
+fn fields_drift(what: &str, code: &BTreeSet<String>, schema: &BTreeSet<String>) -> Vec<String> {
+    let mut out: Vec<String> =
+        code.difference(schema).map(|f| format!("{what}: the code writes \"{f}\" but the schema does not")).collect();
+    out.extend(schema.difference(code).map(|f| format!("{what}: the schema has \"{f}\" but the code does not")));
+    out
+}
+
+#[test]
+fn session_json_fields_match_the_sessions_schema() {
+    use loopview::claude::{Request, Session};
+    let text = std::fs::read_to_string(repo(&schema_path_sessions())).unwrap();
+    let schema: Value = serde_json::from_str(&text).unwrap();
+    // A session with requests, so the nullable `requests` key is written as an array and its items are checked too.
+    let s = Session { id: "x".into(), model: Some("m".into()), ..Default::default() };
+    let req = Request { tools: vec![std::sync::Arc::from("Read")], ..Default::default() };
+    let v = loopview::plain::session_json(&s, Some(std::slice::from_ref(&req)));
+    assert_eq!(fields_drift("session", &keys(&v), &def_props(&schema, "session")), Vec::<String>::new());
+    let row = &v["requests"][0];
+    assert_eq!(fields_drift("request", &keys(row), &def_props(&schema, "request")), Vec::<String>::new());
+    // Every field is required: unknown values are null, never missing.
+    let required: BTreeSet<String> = schema["$defs"]["session"]["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(required, def_props(&schema, "session"), "every session field is required");
+}
+
+#[test]
+fn a_session_field_missing_from_the_schema_is_drift() {
+    let text = std::fs::read_to_string(repo(&schema_path_sessions())).unwrap();
+    let mut schema: Value = serde_json::from_str(&text).unwrap();
+    schema["$defs"]["session"]["properties"].as_object_mut().unwrap().remove("health");
+    let code = keys(&loopview::plain::session_json(&loopview::claude::Session::default(), None));
+    let found = fields_drift("session", &code, &def_props(&schema, "session"));
+    assert_eq!(found, vec!["session: the code writes \"health\" but the schema does not".to_string()]);
+}
+
+fn schema_path_sessions() -> String {
+    "docs/schema/sessions.schema.json".to_string()
+}
