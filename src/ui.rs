@@ -865,6 +865,9 @@ fn card_state_text(s: CardState) -> String {
     }
 }
 
+/// Page height (rows) from which Roles and Models add their tall-terminal sections. 80x24 stays as it was.
+const TALL_BODY: u16 = 24;
+
 fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.executors.is_empty() && app.metrics.reviewers.is_empty() {
         return no_data(f, area, NO_METRICS, t);
@@ -932,6 +935,26 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let orch_body = section(f, orch, "Orchestrator (the chat model)", t);
     let orch_text = profile_label(&app.metrics, "default", orch_body.width as usize);
     f.render_widget(Paragraph::new(Line::styled(orch_text, t.text())), orch_body);
+    // On a tall body the per-role tokens take the rows the models table would leave empty. Usage with no span is left out, as on Tokens.
+    let roles_ctx: Vec<Group> =
+        app.metrics.context_groups("per_role").into_iter().filter(|g| g.name != "not_in_span").collect();
+    let bottom = if area.height >= TALL_BODY && !roles_ctx.is_empty() {
+        let [role_area, rest] =
+            Layout::vertical([Constraint::Length(roles_ctx.len() as u16 + 3), Constraint::Min(0)]).areas(bottom);
+        let role_body = section(f, role_area, "Tokens per run by role", t);
+        table(
+            f,
+            role_body,
+            &["Role", "Runs", "Tokens in", "Tokens out", "Cost"],
+            group_rows(&roles_ctx),
+            group_widths(),
+            None,
+            t,
+        );
+        rest
+    } else {
+        bottom
+    };
     let model_body = section(f, bottom, "Models (tokens per run)", t);
     let models = app.metrics.context_groups("per_model");
     if models.is_empty() {
@@ -2723,7 +2746,26 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         );
     }
     let body = section(f, area, "Models served (one row per model that ran; Flags names a fallback)", t);
-    let [table_area, legend_area] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(body);
+    // On a tall body the cards and profiles of each model fill the rows under its table.
+    let tall = area.height >= TALL_BODY;
+    let table_h = if tall { app.metrics.models.len() as u16 + 1 } else { 0 };
+    let [table_area, detail_area, legend_area] = Layout::vertical([
+        if tall { Constraint::Length(table_h) } else { Constraint::Min(0) },
+        if tall { Constraint::Min(0) } else { Constraint::Length(0) },
+        Constraint::Length(1),
+    ])
+    .areas(body);
+    if tall {
+        let rows = app
+            .metrics
+            .models
+            .iter()
+            .map(|m| row(vec![m.name.clone(), num_opt(m.cards), m.profiles.join(", "), tokens_mean(m.tokens_per_run)]))
+            .collect();
+        let detail = section(f, detail_area, "Cards and profiles per model", t);
+        let widths = vec![Constraint::Length(18), Constraint::Length(7), Constraint::Min(10), Constraint::Length(15)];
+        table(f, detail, &["Model", "Cards", "Profiles", "Tokens per run"], rows, widths, None, t);
+    }
     // At 80 columns Cache write and Per run are dropped; the other columns stay.
     let wide = body.width >= 110;
     let mut head = vec!["Model", "Runs", "Fresh"];
