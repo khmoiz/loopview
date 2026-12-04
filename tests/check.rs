@@ -404,8 +404,8 @@ fn check_with_missing_actions_config_equals_clean_home_with_no_env_override() {
 }
 
 #[test]
-fn a_finding_line_names_the_schema_of_its_file() {
+fn check_names_the_schema_once_for_a_file_with_findings() {
     let (_, out) = planted();
-    let line = out.lines().find(|l| l.starts_with("error metrics ")).unwrap_or_else(|| panic!("{out}"));
-    assert!(line.ends_with("(see docs/schema/metrics.schema.json)"), "{line}");
+    assert!(out.lines().any(|l| l.starts_with("error metrics ")), "{out}");
+    assert_eq!(out.matches("schema for metrics: docs/schema/metrics.schema.json").count(), 1, "{out}");
 }

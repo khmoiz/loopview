@@ -30,7 +30,7 @@ pub fn required(file: &str) -> &'static [&'static str] {
     }
 }
 
-/// The schema of a data file, relative to the repo root. `--check` names it on each finding line.
+/// The schema of a data file, relative to the repo root. `--check` names it once for each file with findings.
 pub fn schema_path(file: &str) -> String {
     format!("docs/schema/{file}.schema.json")
 }
@@ -638,9 +638,13 @@ pub fn run(file: Option<PathBuf>, flow: Option<PathBuf>, queue: Option<PathBuf>,
             Level::Error => "error",
             Level::Warn => "warn",
         };
-        let line = format!("{label} {} {} ({}): {} (see {})", f.file, f.at, f.check, f.msg, schema_path(f.file));
+        let line = format!("{label} {} {} ({}): {}", f.file, f.at, f.check, f.msg);
         text += &visible(&line);
         text.push('\n');
+    }
+    // One schema line per file with findings, not a suffix per finding: finding lines stay short at 80 columns.
+    for file in FILES.iter().filter(|file| findings.iter().any(|f| f.file == **file)) {
+        text += &format!("schema for {file}: {}\n", schema_path(file));
     }
     // The actions config is checked only when it exists. A missing file means actions are off, which is fine.
     let mut errors = errors;
