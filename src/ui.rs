@@ -1517,7 +1517,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     let title = format!("Session {} requests (Bksp back)", s.id.chars().take(8).collect::<String>());
     let body = section(f, area, &title, t);
     // Five fixed columns and five gaps; the tools column gets the rest.
-    let tools_w = (body.width as usize).saturating_sub(8 + 13 + 8 + 7 + 3 + 5).max(8);
+    let tools_w = (body.width as usize).saturating_sub(8 + 13 + 8 + 7 + 7 + 5).max(8);
     let rows = s
         .requests
         .iter()
@@ -1530,7 +1530,14 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
                     clip(short_claude(r.model.as_deref()), 13),
                     count(Some(r.prompt)),
                     count(Some(r.output)),
-                    if r.error { "err" } else { "-" }.to_string(),
+                    // `rep` adds to `err`, never hides it: a loop row is still a failed request.
+                    match (r.error, r.repeat) {
+                        (true, true) => "err rep",
+                        (false, true) => "rep",
+                        (true, false) => "err",
+                        _ => "-",
+                    }
+                    .to_string(),
                     if tools.is_empty() { "-".to_string() } else { clip(&tools, tools_w) },
                 ],
                 &[2, 3],
@@ -1542,7 +1549,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
         Constraint::Length(13),
         Constraint::Length(8),
         Constraint::Length(7),
-        Constraint::Length(3),
+        Constraint::Length(7),
         Constraint::Min(8),
     ];
     let head = ["Time", "Model", "Prompt", "Output", "Err", "Tools"];
@@ -1578,7 +1585,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .map(|(n, c)| format!("{} {c}", clip(n, tools_w.saturating_sub(c.to_string().len() + 2))))
                 .collect::<Vec<_>>();
             let shown = whole_entries(&tools, tools_w);
-            row_right(
+            let row = row_right(
                 vec![
                     session_cell(s, child.then_some(last), &m.sessions, session_w),
                     clip(short_claude(s.model.as_deref()), 15),
@@ -1590,7 +1597,13 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                     clip(&shown, tools_w),
                 ],
                 &[2, 3, 4, 5],
-            )
+            );
+            // A looping session is the one to stop or nudge: the whole row takes the error colour.
+            if s.health == Some("looping") {
+                row.style(t.state(State::Red))
+            } else {
+                row
+            }
         })
         .collect();
     let widths = vec![
@@ -3300,7 +3313,8 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "Tab / Shift-Tab    next or previous page",
         "1 to 9, 0          jump to a page",
         "S                  Sessions (with --claude-code)",
-        "Health  alive · stalled >10m · gone no agent · - old",
+        "Health  looping · alive · stalled >10m · gone · - old",
+        "Err     err failed · rep failed in the loop",
         "Up / Down, j / k   move the selection",
         "Enter              open the selected row",
         "Backspace          clear filter, else go back",

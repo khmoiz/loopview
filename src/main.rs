@@ -213,6 +213,18 @@ fn view(cli: &Cli) -> ExitCode {
                     println!("session {}: {h}", s.id);
                 }
             }
+            let loops = sessions.iter().filter(|s| s.health == Some("looping")).count();
+            if loops > 0 {
+                println!(
+                    "error sessions (looping): {loops} session(s) where one tool failed {} times or more in a row",
+                    claude::LOOP_THRESHOLD
+                );
+                if !ingest_only {
+                    // Its own findings print too; the exit is 1 either way.
+                    let _ = check::run(cli.file.clone(), cli.flow.clone(), cli.queue.clone(), &cli.board, now_epoch());
+                }
+                return ExitCode::FAILURE;
+            }
             if ingest_only {
                 return ExitCode::SUCCESS;
             }
