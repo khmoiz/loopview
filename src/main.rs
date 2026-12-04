@@ -282,16 +282,7 @@ fn view(cli: &Cli) -> ExitCode {
         metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
         gitinfo::fill(&mut metrics.sessions);
         set_health(&mut metrics.sessions, now);
-        if cli.claude_code.is_some() {
-            // `--statusline` snapshots: Claude limits for the header and `--json`, context percent per session.
-            let sl = hooks::read_statusline(&hooks::events_path());
-            if let Some(r) = sl.rate_limits {
-                metrics.rate_limits.insert("claude".to_string(), r);
-            }
-            for s in &mut metrics.sessions {
-                s.context_pct = sl.context.get(&s.id).copied();
-            }
-        }
+        join_statusline(cli, &mut metrics.sessions, &mut metrics.rate_limits);
     }
     if cli.json {
         let mut app = App::new(metrics, file, cli.board.clone(), now);
@@ -378,7 +369,10 @@ fn serve_mcp(cli: &Cli) -> ExitCode {
         eprintln!("loopview: --mcp needs --claude-code, --codex or --demo");
         return ExitCode::from(2);
     }
-    let load = || (mcp_sessions(cli), mcp_card_ids(cli));
+    let load = || {
+        let (sessions, rates) = mcp_sessions(cli);
+        (sessions, mcp_card_ids(cli), rates)
+    };
     let stdin = std::io::stdin().lock();
     match mcp::serve(stdin, std::io::stdout().lock(), load, now_epoch) {
         Ok(()) => ExitCode::SUCCESS,
@@ -400,22 +394,36 @@ fn mcp_card_ids(cli: &Cli) -> Vec<String> {
     loopview::cardlink::ids_of(flow.as_ref(), metrics.as_ref().map_or(&[][..], |m| m.cards.as_slice()))
 }
 
-/// The sessions the MCP tools see: the same sources and health as `--json`.
-fn mcp_sessions(cli: &Cli) -> Vec<loopview::claude::Session> {
+/// The sessions and rate limits the MCP tools see: the same sources, health and snapshots as `--json`.
+fn mcp_sessions(cli: &Cli) -> (Vec<loopview::claude::Session>, Rates) {
     if cli.demo {
         let mut sessions = claude::demo_sessions(DEMO_SESSIONS);
         sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
-        return sessions;
+        let rates = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v, now_epoch())).unwrap_or_default();
+        return (sessions, rates);
     }
-    let mut all: Vec<_> = cli
-        .claude_code
-        .iter()
-        .flat_map(|d| claude::read_dir(&d.clone().unwrap_or_else(claude::default_dir)).sessions)
-        .collect();
-    all.extend(cli.codex.iter().flat_map(|d| codex::read_dir(&d.clone().unwrap_or_else(codex::default_dir)).sessions));
+    let mut all = Vec::new();
+    let mut rates = Rates::new();
+    let claude = cli.claude_code.iter().map(|d| claude::read_dir(&d.clone().unwrap_or_else(claude::default_dir)));
+    let codex = cli.codex.iter().map(|d| codex::read_dir(&d.clone().unwrap_or_else(codex::default_dir)));
+    for i in claude.chain(codex) {
+        all.extend(i.sessions);
+        rates.extend(i.rate_limits);
+    }
     all.sort_by_key(|s| std::cmp::Reverse(s.last_record));
     set_health(&mut all, now_epoch());
-    all
+    join_statusline(cli, &mut all, &mut rates);
+    (all, rates)
+}
+
+type Rates = std::collections::BTreeMap<String, ratelimit::RateLimits>;
+
+/// With --claude-code: the `--statusline` snapshots give the Claude limits and each session's context percent.
+/// The screen, `--json`, `--watch` and `--mcp` all read them here.
+fn join_statusline(cli: &Cli, sessions: &mut [loopview::claude::Session], rates: &mut Rates) {
+    if cli.claude_code.is_some() {
+        hooks::join_statusline(sessions, rates, &hooks::read_statusline(&hooks::events_path()));
+    }
 }
 
 /// `--watch --json`: watches the transcript dirs given by --claude-code and --codex.
@@ -429,12 +437,13 @@ fn watch(cli: &Cli) -> ExitCode {
     }
     let read = || {
         let mut all = Vec::new();
-        let mut rates = std::collections::BTreeMap::new();
+        let mut rates = Rates::new();
         for i in claude_dir.iter().map(|d| claude::read_dir(d)).chain(codex_dir.iter().map(|d| codex::read_dir(d))) {
             all.extend(i.sessions);
             rates.extend(i.rate_limits);
         }
         set_health(&mut all, now_epoch());
+        join_statusline(cli, &mut all, &mut rates);
         (all, rates)
     };
     // The hook sink folder too: a SessionEnd line gives `session_gone` at once. Made here, so the first hook line

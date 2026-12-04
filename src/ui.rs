@@ -348,11 +348,16 @@ fn row(cells: Vec<String>) -> Row<'static> {
 
 /// A row whose cells at the `right` indexes are right-aligned, so numbers line up.
 fn row_right(cells: Vec<String>, right: &[usize]) -> Row<'static> {
+    row_right_with(cells, right, None)
+}
+
+/// `row_right` with one cell (index) in its own style.
+fn row_right_with(cells: Vec<String>, right: &[usize], styled: Option<(usize, Style)>) -> Row<'static> {
     let cell = |(i, c): (usize, String)| {
-        if right.contains(&i) {
-            Cell::from(Line::from(c).right_aligned())
-        } else {
-            Cell::from(c)
+        let cell = if right.contains(&i) { Cell::from(Line::from(c).right_aligned()) } else { Cell::from(c) };
+        match styled {
+            Some((at, st)) if at == i => cell.style(st),
+            _ => cell,
         }
     };
     Row::new(cells.into_iter().enumerate().map(cell).collect::<Vec<_>>())
@@ -1580,7 +1585,9 @@ fn whole_entries(entries: &[String], w: usize) -> String {
 
 /// One session's requests: time, model, prompt and output tokens, tool names, error flag. Bksp goes back.
 fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Session, t: &Theme) {
-    let ctx = s.context_pct.map(|p| format!(" · ctx {p:.0}%")).unwrap_or_default();
+    // An old value gets its age, as an old limit snapshot does: `ctx 74% (12m ago)`.
+    let age = ctx_age(s, app).and_then(crate::ratelimit::age_label).map(|a| format!(" {a}")).unwrap_or_default();
+    let ctx = s.context_pct.map(|p| format!(" · ctx {p:.0}%{age}")).unwrap_or_default();
     let title = format!("Session {} requests{ctx} (Bksp back)", s.id.chars().take(8).collect::<String>());
     let mut body = section(f, area, &title, t);
     // Hook marks (failures, compaction) take the last body line, newest first so a cut drops the oldest.
@@ -1696,11 +1703,16 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 s.tool_errors.to_string(),
                 count(Some(s.peak_prompt_tokens)),
             ]);
+            // An old context value keeps its place and turns amber (red past DATA_RED_SECS), like an old limit snapshot.
+            let old_ctx = match ctx_age(s, app) {
+                Some(a) if wide && s.context_pct.is_some() => Some((cells.len(), data_age(a, t).1)),
+                _ => None,
+            };
             if wide {
                 cells.push(s.context_pct.map_or("-".to_string(), |p| format!("{p:.0}%")));
             }
             cells.extend([s.health.unwrap_or("-").to_string(), clip(&shown, tools_w)]);
-            let row = row_right(cells, right);
+            let row = row_right_with(cells, right, old_ctx);
             // A looping session is the one to stop or nudge: the whole row takes the error colour.
             // A waiting session needs a human: amber.
             match s.health {
@@ -1735,6 +1747,15 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     widths.extend([Constraint::Length(7), Constraint::Min(8)]);
     names.extend(["Health", "Top tools"]);
     table_right(f, body, &names, rows, widths, Some(app.selected()), t, right);
+}
+
+/// Seconds after which a context percent is old: the screen marks it.
+pub const CTX_OLD_SECS: i64 = 10 * 60;
+
+/// The age of a session's context snapshot when it is older than CTX_OLD_SECS, else None.
+fn ctx_age(s: &crate::claude::Session, app: &App) -> Option<i64> {
+    let now = app.metrics.generated_epoch.unwrap_or(app.now);
+    s.context_time.map(|c| now - c).filter(|a| *a > CTX_OLD_SECS)
 }
 
 /// The Session cell: a child is indented under its parent, a parent shows its child count.
@@ -3563,6 +3584,36 @@ mod render_tests {
         app.session = Some("7f3a9c21-4b8e-4d2a-9e61-0c5d8b2f1a47".into());
         let (rows, _) = rows_of(app, Page::Sessions, 80, 24, false);
         assert!(rows.iter().any(|r| r.contains("ctx 74%")), "no ctx in detail title");
+    }
+
+    /// A context value older than 10 min: amber in the Ctx cell and its age in the detail title. A fresh one: no mark.
+    #[test]
+    fn old_context_percent_is_marked() {
+        // Not the first row: the selected row's highlight would hide the cell colour.
+        let id = "98c06d2b-e4a1-47f5-9b38-3d6e0a1c7f29";
+        let with_age = |age: i64| {
+            let mut app = demo_with_limits(false);
+            let now = app.metrics.generated_epoch.unwrap_or(app.now);
+            let s = app.metrics.sessions.iter_mut().find(|s| s.id == id).unwrap();
+            (s.context_pct, s.context_time) = (Some(33.0), Some(now - age));
+            app
+        };
+        let cell_fg = |app: App| {
+            let (rows, buf) = rows_of(app, Page::Sessions, 120, 40, true);
+            let y = rows.iter().position(|r| r.contains("98c06d2b")).expect("demo row");
+            let x = rows[y].find("33%").expect("ctx cell");
+            let x = rows[y][..x].chars().count() as u16;
+            buf[(x, y as u16)].fg
+        };
+        let theme = Theme::new(true, false);
+        assert_eq!(Some(cell_fg(with_age(12 * 60))), paint(&theme, AMBER_C).fg, "old ctx not amber");
+        assert_ne!(Some(cell_fg(with_age(60))), paint(&theme, AMBER_C).fg, "fresh ctx marked");
+        for (age, want) in [(12 * 60, "ctx 33% (12m ago)"), (60, "ctx 33% (Bksp")] {
+            let mut app = with_age(age);
+            app.session = Some(id.into());
+            let (rows, _) = rows_of(app, Page::Sessions, 80, 24, false);
+            assert!(rows.iter().any(|r| r.contains(want)), "{want:?} not in detail title");
+        }
     }
 
     #[test]

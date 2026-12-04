@@ -99,6 +99,7 @@ args = ["--mcp", "--codex"]
 | `sessions[].parent_id`, `repo`, `branch` | string or null | Null until subagent, repo and branch support land. |
 | `sessions[].card` | string or null | Card id the session works on. Rule: the first known card id (Flow or metrics cards) that is a whole token in the worktree folder name, else in the branch. Examples: `t143`, `t-143`, `feat/x-t143`. A number that is no loaded card id never matches. Null when none matches. |
 | `sessions[].context_percent` | number or null | Context fill in percent from the newest `--statusline` snapshot of the session. Null without one. |
+| `sessions[].context_time` | integer or null | Epoch seconds of that snapshot. The newest snapshot by time wins. Null without one. |
 | `sessions[].requests` | array or null | Null unless `--session` matched. Then one row per request: `time`, `model`, `prompt`, `output`, `error`, `tools`. |
 
 `sessions` is absent when no session source is on. Unknown values are null, never missing. The output holds counts and names only: no prompt or tool text.
@@ -151,7 +152,7 @@ If you already have a `hooks` block, merge these events into it. Use the full pa
 
 Context fill and the 5 h and 7 day limits of Claude Code come only to the statusline command. `loopview --statusline` reads that JSON on stdin and prints one short line, such as `ctx 42% · 5h 30% · wk 12%`. It also adds one line to the events file. That line keeps the session id, time, model id, context percent and the two limit windows (percent and reset time). It never keeps cost (use ccusage for cost) or workspace text. It always exits 0 and prints `loopview` on bad input.
 
-With `--claude-code`, the header shows the newest Claude limits (`claude 5h 30% · wk 12%`) after the Codex limits. When both do not fit, the older snapshot goes first. `--json` fills `rate_limits.claude` in the same shape as `rate_limits.codex`. Context percent is per session: `sessions[].context_percent` in `--json`, a `Ctx` column on the Sessions page from 120 columns, and `ctx 42%` in the session detail title.
+With `--claude-code`, the header shows the newest Claude limits (`claude 5h 30% · wk 12%`) after the Codex limits. When both do not fit, the older snapshot goes first. `--json` fills `rate_limits.claude` in the same shape as `rate_limits.codex`. Context percent is per session: `sessions[].context_percent` in `--json`, a `Ctx` column on the Sessions page from 120 columns, and `ctx 42%` in the session detail title. A value older than 10 min shows in amber in the `Ctx` column and with its age in the title (`ctx 42% (12m ago)`). `--watch` and `--mcp` read the same snapshots: `--watch` sends `rate_limit_reached` for `claude`, and `--mcp` `list_sessions` returns `rate_limits` in the `--json` shape.
 
 Add it yourself in `~/.claude/settings.json`:
 
