@@ -1,7 +1,7 @@
 //! Reads Claude Code transcripts (`<dir>/*/*.jsonl`). Read only. Keeps counts, token numbers and tool names;
 //! never prompt, code or error text.
 use std::collections::{BTreeMap, HashMap};
-use std::io::BufRead;
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -44,7 +44,12 @@ struct Acc {
     usage: HashMap<String, [u64; 4]>,
 }
 
+/// Longer lines are skipped and counted as malformed, so one huge record cannot exhaust memory.
+/// shortcut: 16 MiB per line bounds memory, a real record over that is skipped; raise it if usage is lost.
+const MAX_LINE: u64 = 16 << 20;
+
 /// Reads every `<dir>/*/*.jsonl`, line by line. A missing or unreadable dir gives an empty result, never an error.
+/// Symlinks are skipped, so a link cannot pull in files from outside the transcript dir.
 pub fn read_dir(dir: &Path) -> Ingest {
     let mut acc: BTreeMap<String, Acc> = BTreeMap::new();
     let mut out = Ingest::default();
@@ -52,10 +57,11 @@ pub fn read_dir(dir: &Path) -> Ingest {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.path().is_dir())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "jsonl") && p.is_file())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
         .collect();
     files.sort();
     for path in files {
@@ -68,14 +74,28 @@ pub fn read_dir(dir: &Path) -> Ingest {
     out
 }
 
-/// Reads one transcript. Returns the count of malformed lines.
-fn read_lines(r: impl BufRead, stem: &str, acc: &mut BTreeMap<String, Acc>) -> u64 {
+/// Reads one transcript. Returns the count of malformed lines. An I/O error ends this file and counts once.
+fn read_lines(mut r: impl BufRead, stem: &str, acc: &mut BTreeMap<String, Acc>) -> u64 {
     let mut bad = 0;
-    for line in r.split(b'\n') {
-        let Ok(line) = line else {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match r.by_ref().take(MAX_LINE + 1).read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => {
+                bad += 1;
+                break;
+            }
+        }
+        if line.len() as u64 > MAX_LINE && line.last() != Some(&b'\n') {
             bad += 1;
+            if skip_rest_of_line(&mut r).is_err() {
+                bad += 1;
+                break;
+            }
             continue;
-        };
+        }
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
@@ -134,13 +154,87 @@ fn read_lines(r: impl BufRead, stem: &str, acc: &mut BTreeMap<String, Acc>) -> u
     bad
 }
 
+/// Drops the bytes up to and including the next newline, without holding them.
+fn skip_rest_of_line(r: &mut impl BufRead) -> std::io::Result<()> {
+    loop {
+        let avail = r.fill_buf()?;
+        if avail.is_empty() {
+            return Ok(());
+        }
+        match avail.iter().position(|&b| b == b'\n') {
+            Some(i) => {
+                r.consume(i + 1);
+                return Ok(());
+            }
+            None => {
+                let n = avail.len();
+                r.consume(n);
+            }
+        }
+    }
+}
+
 fn finish(a: Acc) -> Session {
     let mut s = a.s;
     s.turns = a.usage.len() as u64;
     for [i, cr, cw, o] in a.usage.into_values() {
-        s.peak_prompt_tokens = s.peak_prompt_tokens.max(i + cr + cw);
-        s.tokens_in += i + cr + cw;
-        s.tokens_out += o;
+        let prompt = i.saturating_add(cr).saturating_add(cw);
+        s.peak_prompt_tokens = s.peak_prompt_tokens.max(prompt);
+        s.tokens_in = s.tokens_in.saturating_add(prompt);
+        s.tokens_out = s.tokens_out.saturating_add(o);
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Yields `data`, then an I/O error.
+    struct Broken<'a>(&'a [u8]);
+    impl Read for Broken<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.is_empty() {
+                return Err(std::io::Error::other("disk gone"));
+            }
+            let n = buf.len().min(self.0.len());
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    const REC: &str =
+        r#"{"type":"assistant","sessionId":"s1","requestId":"r1","message":{"model":"m","usage":{"input_tokens":1}}}"#;
+
+    #[test]
+    fn overlong_line_is_skipped_and_the_next_line_is_read() {
+        let big = vec![b'x'; MAX_LINE as usize + 10];
+        let mut data = big;
+        data.extend_from_slice(
+            format!(
+                "
+{REC}
+"
+            )
+            .as_bytes(),
+        );
+        let mut acc = BTreeMap::new();
+        assert_eq!(read_lines(std::io::Cursor::new(data), "s1", &mut acc), 1);
+        assert_eq!(acc["s1"].s.model.as_deref(), Some("m"));
+    }
+
+    #[test]
+    fn io_error_counts_once_and_ends_the_file() {
+        let mut data = format!(
+            "{REC}
+"
+        )
+        .into_bytes();
+        data.extend_from_slice(br#"{"type":"assistant""#);
+        let mut acc = BTreeMap::new();
+        let bad = read_lines(std::io::BufReader::new(Broken(&data)), "s1", &mut acc);
+        assert_eq!(bad, 1);
+        assert_eq!(acc["s1"].usage.len(), 1);
+    }
 }
