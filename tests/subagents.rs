@@ -1,0 +1,112 @@
+//! Subagent sessions (#147) on synthetic fixtures: a Claude Code parent with two children, a Codex spawn.
+use std::path::Path;
+
+use loopview::claude::{self, Session};
+
+const DIR: &str = "tests/fixtures/claude_subagents";
+const PARENT: &str = "e0000147-0000-4000-8000-000000000147";
+
+fn get<'a>(all: &'a [Session], id: &str) -> &'a Session {
+    all.iter().find(|s| s.id == id).expect("session in fixture")
+}
+
+#[test]
+fn children_are_their_own_sessions_with_parent_id() {
+    let i = claude::read_dir(Path::new(DIR));
+    assert_eq!((i.files, i.sessions.len()), (3, 3));
+    assert_eq!(get(&i.sessions, PARENT).parent_id, None);
+    for c in ["agent-c1000001", "agent-c2000002"] {
+        assert_eq!(get(&i.sessions, c).parent_id.as_deref(), Some(PARENT));
+    }
+    let c1 = get(&i.sessions, "agent-c1000001");
+    assert_eq!((c1.turns, c1.tokens_in, c1.tokens_out, c1.tool_calls), (2, 70, 7, 2));
+}
+
+#[test]
+fn parent_usage_is_not_changed_and_a_shared_request_counts_once() {
+    let i = claude::read_dir(Path::new(DIR));
+    let p = get(&i.sessions, PARENT);
+    // req_p1 is split over two records; req_shared is also in child c2 and stays with the parent.
+    assert_eq!((p.turns, p.tokens_in, p.tokens_out), (3, 350, 35));
+    let c2 = get(&i.sessions, "agent-c2000002");
+    assert_eq!((c2.turns, c2.tokens_in, c2.tokens_out), (1, 60, 6));
+    let total: u64 = i.sessions.iter().map(|s| s.tokens_in).sum();
+    assert_eq!(total, 350 + 70 + 60);
+}
+
+#[test]
+fn parent_health_does_not_change_because_of_children() {
+    let i = claude::read_dir(Path::new(DIR));
+    let now = loopview::data::parse_iso("2026-01-03T10:06:30Z").unwrap();
+    let procs = loopview::procs::parse_ps(include_str!("fixtures/ps.txt"));
+    let cwds = std::collections::HashMap::new();
+    let mut all = i.sessions.clone();
+    loopview::procs::set_health(&mut all, Some(&procs), &cwds, now);
+    let mut alone: Vec<Session> = i.sessions.iter().filter(|s| s.parent_id.is_none()).cloned().collect();
+    loopview::procs::set_health(&mut alone, Some(&procs), &cwds, now);
+    assert_eq!(get(&all, PARENT).health, alone[0].health);
+}
+
+#[test]
+fn nest_puts_children_under_the_parent() {
+    let i = claude::read_dir(Path::new(DIR));
+    let refs: Vec<&Session> = i.sessions.iter().collect();
+    let n = claude::nest(&refs);
+    assert_eq!(n[0].0.id, PARENT);
+    assert!(!n[0].1 && n[1].1 && n[2].1);
+    assert_eq!(claude::child_count(&i.sessions, PARENT), 2);
+}
+
+#[test]
+fn plain_names_the_parent_and_counts_children() {
+    let i = claude::read_dir(Path::new(DIR));
+    let text = loopview::plain::sessions(&i.sessions);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[1].starts_with(PARENT) && lines[1].ends_with(" children 2"), "{text}");
+    assert!(lines[2].ends_with(&format!(" parent {PARENT}")), "{text}");
+}
+
+#[test]
+fn codex_spawned_thread_gets_parent_id() {
+    let i = loopview::codex::read_dir(Path::new("tests/fixtures/codex_subagents"));
+    let child = get(&i.sessions, "c0dex147-0000-4000-8000-000000000002");
+    assert_eq!(child.parent_id.as_deref(), Some("c0dex147-0000-4000-8000-000000000001"));
+    assert_eq!(get(&i.sessions, "c0dex147-0000-4000-8000-000000000001").parent_id, None);
+}
+
+#[test]
+fn json_children_carry_the_parent_id_and_the_parent_has_null() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_loopview"))
+        .args(["--json", "--claude-code", DIR])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let list = v["sessions"].as_array().expect("sessions array");
+    let by = |id: &str| list.iter().find(|s| s["id"] == id).expect("session in --json").clone();
+    assert!(by(PARENT)["parent_id"].is_null());
+    for c in ["agent-c1000001", "agent-c2000002"] {
+        assert_eq!(by(c)["parent_id"], PARENT);
+    }
+}
+
+/// A link named `subagents` and a linked child file both point outside the transcript dir: neither is read.
+#[cfg(unix)]
+#[test]
+fn linked_subagents_folder_and_files_are_not_read() {
+    use std::os::unix::fs::symlink;
+    let root = std::env::temp_dir().join(format!("loopview-subagents-link-{}", std::process::id()));
+    let outside = root.join("outside");
+    let proj = root.join("projects/proj");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(proj.join("p1")).unwrap();
+    std::fs::create_dir_all(proj.join("p2/subagents")).unwrap();
+    let rec =
+        r#"{"type":"assistant","sessionId":"x","requestId":"r9","message":{"model":"m","usage":{"input_tokens":7}}}"#;
+    std::fs::write(outside.join("agent-out.jsonl"), format!("{rec}\n")).unwrap();
+    symlink(&outside, proj.join("p1/subagents")).unwrap();
+    symlink(outside.join("agent-out.jsonl"), proj.join("p2/subagents/agent-link.jsonl")).unwrap();
+    let i = claude::read_dir(&root.join("projects"));
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!((i.files, i.sessions.len()), (0, 0), "{:?}", i.sessions.iter().map(|s| &s.id).collect::<Vec<_>>());
+}

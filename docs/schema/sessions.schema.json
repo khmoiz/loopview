@@ -52,7 +52,7 @@
           },
           "description": "Most-used tools, highest call count first. At most 5."
         },
-        "parent_id": { "type": ["string", "null"], "description": "Parent session id for a subagent. Null until subagent support lands." },
+        "parent_id": { "type": ["string", "null"], "description": "Id of the session that started this subagent. Null for a top-level session." },
         "repo": { "type": ["string", "null"], "description": "Null until repo detection lands." },
         "branch": { "type": ["string", "null"], "description": "Null until branch detection lands." },
         "requests": {

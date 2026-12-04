@@ -1560,12 +1560,17 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     // The headers name the columns, so the title shows only the active sort.
     let body = section(f, area, &format!("Agent sessions (sort: {})", app.session_sort.label()), t);
-    // The seven fixed columns (57) and their seven gaps take the rest of the row; the tools column gets what is left.
-    let tools_w = (body.width as usize).saturating_sub(57 + 7).max(8);
-    let rows = app
-        .visible_sessions()
-        .into_iter()
-        .map(|s| {
+    // Session is 11 wide from 100 columns up, else 8: narrow screens keep the 15-wide Model column for Codex names.
+    let session_w: usize = if body.width >= 100 { 11 } else { 8 };
+    // The seven fixed columns (49 plus Session) and their seven gaps take the rest; the tools column gets what is left.
+    let tools_w = (body.width as usize).saturating_sub(49 + session_w + 7).max(8);
+    let tree = crate::claude::nest(&app.visible_sessions());
+    let rows = tree
+        .iter()
+        .enumerate()
+        .map(|(i, &(s, child))| {
+            // `├` while more children of the same parent follow, `└` on the last one.
+            let last = !tree.get(i + 1).is_some_and(|n| n.1);
             let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
             let tools = tools
@@ -1575,7 +1580,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let shown = whole_entries(&tools, tools_w);
             row_right(
                 vec![
-                    s.id.chars().take(8).collect(),
+                    session_cell(s, child.then_some(last), &m.sessions, session_w),
                     clip(short_claude(s.model.as_deref()), 15),
                     s.turns.to_string(),
                     s.tool_calls.to_string(),
@@ -1589,7 +1594,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         })
         .collect();
     let widths = vec![
-        Constraint::Length(8),
+        Constraint::Length(session_w as u16),
         Constraint::Length(15),
         Constraint::Length(5),
         Constraint::Length(5),
@@ -1608,6 +1613,25 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         t,
         &[2, 3, 4, 5],
     );
+}
+
+/// The Session cell: a child is indented under its parent, a parent shows its child count.
+/// `child` is Some(is last child) for a child row. The cell never runs past `w` chars, so it cannot touch Model.
+fn session_cell(s: &crate::claude::Session, child: Option<bool>, all: &[crate::claude::Session], w: usize) -> String {
+    if let Some(last) = child {
+        let id = s.id.strip_prefix("agent-").unwrap_or(&s.id);
+        let id: String = id.chars().take(w.saturating_sub(2).min(8)).collect();
+        return format!("{} {id}", if last { '└' } else { '├' });
+    }
+    match crate::claude::child_count(all, &s.id) {
+        0 => s.id.chars().take(8).collect(),
+        n => {
+            // The id gives up chars so the count always shows whole.
+            let count = format!(" +{n}");
+            let id: String = s.id.chars().take(w.saturating_sub(count.len()).min(8)).collect();
+            format!("{id}{count}")
+        }
+    }
 }
 
 fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
