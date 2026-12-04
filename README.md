@@ -18,7 +18,7 @@ The recording uses the built-in demo board. Every name and number in it is made 
 
 ## Try it
 
-Download a prebuilt binary (macOS arm64 and x86_64, Linux x86_64, Windows x86_64) from the [release page](https://github.com/khmoiz/loopview/releases), or build it yourself with a recent stable Rust toolchain from [rustup.rs](https://rustup.rs). I build with Rust 1.100.
+Download a prebuilt binary (macOS arm64 and x86_64, Linux x86_64, Windows x86_64) from the [release page](https://github.com/khmoiz/loopview/releases). To build it yourself, use a recent stable Rust toolchain from [rustup.rs](https://rustup.rs). I build with Rust 1.100.
 
 ```sh
 cargo install --git https://github.com/khmoiz/loopview --tag v0.5.0
@@ -293,7 +293,7 @@ Open pull requests against `main`. For a patch fix to a release, open the pull r
 
 ## Checks
 
-The pre-commit hook runs `cargo fmt --check` and `gitleaks`. The pre-push hook runs `cargo clippy`, `cargo test` and `cargo deny check`. Install the hooks with one command, from a clone of khmoiz/software-factory: `python3 baseline/hooks/install.py --ref v0.8.0 --repo .`
+The pre-commit hook runs `cargo fmt --check` and `gitleaks`. The pre-push hook runs `cargo clippy`, `cargo test` and `cargo deny check`. Install the hooks with one command, from a clone of khmoiz/software-factory: `python3 baseline/hooks/install.py --ref v0.9.0 --repo .`
 
 ## Develop
 
