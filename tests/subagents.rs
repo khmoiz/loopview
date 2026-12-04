@@ -54,7 +54,7 @@ fn nest_puts_children_under_the_parent() {
     let n = claude::nest(&refs);
     assert_eq!(n[0].0.id, PARENT);
     assert!(!n[0].1 && n[1].1 && n[2].1);
-    assert_eq!(claude::child_count(&i.sessions, PARENT), 2);
+    assert_eq!(claude::descendant_count(&i.sessions, PARENT), 2);
 }
 
 #[test]
@@ -164,4 +164,28 @@ fn nest_11000_sessions_is_within_budget() {
     }
     eprintln!("nest 11000: best {:?} (budget {budget_ms} ms, debug={})", best, cfg!(debug_assertions));
     assert!(best.as_millis() < budget_ms, "nest took {best:?}");
+}
+
+/// Descendants at any depth, not only direct children. A two-node parent cycle counts each member once, no hang.
+#[test]
+fn descendant_count_counts_every_level_and_stops_on_a_cycle() {
+    let list = [sess("p", None), sess("a", Some("p")), sess("g", Some("a")), sess("x", Some("g"))];
+    assert_eq!(claude::descendant_count(&list, "p"), 3);
+    assert_eq!(claude::descendant_count(&list, "a"), 2);
+    assert_eq!(claude::descendant_count(&list, "x"), 0);
+    let cycle = [sess("a", Some("b")), sess("b", Some("a")), sess("self", Some("self"))];
+    assert_eq!(claude::descendant_count(&cycle, "a"), 1);
+    assert_eq!(claude::descendant_count(&cycle, "self"), 0);
+}
+
+/// --plain counts all descendants on the root line, as the TUI does: p -> a -> g gives `children 2`.
+#[test]
+fn plain_counts_grandchildren_on_the_root_line() {
+    let list =
+        [sess("p0000001", None), sess("agent-a000002", Some("p0000001")), sess("agent-g000003", Some("agent-a000002"))];
+    let text = loopview::plain::sessions(&list);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[1].starts_with("p0000001") && lines[1].ends_with(" children 2"), "{text}");
+    assert!(lines[2].ends_with(" parent p0000001"), "{text}");
+    assert!(lines[3].ends_with(" parent agent-a000002"), "{text}");
 }

@@ -83,11 +83,27 @@ def watch_change(path, i):
     p.wait()
     return dt if ok else float("nan")
 
+def mcp_second():
+    """Seconds for a second list_sessions call in one --mcp process, with no file change between the calls."""
+    p = subprocess.Popen([bin_, "--mcp", "--claude-code", out], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    p.stdin.write(mcp_in)
+    p.stdin.flush()
+    p.stdout.readline()
+    t0 = time.perf_counter()
+    p.stdin.write(mcp_in.replace('"id": 1', '"id": 2'))
+    p.stdin.flush()
+    p.stdout.readline()
+    dt = time.perf_counter() - t0
+    p.stdin.close()
+    p.wait()
+    return dt
+
 first = next(os.path.join(r, f) for r, _, fs in sorted(os.walk(out)) for f in sorted(fs) if f.endswith(".jsonl"))
 results = {}
 for name, (argv, stdin) in cases.items():
     once(argv, stdin)  # warm the file cache, not counted
     results[name] = [once(argv, stdin) for _ in range(runs)]
+results["--mcp second call, no change"] = [mcp_second() for _ in range(runs)]
 results["--watch one change"] = [watch_change(first, i) for i in range(runs)]
 
 print(f"\n| case | runs (s) | median (s) |\n|---|---|---|")
