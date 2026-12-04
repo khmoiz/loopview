@@ -15,7 +15,7 @@
     },
     "session": { "type": "string", "description": "Session id." },
     "source": { "enum": ["claude", "codex"] },
-    "from": { "type": ["string", "null"], "description": "Health before the change. Null for a new session or no health (finished)." },
-    "to": { "type": ["string", "null"], "description": "Health after the change. Null when the file is gone or the session has no health (finished)." }
+    "from": { "type": ["string", "null"], "description": "Health before the change (a sessions.schema.json health value, or a limit type). Null for a new session or no health (finished)." },
+    "to": { "type": ["string", "null"], "description": "Health after the change: looping, waiting, alive, stalled, gone or no data; a limit type for rate_limit_reached. Null when the file is gone or the session has no health (finished). waiting comes from the hook sink (loopview --hook). A SessionEnd hook line gives session_gone at once." }
   }
 }

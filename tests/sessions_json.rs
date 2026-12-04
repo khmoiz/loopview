@@ -118,7 +118,7 @@ fn demo_json_validates_against_the_schema() {
     let doc = json_out(&["--demo", "--json"]);
     assert_eq!(doc["schema_version"], 1);
     // --demo is a session source: its invented sessions are in the array, and validate.
-    assert_eq!(doc["sessions"].as_array().unwrap().len(), 8, "{doc}");
+    assert_eq!(doc["sessions"].as_array().unwrap().len(), 9, "{doc}");
     assert_valid(&doc);
 }
 

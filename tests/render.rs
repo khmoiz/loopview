@@ -2108,7 +2108,7 @@ fn demo_shows_the_sessions_tab_with_every_health_word() {
     app.handle_key(key('S'));
     let (text, _) = screen(&app, &Theme::new(false, false), 120, 34);
     assert!(text.contains("S Sessions"), "{text}");
-    for word in [" alive ", " stalled ", " gone ", " - "] {
+    for word in [" alive ", " waiting ", " stalled ", " gone ", " - "] {
         assert!(text.contains(word), "no {word:?}\n{text}");
     }
     let first = app.visible_sessions()[0];
@@ -2116,6 +2116,24 @@ fn demo_shows_the_sessions_tab_with_every_health_word() {
     app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let (detail, _) = screen(&app, &Theme::new(false, false), 120, 34);
     assert!(detail.contains("Session 7f3a9c21 requests") && detail.contains("Read, Grep"), "{detail}");
+    assert!(!detail.contains("Hooks:"), "a session without hook marks has no hook line\n{detail}");
+}
+
+#[test]
+fn waiting_session_detail_shows_hook_marks_newest_first() {
+    let mut app = app_from(GOOD);
+    app.metrics.sessions = loopview::claude::demo_sessions(include_str!("../demo/sessions.json"));
+    app.metrics.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+    app.handle_key(key('S'));
+    let row = app.visible_sessions().iter().position(|s| s.health == Some("waiting")).expect("a waiting demo row");
+    for _ in 0..row {
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let (detail, _) = screen(&app, &Theme::new(false, false), 120, 34);
+    let line = detail.lines().find(|l| l.contains("Hooks:")).unwrap_or_else(|| panic!("no hook line\n{detail}"));
+    let (fail, compact) = (line.find("tool failed Bash").unwrap(), line.find("compact start").unwrap());
+    assert!(fail < compact, "{line}");
 }
 
 #[test]

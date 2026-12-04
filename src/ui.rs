@@ -1574,7 +1574,20 @@ fn whole_entries(entries: &[String], w: usize) -> String {
 /// One session's requests: time, model, prompt and output tokens, tool names, error flag. Bksp goes back.
 fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Session, t: &Theme) {
     let title = format!("Session {} requests (Bksp back)", s.id.chars().take(8).collect::<String>());
-    let body = section(f, area, &title, t);
+    let mut body = section(f, area, &title, t);
+    // Hook marks (failures, compaction) take the last body line, newest first so a cut drops the oldest.
+    if !s.marks.is_empty() && body.height > 2 {
+        body.height -= 1;
+        let marks: Vec<String> = s
+            .marks
+            .iter()
+            .rev()
+            .map(|(time, label)| format!("{} {label}", crate::claude::hms(Some(*time), app.utc_offset)))
+            .collect();
+        let line = clip(&format!("Hooks: {}", marks.join(" · ")), body.width as usize);
+        let at = Rect { y: body.y + body.height, height: 1, ..body };
+        f.render_widget(Paragraph::new(line).style(t.state(State::Amber)), at);
+    }
     // Five fixed columns and five gaps; the tools column gets the rest.
     let tools_w = (body.width as usize).saturating_sub(8 + 13 + 8 + 7 + 7 + 5).max(8);
     let rows = s
@@ -1674,10 +1687,11 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             ]);
             let row = row_right(cells, right);
             // A looping session is the one to stop or nudge: the whole row takes the error colour.
-            if s.health == Some("looping") {
-                row.style(t.state(State::Red))
-            } else {
-                row
+            // A waiting session needs a human: amber.
+            match s.health {
+                Some("looping") => row.style(t.state(State::Red)),
+                Some("waiting") => row.style(t.state(State::Amber)),
+                _ => row,
             }
         })
         .collect();

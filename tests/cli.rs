@@ -120,7 +120,7 @@ fn demo_plain_exits_zero_and_prints_the_summary() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.starts_with("Overall health:"), "{text}");
     assert!(text.contains("Data age: 0 h"), "demo data must be fresh\n{text}");
-    assert!(text.contains("Agent sessions: 8 (Claude Code 5, Codex 3)\n7f3a9c21-"), "{text}");
+    assert!(text.contains("Agent sessions: 9 (Claude Code 6, Codex 3)\n7f3a9c21-"), "{text}");
     assert!(text.contains("7f3a9c21 ") && text.contains(" gpt-5-codex "), "{text}");
     // --demo picks its own files, so a path flag next to it is an error, not silently ignored.
     let clash = bin().args(["--demo", "--file", "x.json"]).output().unwrap();

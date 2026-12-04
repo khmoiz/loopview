@@ -94,13 +94,56 @@ args = ["--mcp", "--codex"]
 | `sessions[].started`, `last_record` | UTC time or null | Oldest and newest record. |
 | `sessions[].turns`, `tool_calls`, `errors` | integer | Model responses, tool calls, tool errors. |
 | `sessions[].peak_prompt_tokens` | integer | Largest prompt of one model call. Output does not count. |
-| `sessions[].health` | `looping`, `alive`, `stalled`, `gone`, `no data` or null | From the live agent processes. `looping` wins: one tool failed 3 times or more in a row at the end of a session with a record in the last 2 hours. |
+| `sessions[].health` | `looping`, `waiting`, `alive`, `stalled`, `gone`, `no data` or null | From the live agent processes and the hook sink. `looping` wins: one tool failed 3 times or more in a row at the end of a session with a record in the last 2 hours. `waiting` comes next: see [Agent hooks](#agent-hooks-opt-in). |
 | `sessions[].top_tools` | array of `{name, calls}` | Up to 5 tools, most used first. |
 | `sessions[].parent_id`, `repo`, `branch` | string or null | Null until subagent, repo and branch support land. |
 | `sessions[].card` | string or null | Card id the session works on. Rule: the first known card id (Flow or metrics cards) that is a whole token in the worktree folder name, else in the branch. Examples: `t143`, `t-143`, `feat/x-t143`. A number that is no loaded card id never matches. Null when none matches. |
 | `sessions[].requests` | array or null | Null unless `--session` matched. Then one row per request: `time`, `model`, `prompt`, `output`, `error`, `tools`. |
 
 `sessions` is absent when no session source is on. Unknown values are null, never missing. The output holds counts and names only: no prompt or tool text.
+
+### Agent hooks (opt-in)
+
+Transcripts do not show a session that waits for you, or an agent that exited. Agent hooks do. `loopview --hook` reads one hook JSON on stdin and adds one line to the events file. It always exits 0, prints nothing and writes nothing on bad input, so it never blocks the agent. Each line keeps the event name, session id, time, cwd, the tool name of a failure and the notification type. It never keeps prompt text, tool input or tool output.
+
+Events file: `LOOPVIEW_EVENTS` (a full file path), else `$XDG_STATE_HOME/loopview/events.jsonl` when `XDG_STATE_HOME` is set and absolute, else `~/.local/state/loopview/events.jsonl`. At 5 MiB it moves to `events.jsonl.1` (the old `.1` goes). On macOS and Linux a new events file gets mode 0600. If the events file is a symlink, `--hook` writes nothing.
+
+What loopview does with the lines (only the newest line at or after the session's last transcript record counts):
+
+- `PermissionRequest`, or `Notification` with `notification_type` `permission_prompt`: an `alive` or `stalled` session is `waiting` (amber row). `looping` still wins. Other notification types (such as `idle_prompt`) do not set `waiting`.
+- `SessionEnd`: the session is `gone`. `--watch` prints `session_gone` at once, not at the next age check. `Stop` fires after every turn, so loopview does not use it.
+- `StopFailure`, `PostToolUseFailure`, `PreCompact`, `PostCompact`: a `Hooks:` line at the foot of the session's request list (Enter on the Sessions page).
+
+loopview never edits your agent config. Add the hooks yourself. Claude Code, in `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
+    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
+    "PreCompact": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
+    "PostCompact": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }]
+  }
+}
+```
+
+Codex CLI, in `~/.codex/hooks.json` (Codex has no `Notification`, `StopFailure` or `PostToolUseFailure` hook):
+
+```json
+{
+  "hooks": {
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
+    "PreCompact": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }],
+    "PostCompact": [{ "hooks": [{ "type": "command", "command": "loopview --hook" }] }]
+  }
+}
+```
+
+If you already have a `hooks` block, merge these events into it. Use the full path to `loopview` when the agent's `PATH` does not have it. `--watch` watches the events folder (loopview makes the folder when it starts).
 
 CI runs on Linux for every change. Pull requests into `release/*` and tags `v*` also build on macOS and Windows.
 
@@ -134,7 +177,7 @@ loopview answers these on one screen. It is read only by default: it starts, sto
 | `8` | Apps | Specific to the project loopview was built for (see Limits). |
 | `9` | Models | One row per model that ran: runs, cache hit rate, estimated cost, and a flag when it was a fallback. |
 | `0` | Queue | The owner queue, the depth and age of each role queue, and every open card. |
-| `S` | Sessions | Shown with `--claude-code`, `--codex` or `--demo`. One row per transcript session: model, turns, tool calls, tool errors, peak prompt, health and top tools. Health is `looping` (one tool failed 3 times or more in a row at the end). A looping row is red, and `rep` marks its failed requests. Else health is `alive`, `stalled` (no record for 10 minutes or more), `gone`, `no data` (no process list, as on Windows) or `-` (no record in the last 2 hours). Enter opens its requests. |
+| `S` | Sessions | Shown with `--claude-code`, `--codex` or `--demo`. One row per transcript session: model, turns, tool calls, tool errors, peak prompt, health and top tools. Health is `looping` (one tool failed 3 times or more in a row at the end). A looping row is red, and `rep` marks its failed requests. Next is `waiting` (amber: a hook says it waits for you). Else health is `alive`, `stalled` (no record for 10 minutes or more), `gone`, `no data` (no process list, as on Windows) or `-` (no record in the last 2 hours). Enter opens its requests. |
 
 <table>
 <tr>
@@ -317,7 +360,7 @@ It was built as the monitor for one system: my own agent loop.
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.
 - Session health matches agent processes by working folder, on macOS and Linux. On Windows it shows `no data`.
-- `--watch` reacts to file changes. An agent that exits writes no file, so its `session_gone` event can come up to 10 minutes late, at the next age check. The hook sink (planned for v0.10.0) reports exits when they happen.
+- `--watch` reacts to file changes. An agent that exits writes no file. Without the [agent hooks](#agent-hooks-opt-in), its `session_gone` event can come up to 10 minutes late, at the next age check.
 - A run of failing test commands while you write tests can show `looping`. It clears on the next success.
 
 What it does not do:
@@ -344,7 +387,6 @@ loopview covers a different question. It shows work items as they go through a r
 
 ## Future work
 
-- Stop signals from Claude Code and Codex hooks, shown when the hook is installed.
 - A price table for the transcripts it reads.
 - Chat with an agent or the orchestrator is out of scope for now.
 - Show processes an agent left behind (orphans). See #139.

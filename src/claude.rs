@@ -31,7 +31,7 @@ pub struct Session {
     pub first_record: Option<i64>,
     /// Epoch seconds of the newest record timestamp.
     pub last_record: Option<i64>,
-    /// looping, alive, stalled or gone; None when there is no process data (Windows).
+    /// looping, waiting, alive, stalled or gone; None when there is no process data (Windows).
     pub health: Option<&'static str>,
     /// The transcript ends with the same tool failing `LOOP_THRESHOLD` times or more in a row.
     pub looping: bool,
@@ -43,6 +43,8 @@ pub struct Session {
     pub repo: Option<String>,
     /// Branch, or the short sha when detached. None outside git.
     pub branch: Option<String>,
+    /// Hook marks for the detail view (failures, compaction): epoch seconds and a short label. Empty without hooks.
+    pub marks: Vec<(i64, String)>,
 }
 
 /// The agent that wrote a transcript.
@@ -158,12 +160,22 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     Some("stalled") => Some("stalled"),
                     Some("gone") => Some("gone"),
                     Some("looping") => Some("looping"),
+                    Some("waiting") => Some("waiting"),
                     _ => None,
                 },
                 cwd: o.get("cwd").and_then(Value::as_str).map(str::to_string),
                 repo: o.get("repo").and_then(Value::as_str).map(str::to_string),
                 branch: o.get("branch").and_then(Value::as_str).map(str::to_string),
                 looping: o.get("health").and_then(Value::as_str) == Some("looping"),
+                // Hook marks as `[[time, "label"], ...]`: the detail view's hook line.
+                marks: o
+                    .get("marks")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|m| Some((m.get(0)?.as_i64()?, m.get(1)?.as_str()?.to_string())))
+                    .collect(),
                 requests: requests
                     .iter()
                     .map(|r| Request {

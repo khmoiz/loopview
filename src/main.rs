@@ -9,6 +9,7 @@ use loopview::actions;
 use loopview::app::{self, App};
 use loopview::banner;
 use loopview::check;
+use loopview::hooks;
 use loopview::procs;
 use loopview::theme::Theme;
 use loopview::{claude, codex, gitinfo, ratelimit};
@@ -64,6 +65,9 @@ struct Cli {
     /// With --json and a source: stay open, print one JSON line per session change.
     #[arg(long, requires = "json", conflicts_with_all = ["check", "plain", "session", "file"])]
     watch: bool,
+    /// Agent hook sink: one hook JSON on stdin, one line to the events file. Always exits 0.
+    #[arg(long)]
+    hook: bool,
     /// Serve four session tools over MCP (stdio JSON-RPC). Needs --claude-code, --codex or --demo.
     #[arg(
         long,
@@ -151,6 +155,11 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, theme: &Theme) -> std::io:
 }
 
 fn main() -> ExitCode {
+    // `--hook` runs inside the agent's hook: before clap, so no argument mix can make it fail or print.
+    if std::env::args_os().skip(1).any(|a| a == "--hook") {
+        hooks::run_stdin(now_epoch());
+        return ExitCode::SUCCESS;
+    }
     let mut cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(e) => {
@@ -409,7 +418,14 @@ fn watch(cli: &Cli) -> ExitCode {
         set_health(&mut all, now_epoch());
         (all, rates)
     };
-    match watch::run(&dirs, read, now_epoch, &mut std::io::stdout().lock()) {
+    // The hook sink folder too: a SessionEnd line gives `session_gone` at once. Made here, so the first hook line
+    // after the start is seen. If it cannot be made, the watch runs on the transcripts alone.
+    let events_dir = hooks::events_path()
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .filter(|d| std::fs::create_dir_all(d).is_ok());
+    match watch::run(&dirs, events_dir.as_deref(), read, now_epoch, &mut std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("loopview: {e}");
@@ -423,4 +439,5 @@ fn set_health(sessions: &mut [loopview::claude::Session], now: i64) {
     let list = procs::list();
     let cwds = list.as_deref().map(|p| procs::cwds(&procs::agent_pids(p))).unwrap_or_default();
     procs::set_health(sessions, list.as_deref(), &cwds, now);
+    hooks::apply(sessions, &hooks::read(&hooks::events_path()));
 }

@@ -6,10 +6,18 @@ fn demo_sessions_link_their_cards_in_json() {
     let out = Command::new(env!("CARGO_BIN_EXE_loopview")).args(["--demo", "--json"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
-    let cards: Vec<serde_json::Value> =
-        doc["sessions"].as_array().expect("sessions").iter().map(|s| s["card"].clone()).collect();
-    // The first two demo sessions sit in worktrees named after a card; the rest match nothing.
-    assert_eq!(cards[0], serde_json::json!("t_api12"));
-    assert_eq!(cards[1], serde_json::json!("t_api18"));
-    assert!(cards[2..].iter().all(|c| c.is_null()), "{cards:?}");
+    let card = |id: &str| {
+        doc["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .find(|s| s["id"].as_str().unwrap().starts_with(id))
+            .expect(id)["card"]
+            .clone()
+    };
+    // Two demo sessions sit in worktrees named after a card; the rest match nothing.
+    assert_eq!(card("7f3a9c21"), serde_json::json!("t_api12"));
+    assert_eq!(card("5e2d7a90"), serde_json::json!("t_api18"));
+    let linked = doc["sessions"].as_array().unwrap().iter().filter(|s| !s["card"].is_null()).count();
+    assert_eq!(linked, 2, "only the two worktree sessions link a card");
 }
