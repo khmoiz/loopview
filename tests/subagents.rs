@@ -115,8 +115,7 @@ fn sess(id: &str, parent: Option<&str>) -> Session {
     Session { id: id.to_string(), parent_id: parent.map(str::to_string), ..Session::default() }
 }
 
-/// Three levels plus an orphan child (its parent is not in the list). Order is today's order.
-/// Today a grandchild (level 3 under a child) is not listed at all; this pins that, and is a follow-up.
+/// Three levels plus an orphan child (its parent is not in the list). Each child follows its parent at any depth.
 #[test]
 fn nest_keeps_order_for_three_levels_and_an_orphan() {
     let list = [
@@ -129,7 +128,19 @@ fn nest_keeps_order_for_three_levels_and_an_orphan() {
     ];
     let refs: Vec<&Session> = list.iter().collect();
     let got: Vec<(&str, bool)> = claude::nest(&refs).into_iter().map(|(s, c)| (s.id.as_str(), c)).collect();
-    assert_eq!(got, [("top", false), ("kid", true), ("kid2", true), ("orphan", false), ("other", false)]);
+    assert_eq!(
+        got,
+        [("top", false), ("kid", true), ("grandkid", true), ("kid2", true), ("orphan", false), ("other", false)]
+    );
+}
+
+/// A parent cycle (a -> b -> a) and a self-parent: neither hangs nor drops; each is listed once.
+#[test]
+fn nest_two_node_cycle_is_listed_once_and_does_not_hang() {
+    let list = [sess("a", Some("b")), sess("b", Some("a")), sess("self", Some("self"))];
+    let refs: Vec<&Session> = list.iter().collect();
+    let got: Vec<(&str, bool)> = claude::nest(&refs).into_iter().map(|(s, c)| (s.id.as_str(), c)).collect();
+    assert_eq!(got, [("self", false), ("a", false), ("b", true)]);
 }
 
 /// 11,000 invented sessions: a tenth are children of an earlier session, the rest top level.
@@ -149,7 +160,7 @@ fn nest_11000_sessions_is_within_budget() {
         let t = std::time::Instant::now();
         let n = claude::nest(&refs);
         best = best.min(t.elapsed());
-        assert!(n.len() >= 10_000);
+        assert_eq!(n.len(), 11_000);
     }
     eprintln!("nest 11000: best {:?} (budget {budget_ms} ms, debug={})", best, cfg!(debug_assertions));
     assert!(best.as_millis() < budget_ms, "nest took {best:?}");

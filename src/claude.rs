@@ -281,24 +281,57 @@ pub fn read_dir(dir: &Path) -> Ingest {
     out
 }
 
-/// Puts each child right after its parent, keeping the given order inside each level. Returns (session, is child).
-/// A child whose parent is not in the list stays at the top level.
+/// Depth-first tree order: each child comes right after its parent, its own children right after it, and so on.
+/// Every session appears exactly once. Returns (session, has a parent in the list).
+/// A session whose parent is not in the list is a top-level entry, as is one in a parent cycle (a cycle gets its
+/// first member, in list order, at top level).
 pub fn nest<'a>(list: &[&'a Session]) -> Vec<(&'a Session, bool)> {
-    let ids: HashSet<&str> = list.iter().map(|s| s.id.as_str()).collect();
-    let is_child = |s: &Session| s.parent_id.as_deref().is_some_and(|p| p != s.id && ids.contains(p));
-    // Parent id -> children, in list order: one pass instead of a scan of the list per parent.
-    let mut kids: HashMap<&str, Vec<&'a Session>> = HashMap::new();
-    for c in list.iter().filter(|c| is_child(c)) {
-        kids.entry(c.parent_id.as_deref().unwrap_or_default()).or_default().push(*c);
+    // The first occurrence of each id is the node that takes its children.
+    let mut first: HashMap<&str, usize> = HashMap::with_capacity(list.len());
+    for (i, s) in list.iter().enumerate() {
+        first.entry(s.id.as_str()).or_insert(i);
+    }
+    // Parent node -> child nodes, in list order: one pass, no scan of the list per parent.
+    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); list.len()];
+    let mut has_parent = vec![false; list.len()];
+    for (i, s) in list.iter().enumerate() {
+        if let Some(&j) = s.parent_id.as_deref().filter(|p| *p != s.id).and_then(|p| first.get(p)) {
+            kids[j].push(i);
+            has_parent[i] = true;
+        }
     }
     let mut out = Vec::with_capacity(list.len());
-    for s in list.iter().filter(|s| !is_child(s)) {
-        out.push((*s, false));
-        if let Some(cs) = kids.get(s.id.as_str()) {
-            out.extend(cs.iter().map(|c| (*c, true)));
+    let mut done = vec![false; list.len()];
+    // Roots first (in list order), then any node a parent cycle kept out of them.
+    for i in (0..list.len()).filter(|&i| !has_parent[i]).chain(0..list.len()) {
+        if !done[i] {
+            emit_subtree(i, list, &kids, &mut done, &mut out);
         }
     }
     out
+}
+
+/// Pushes `root` (at top level) and its descendants in depth-first order.
+fn emit_subtree<'a>(
+    root: usize,
+    list: &[&'a Session],
+    kids: &[Vec<usize>],
+    done: &mut [bool],
+    out: &mut Vec<(&'a Session, bool)>,
+) {
+    let mut stack = vec![(root, false)];
+    while let Some((i, child)) = stack.pop() {
+        if done[i] {
+            continue;
+        }
+        done[i] = true;
+        out.push((list[i], child));
+        for &k in kids[i].iter().rev() {
+            if !done[k] {
+                stack.push((k, true));
+            }
+        }
+    }
 }
 
 /// The number of sessions in `list` whose parent is `id`.
