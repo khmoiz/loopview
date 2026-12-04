@@ -860,6 +860,8 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.cards.is_empty() {
         return no_data(f, area, NO_METRICS, t);
     }
+    // The card ids of the loaded data, once per draw: the detail pane looks up each selected card's session.
+    let ids = crate::cardlink::known_ids(app);
     let visible = app.visible_cards();
     let (list, detail) = if area.width >= 120 {
         let [l, d] =
@@ -936,7 +938,6 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             };
             let trail = c.trail().join(" → ");
             // The live session on this card: the newest one whose folder or branch names the card id.
-            let ids = crate::cardlink::known_ids(app);
             let linked = app
                 .metrics
                 .sessions
@@ -1635,10 +1636,10 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let card_w = if card_on { 13 } else { 0 };
     // The seven fixed columns (49 plus Session) and their seven gaps take the rest; the tools column gets what is left.
     let tools_w = (body.width as usize).saturating_sub(49 + session_w + 7 + branch_w + card_w).max(8);
-    // Numeric columns align right: Turns, Tools, Errors, Peak prompt.
+    // Numeric columns align right: Turns, Tools, Errors, Peak prompt. The base indexes are the Standard layout; the
+    // Branch and Card columns each move them one step right.
     let shift = usize::from(wide) + usize::from(card_on);
-    let right_base: [usize; 4] = if wide { [3, 4, 5, 6] } else { [2, 3, 4, 5] };
-    let right_vec: Vec<usize> = right_base.iter().map(|i| i + shift).collect();
+    let right_vec: Vec<usize> = [2, 3, 4, 5].iter().map(|i| i + shift).collect();
     let right: &[usize] = &right_vec;
     let ids = crate::cardlink::known_ids(app);
     let tree = crate::claude::nest(&app.visible_sessions());
@@ -3510,6 +3511,45 @@ mod render_tests {
             rows.iter().filter(|r| r.contains("Branch")).all(|r| !r.contains("Card")),
             "Card column shows below 140"
         );
+    }
+
+    /// Char column of the first `pat` in `row` (the rows hold one char per cell here).
+    fn col_of(row: &str, pat: &str) -> Option<usize> {
+        let byte = row.find(pat)?;
+        Some(row[..byte].chars().count())
+    }
+
+    /// The Turns value of the demo row for session 7f3a9c21: `42`. Model is left-aligned under its header, and Turns
+    /// is right-aligned under its header, at `w` columns.
+    fn assert_columns_align(w: u16) {
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, w, 40, false);
+        let head = rows.iter().find(|r| r.contains("Turns")).expect("header row");
+        let data = rows.iter().find(|r| r.contains("7f3a9c21")).expect("demo row 7f3a9c21");
+        let model_head = col_of(head, "Model").expect("Model header");
+        let model = col_of(data, "sonnet-4-5").expect("model value");
+        assert_eq!(model, model_head, "Model is left-aligned under its header at {w} cols:\n{head}\n{data}");
+        let turns_end = col_of(head, "Turns").unwrap() + "Turns".len();
+        let chars: Vec<char> = data.chars().collect();
+        let mut p = model + "sonnet-4-5".len();
+        while chars.get(p) == Some(&' ') {
+            p += 1;
+        }
+        let digits_start = p;
+        while chars.get(p).is_some_and(char::is_ascii_digit) {
+            p += 1;
+        }
+        assert_eq!(digits_start, p - "42".len(), "value is the demo 42 at {w} cols:\n{data}");
+        assert_eq!(p, turns_end, "Turns is right-aligned under its header at {w} cols:\n{head}\n{data}");
+    }
+
+    #[test]
+    fn sessions_columns_align_at_130_columns() {
+        assert_columns_align(130);
+    }
+
+    #[test]
+    fn sessions_columns_align_at_160_columns_with_the_card_column() {
+        assert_columns_align(160);
     }
 
     #[test]

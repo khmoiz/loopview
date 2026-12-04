@@ -8,11 +8,17 @@ use std::collections::BTreeSet;
 
 use crate::app::App;
 use crate::claude::Session;
+use crate::data::{Card, Flow};
 
 /// Card ids the loaded data knows: the Flow cards and the metrics cards. Sorted and unique.
 pub fn known_ids(app: &App) -> Vec<String> {
-    let mut ids: BTreeSet<String> = app.metrics.cards.iter().map(|c| c.id.clone()).collect();
-    if let Some(flow) = &app.flow {
+    ids_of(app.flow.as_ref(), &app.metrics.cards)
+}
+
+/// The same ids from loaded data: the Flow cards and the metrics cards.
+pub fn ids_of(flow: Option<&Flow>, cards: &[Card]) -> Vec<String> {
+    let mut ids: BTreeSet<String> = cards.iter().map(|c| c.id.clone()).collect();
+    if let Some(flow) = flow {
         ids.extend(flow.cards.iter().map(|c| c.card.clone()));
     }
     ids.into_iter().filter(|id| !id.is_empty()).collect()
@@ -46,7 +52,7 @@ fn mentions(name: &str, id: &str) -> bool {
         name.match_indices(needle.as_str()).any(|(i, _)| {
             let before = name[..i].chars().next_back();
             let after = name[i + needle.len()..].chars().next();
-            !before.is_some_and(|c| c.is_ascii_alphanumeric()) && !after.is_some_and(|c| c.is_ascii_alphanumeric())
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
         })
     })
 }
@@ -79,5 +85,15 @@ mod tests {
         assert_eq!(card_of(&sess(Some("/w/t1430"), None), &known), None);
         assert_eq!(card_of(&sess(Some("/w/x"), Some("feat/t14x")), &known), None);
         assert_eq!(card_of(&sess(None, None), &known), None);
+    }
+
+    #[test]
+    fn non_ascii_names_do_not_panic_and_do_not_false_match() {
+        let known = ids(&["t143"]);
+        // A letter next to the id, in any script, makes it a different token.
+        assert_eq!(card_of(&sess(Some("/w/ét143"), Some("feat/ü-t143é")), &known), None);
+        assert_eq!(card_of(&sess(Some("/w/x"), Some("feat/日本語-t143")), &known).as_deref(), Some("t143"));
+        // Multi-byte text with no id at all: no panic, no match.
+        assert_eq!(card_of(&sess(Some("/w/данные"), Some("ветка/🚀")), &known), None);
     }
 }
