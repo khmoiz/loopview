@@ -52,7 +52,7 @@ fn plain_lists_both_sources_and_one_codex_session() {
     let mut all = claude::read_dir(Path::new("tests/fixtures/claude_code")).sessions;
     all.extend(codex::read_dir(Path::new(DIR)).sessions);
     let text = loopview::plain::sessions(&all);
-    assert!(text.starts_with("Sessions: 7 (Claude Code 4, Codex 3)\n"), "{text}");
+    assert!(text.starts_with("Agent sessions: 7 (Claude Code 4, Codex 3)\n"), "{text}");
     assert!(
         text.contains("c0dex001-0000-4000-8000-000000000001 model-x turns 2 tools 3 errors 1 peak 1500\n"),
         "{text}"
@@ -69,7 +69,7 @@ fn cli_reads_both_sources_together() {
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{text}");
-    assert!(text.contains("Sessions: 7 (Claude Code 4, Codex 3)"), "{text}");
+    assert!(text.contains("Agent sessions: 7 (Claude Code 4, Codex 3)"), "{text}");
     let check =
         std::process::Command::new(env!("CARGO_BIN_EXE_loopview")).args(["--check", "--codex", DIR]).output().unwrap();
     let text = String::from_utf8_lossy(&check.stdout);

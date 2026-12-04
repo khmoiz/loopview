@@ -2004,3 +2004,20 @@ fn session_detail_lists_requests_and_bksp_goes_back() {
     let text = screen_text(&app, 80, 24);
     assert!(text.contains("Top tools") && !text.contains("requests (Bksp"), "{text}");
 }
+
+/// A request with no error and no tool shows `-` in its Err and Tools cells, not a blank.
+#[test]
+fn session_detail_shows_a_dash_for_empty_err_and_tools() {
+    let mut app = transcript_app();
+    app.page = Page::Sessions;
+    let pos = app.metrics.sessions.iter().position(|s| s.id.starts_with("b0000334")).unwrap();
+    for _ in 0..pos {
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let text = screen_text(&app, 80, 24);
+    let rows: Vec<String> = text.chars().collect::<Vec<_>>().chunks(80).map(|c| c.iter().collect()).collect();
+    let row = rows.iter().find(|l| l.contains("1.1 k") && !l.contains("Read")).expect("request row");
+    let cells: Vec<&str> = row.split_whitespace().collect();
+    assert_eq!(cells[cells.len() - 2..], ["-", "-"], "{row:?}");
+}

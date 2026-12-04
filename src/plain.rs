@@ -132,10 +132,11 @@ pub fn sessions(list: &[Session]) -> String {
         return String::new();
     }
     let codex = list.iter().filter(|s| s.source == crate::claude::Source::Codex).count();
+    // Same name as the Sessions page title; the source split follows when both are read.
     let mut out = match codex {
-        0 => format!("Claude Code sessions: {}\n", list.len()),
-        n if n == list.len() => format!("Codex sessions: {n}\n"),
-        n => format!("Sessions: {} (Claude Code {}, Codex {n})\n", list.len(), list.len() - n),
+        0 => format!("Agent sessions: {}\n", list.len()),
+        n if n == list.len() => format!("Agent sessions: {n}\n"),
+        n => format!("Agent sessions: {} (Claude Code {}, Codex {n})\n", list.len(), list.len() - n),
     };
     for s in list {
         let model = field(s.model.as_deref().unwrap_or("?"));
