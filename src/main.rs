@@ -363,14 +363,15 @@ fn view(cli: &Cli) -> ExitCode {
     }
 }
 
-/// `--mcp`: serves the session tools on stdin and stdout. The sessions are read again on each tools/call.
+/// `--mcp`: serves the session tools on stdin and stdout. Each tools/call reads only the transcript bytes that changed.
 fn serve_mcp(cli: &Cli) -> ExitCode {
     if !cli.demo && cli.claude_code.is_none() && cli.codex.is_none() {
         eprintln!("loopview: --mcp needs --claude-code, --codex or --demo");
         return ExitCode::from(2);
     }
-    let load = || {
-        let (sessions, rates) = mcp_sessions(cli);
+    let mut caches = (claude::Cache::default(), codex::Cache::default());
+    let load = move || {
+        let (sessions, rates) = mcp_sessions(cli, &mut caches);
         (sessions, mcp_card_ids(cli), rates)
     };
     let stdin = std::io::stdin().lock();
@@ -395,7 +396,8 @@ fn mcp_card_ids(cli: &Cli) -> Vec<String> {
 }
 
 /// The sessions and rate limits the MCP tools see: the same sources, health and snapshots as `--json`.
-fn mcp_sessions(cli: &Cli) -> (Vec<loopview::claude::Session>, Rates) {
+/// The caches keep each file's parse state, so a call reads only what changed since the last one.
+fn mcp_sessions(cli: &Cli, caches: &mut (claude::Cache, codex::Cache)) -> (Vec<loopview::claude::Session>, Rates) {
     if cli.demo {
         let mut sessions = claude::demo_sessions(DEMO_SESSIONS);
         sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
@@ -404,9 +406,10 @@ fn mcp_sessions(cli: &Cli) -> (Vec<loopview::claude::Session>, Rates) {
     }
     let mut all = Vec::new();
     let mut rates = Rates::new();
-    let claude = cli.claude_code.iter().map(|d| claude::read_dir(&d.clone().unwrap_or_else(claude::default_dir)));
-    let codex = cli.codex.iter().map(|d| codex::read_dir(&d.clone().unwrap_or_else(codex::default_dir)));
-    for i in claude.chain(codex) {
+    let claude = cli.claude_code.iter().map(|d| caches.0.refresh(&d.clone().unwrap_or_else(claude::default_dir)));
+    let claude: Vec<_> = claude.collect();
+    let codex = cli.codex.iter().map(|d| caches.1.refresh(&d.clone().unwrap_or_else(codex::default_dir)));
+    for i in claude.into_iter().chain(codex) {
         all.extend(i.sessions);
         rates.extend(i.rate_limits);
     }
@@ -435,10 +438,13 @@ fn watch(cli: &Cli) -> ExitCode {
         eprintln!("loopview: --watch needs --claude-code or --codex");
         return ExitCode::from(2);
     }
-    let read = || {
+    // Parse state per file lives as long as the watch: a change reads only the new bytes.
+    let (mut claude_cache, mut codex_cache) = (claude::Cache::default(), codex::Cache::default());
+    let read = move || {
         let mut all = Vec::new();
         let mut rates = Rates::new();
-        for i in claude_dir.iter().map(|d| claude::read_dir(d)).chain(codex_dir.iter().map(|d| codex::read_dir(d))) {
+        let claude = claude_dir.iter().map(|d| claude_cache.refresh(d)).collect::<Vec<_>>();
+        for i in claude.into_iter().chain(codex_dir.iter().map(|d| codex_cache.refresh(d))) {
             all.extend(i.sessions);
             rates.extend(i.rate_limits);
         }

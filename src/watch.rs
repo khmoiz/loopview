@@ -138,7 +138,6 @@ pub fn run(
         // One write is often several file events: wait for the burst to end, then read once.
         std::thread::sleep(Duration::from_millis(100));
         while rx.try_recv().is_ok() {}
-        // shortcut: reads every file again on each change; per-file parse state is #145 (v0.11.0).
         let rates;
         (sessions, rates) = read();
         let next = state(&sessions);

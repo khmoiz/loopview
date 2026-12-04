@@ -1,6 +1,7 @@
 //! Reads Codex CLI transcripts (`<dir>/**/*.jsonl`, one session per file) into the shared session model.
 //! Read only. Keeps counts, token numbers and tool names; never prompt, code or command text.
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -40,32 +41,65 @@ fn files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
 
 /// Reads every transcript under `dir`. A missing or unreadable dir gives an empty result, never an error.
 pub fn read_dir(dir: &Path) -> Ingest {
-    let mut paths = Vec::new();
-    files(dir, 0, &mut paths);
-    paths.sort();
-    let mut out = Ingest::default();
-    // The newest rate-limit snapshot over all files: one per source.
-    let mut newest: Option<RateLimits> = None;
-    for path in paths {
-        let Ok(file) = std::fs::File::open(&path) else { continue };
-        out.files += 1;
-        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let (s, bad, rate) = parse_file(std::io::BufReader::new(file), &stem);
-        out.malformed += bad;
-        if let Some(r) = rate {
-            if newest.as_ref().is_none_or(|n| n.time <= r.time) {
-                newest = Some(r);
+    Cache::default().refresh(dir)
+}
+
+/// The parsed result per file, kept between reads by `--watch` and `--mcp`: (size, mtime, session, bad, rate).
+/// shortcut: a changed Codex file is parsed again whole (one session per file, so one file); resume from an
+/// offset like `claude::Cache` if Codex transcripts get large.
+#[derive(Default)]
+pub struct Cache {
+    files: std::collections::BTreeMap<PathBuf, FileState>,
+}
+
+/// (size, mtime, file identity, session, bad lines, rate limits).
+type FileState = (u64, Option<std::time::SystemTime>, Option<(u64, u64)>, Session, u64, Option<RateLimits>);
+
+impl Cache {
+    /// Parses the files that changed under `dir` since the last call; same result as a full `read_dir`.
+    pub fn refresh(&mut self, dir: &Path) -> Ingest {
+        let mut paths = Vec::new();
+        files(dir, 0, &mut paths);
+        paths.sort();
+        let mut out = Ingest::default();
+        // The newest rate-limit snapshot over all files: one per source.
+        let mut newest: Option<&RateLimits> = None;
+        let mut seen = std::collections::BTreeMap::new();
+        for path in paths {
+            let Ok(file) = std::fs::File::open(&path) else { continue };
+            out.files += 1;
+            let meta = file.metadata().ok();
+            let (len, mtime) = meta.as_ref().map_or((0, None), |m| (m.len(), m.modified().ok()));
+            let id = meta.as_ref().and_then(crate::claude::file_id);
+            let st = match self.files.remove(&path) {
+                // A replaced file (new inode) parses again even with the same size and mtime.
+                Some(f) if f.0 == len && f.1 == mtime && f.2 == id => f,
+                _ => {
+                    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    let (s, bad, rate) = parse_file(std::io::BufReader::new(file.take(len)), &stem);
+                    (len, mtime, id, s, bad, rate)
+                }
+            };
+            seen.insert(path, st);
+        }
+        self.files = seen;
+        for (_, _, _, s, bad, rate) in self.files.values() {
+            out.malformed += bad;
+            if let Some(r) = rate {
+                if newest.is_none_or(|n| n.time <= r.time) {
+                    newest = Some(r);
+                }
+            }
+            if s.turns > 0 || s.tool_calls > 0 {
+                out.sessions.push(s.clone());
             }
         }
-        if s.turns > 0 || s.tool_calls > 0 {
-            out.sessions.push(s);
+        if let Some(r) = newest {
+            out.rate_limits.insert(SOURCE.to_string(), r.clone());
         }
+        out.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+        out
     }
-    if let Some(r) = newest {
-        out.rate_limits.insert(SOURCE.to_string(), r);
-    }
-    out.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
-    out
 }
 
 /// The fields `parse_file` reads from one Codex line. serde skips every other field.
