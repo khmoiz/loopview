@@ -39,7 +39,7 @@ fn new_format_counts_a_split_response_once_and_skips_synthetic() {
 #[test]
 fn malformed_lines_are_skipped_and_counted() {
     let i = claude::read_dir(Path::new(DIR));
-    assert_eq!((i.files, i.sessions.len(), i.malformed), (3, 3, 2));
+    assert_eq!((i.files, i.sessions.len(), i.malformed), (4, 4, 2));
     let s = session(&i.sessions, "0000000000ba");
     assert_eq!((s.turns, s.peak_prompt_tokens), (3, 9));
 }
@@ -57,7 +57,7 @@ fn message_id_keys_a_response_with_no_request_id() {
 fn plain_lists_each_session_on_one_line() {
     let i = claude::read_dir(Path::new(DIR));
     let text = loopview::plain::sessions(&i.sessions);
-    assert!(text.starts_with("Claude Code sessions: 3\n"), "{text}");
+    assert!(text.starts_with("Claude Code sessions: 4\n"), "{text}");
     let line = text.lines().find(|l| l.starts_with("c00000ba-")).expect("line for session ba");
     assert_eq!(line, "c00000ba-0000-4000-8000-0000000000ba model-a turns 3 tools 0 errors 0 peak 9");
     assert_eq!(loopview::plain::sessions(&[]), "");
@@ -84,4 +84,11 @@ fn session_peak_feeds_fill_and_the_metrics_file_wins() {
     let mut m = data::parse(&doc(r#","peak_prompt_tokens":500"#)).unwrap();
     m.sessions = sessions;
     assert_eq!(m.model_peak("model-b"), Some(500));
+}
+
+#[test]
+fn sessions_are_newest_first() {
+    let i = claude::read_dir(Path::new(DIR));
+    assert!(i.sessions[0].id.ends_with("000000000001"));
+    assert!(i.sessions.windows(2).all(|w| w[0].last_record >= w[1].last_record || w[1].last_record.is_none()));
 }

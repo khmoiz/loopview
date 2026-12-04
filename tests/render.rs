@@ -1953,3 +1953,19 @@ fn tokens_fill_shows_a_dash_when_the_window_is_unknown() {
     let words: Vec<&str> = text.split_whitespace().collect();
     assert!(words.windows(2).any(|w| w == ["unknown", "-"]), "{text}");
 }
+
+/// The recent fixture session is first, alive, with its model version and tool count readable at 80 columns.
+#[test]
+fn sessions_page_puts_the_live_session_first_at_80_columns() {
+    let mut app = app_from(GOOD);
+    app.metrics.sessions = loopview::claude::read_dir(std::path::Path::new("tests/fixtures/claude_code")).sessions;
+    let claude = loopview::procs::parse_ps("1 0 0.0 10 1:00 claude");
+    loopview::procs::set_health(&mut app.metrics.sessions, Some(&claude), NOW);
+    app.page = Page::Sessions;
+    let (text, _) = screen(&app, &Theme::new(true, false), 80, 24);
+    let rows: Vec<String> = text.chars().collect::<Vec<_>>().chunks(80).map(|c| c.iter().collect()).collect();
+    let first = rows.iter().find(|r| r.contains("d0000001")).expect("live row");
+    assert!(first.contains("sonnet-4-5") && first.contains("alive") && first.contains("… 2"), "{first}");
+    let pos = |id: &str| rows.iter().position(|r| r.contains(id)).unwrap();
+    assert!(pos("d0000001") < pos("a0000319"), "{rows:?}");
+}
