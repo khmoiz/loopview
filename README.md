@@ -21,7 +21,7 @@ The recording uses the built-in demo board. Every name and number in it is made 
 Download a prebuilt binary (macOS arm64 and x86_64, Linux x86_64, Windows x86_64) from the [release page](https://github.com/khmoiz/loopview/releases). To build it yourself, use a recent stable Rust toolchain from [rustup.rs](https://rustup.rs). I build with Rust 1.100.
 
 ```sh
-cargo install --git https://github.com/khmoiz/loopview --tag v0.8.0
+cargo install --git https://github.com/khmoiz/loopview --tag v0.9.0
 loopview --demo
 ```
 
@@ -70,6 +70,20 @@ loopview --json --claude-code --codex --session 3f9a
 
 Session changes as a stream: `loopview --watch --json --claude-code --codex` stays open and prints one JSON line for each change, and nothing when nothing changes. Events: `session_started`, `health_changed`, `session_gone`. Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. Shape: `docs/schema/events.schema.json`. Pipe it into your script (`loopview --watch --json --codex | your-script`). A closed pipe ends the watch with exit 0.
 
+Agents as tools: `loopview --mcp --claude-code [DIR]` (or `--codex`, or `--demo`) runs a stdio MCP server with four read-only tools. `list_sessions` (optional `source`, `limit` 1 to 200, default 20) and `get_session` (`id` prefix, at most 5 sessions with requests) return the `--json` session schema. `recent_errors` (`hours`, default 2, and `limit`) returns sessions in the `--json` schema. `health` returns its own shape: counts per health state (key `none` = no health value), and the ids of looping and stalled sessions. The three session tools also return `total` (all matches) and `returned`. Requests carry token counts and tool names, never prompt or output text. Input lines over 1 MiB get an error reply. The server reads the transcripts again on every call, so each call costs one read of the transcript dirs. The flag is `--mcp`, not a `loopview mcp` subcommand, to keep the CLI flags-only.
+
+```sh
+claude mcp add loopview -- loopview --mcp --claude-code
+```
+
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.loopview]
+command = "loopview"
+args = ["--mcp", "--codex"]
+```
+
 | Field | Type | Meaning |
 |---|---|---|
 | `schema_version` | integer | `1`. Bumped only when a field is dropped or changes meaning. |
@@ -83,6 +97,7 @@ Session changes as a stream: `loopview --watch --json --claude-code --codex` sta
 | `sessions[].health` | `looping`, `waiting`, `alive`, `stalled`, `gone`, `no data` or null | From the live agent processes and the hook sink. `looping` wins: one tool failed 3 times or more in a row at the end of a session with a record in the last 2 hours. `waiting` comes next: see [Agent hooks](#agent-hooks-opt-in). |
 | `sessions[].top_tools` | array of `{name, calls}` | Up to 5 tools, most used first. |
 | `sessions[].parent_id`, `repo`, `branch` | string or null | Null until subagent, repo and branch support land. |
+| `sessions[].card` | string or null | Card id the session works on. Rule: the first known card id (Flow or metrics cards) that is a whole token in the worktree folder name, else in the branch. Examples: `t143`, `t-143`, `feat/x-t143`. A number that is no loaded card id never matches. Null when none matches. |
 | `sessions[].requests` | array or null | Null unless `--session` matched. Then one row per request: `time`, `model`, `prompt`, `output`, `error`, `tools`. |
 
 `sessions` is absent when no session source is on. Unknown values are null, never missing. The output holds counts and names only: no prompt or tool text.

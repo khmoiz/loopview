@@ -13,7 +13,7 @@ use loopview::hooks;
 use loopview::procs;
 use loopview::theme::Theme;
 use loopview::{claude, codex, gitinfo, ratelimit};
-use loopview::{data, plain, ui, watch};
+use loopview::{data, mcp, plain, ui, watch};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
 
@@ -68,6 +68,12 @@ struct Cli {
     /// Agent hook sink: one hook JSON on stdin, one line to the events file. Always exits 0.
     #[arg(long)]
     hook: bool,
+    /// Serve four session tools over MCP (stdio JSON-RPC). Needs --claude-code, --codex or --demo.
+    #[arg(
+        long,
+        conflicts_with_all = ["check", "plain", "json", "session", "file", "flow", "queue", "watch", "filter"]
+    )]
+    mcp: bool,
 }
 
 /// The demo files. Their `generated` time is a placeholder that the write replaces with the current time.
@@ -186,6 +192,9 @@ fn view(cli: &Cli) -> ExitCode {
     if !data::valid_board(&cli.board) {
         eprintln!("loopview: --board takes letters, digits, '-' and '_' only: {}", cli.board);
         return ExitCode::from(2);
+    }
+    if cli.mcp {
+        return serve_mcp(cli);
     }
     if cli.watch {
         return watch(cli);
@@ -342,6 +351,52 @@ fn view(cli: &Cli) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// `--mcp`: serves the session tools on stdin and stdout. The sessions are read again on each tools/call.
+fn serve_mcp(cli: &Cli) -> ExitCode {
+    if !cli.demo && cli.claude_code.is_none() && cli.codex.is_none() {
+        eprintln!("loopview: --mcp needs --claude-code, --codex or --demo");
+        return ExitCode::from(2);
+    }
+    let load = || (mcp_sessions(cli), mcp_card_ids(cli));
+    let stdin = std::io::stdin().lock();
+    match mcp::serve(stdin, std::io::stdout().lock(), load, now_epoch) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("loopview: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// The card ids the MCP tools link sessions to: the Flow and metrics cards of the same data `--json` reads.
+fn mcp_card_ids(cli: &Cli) -> Vec<String> {
+    let (flow, metrics) = if cli.demo {
+        (data::parse_flow(DEMO_FLOW).ok(), data::parse(DEMO_METRICS).ok())
+    } else {
+        let flow = cli.flow.clone().unwrap_or_else(|| data::flow_file(&cli.board));
+        (data::load_flow(&flow).ok(), data::load(&cli.file.clone().unwrap_or_else(data::default_file)).ok())
+    };
+    loopview::cardlink::ids_of(flow.as_ref(), metrics.as_ref().map_or(&[][..], |m| m.cards.as_slice()))
+}
+
+/// The sessions the MCP tools see: the same sources and health as `--json`.
+fn mcp_sessions(cli: &Cli) -> Vec<loopview::claude::Session> {
+    if cli.demo {
+        let mut sessions = claude::demo_sessions(DEMO_SESSIONS);
+        sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+        return sessions;
+    }
+    let mut all: Vec<_> = cli
+        .claude_code
+        .iter()
+        .flat_map(|d| claude::read_dir(&d.clone().unwrap_or_else(claude::default_dir)).sessions)
+        .collect();
+    all.extend(cli.codex.iter().flat_map(|d| codex::read_dir(&d.clone().unwrap_or_else(codex::default_dir)).sessions));
+    all.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+    set_health(&mut all, now_epoch());
+    all
 }
 
 /// `--watch --json`: watches the transcript dirs given by --claude-code and --codex.

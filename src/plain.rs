@@ -48,11 +48,12 @@ pub fn json(app: &App, sessions: Option<&[Session]>, session: Option<&str>) -> R
                 return Err(format!("No session id starts with {p}"));
             }
         }
+        let ids = crate::cardlink::known_ids(app);
         let rows: Vec<Value> = list
             .iter()
             .map(|s| {
                 let want = session.filter(|p| s.id.starts_with(p)).map(|_| s.requests.as_slice());
-                session_json(s, want)
+                session_json(s, crate::cardlink::card_of(s, &ids), want)
             })
             .collect();
         doc.insert("sessions".into(), Value::Array(rows));
@@ -102,7 +103,7 @@ fn flow_json(app: &App) -> Option<Value> {
 
 /// One session of `--json`. Null, not missing, for a value the transcript does not give. `requests` is null
 /// unless `requests` is Some (`--session` matched this session).
-pub fn session_json(s: &Session, requests: Option<&[Request]>) -> Value {
+pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Request]>) -> Value {
     let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
     tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
     let top: Vec<Value> = tools.into_iter().take(TOP_TOOLS).map(|(n, c)| json!({"name": n, "calls": c})).collect();
@@ -140,6 +141,7 @@ pub fn session_json(s: &Session, requests: Option<&[Request]>) -> Value {
         "parent_id": s.parent_id,
         "repo": s.repo,
         "branch": s.branch,
+        "card": card,
         "requests": requests,
     })
 }

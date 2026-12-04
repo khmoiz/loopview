@@ -166,6 +166,8 @@ fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
 /// there is no snapshot. A reached limit is drawn in the error colour.
 /// Narrowest width that shows the Sessions Branch column.
 const BRANCH_MIN_WIDTH: usize = 120;
+/// Narrowest width that shows the Sessions Card column.
+const CARD_MIN_WIDTH: usize = 140;
 
 fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
     let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
@@ -858,6 +860,8 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if app.metrics.cards.is_empty() {
         return no_data(f, area, NO_METRICS, t);
     }
+    // The card ids of the loaded data, once per draw: the detail pane looks up each selected card's session.
+    let ids = crate::cardlink::known_ids(app);
     let visible = app.visible_cards();
     let (list, detail) = if area.width >= 120 {
         let [l, d] =
@@ -933,6 +937,16 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 names.iter().map(|n| profile_label(&app.metrics, n, label_w)).collect::<Vec<_>>().join("; ")
             };
             let trail = c.trail().join(" → ");
+            // The live session on this card: the newest one whose folder or branch names the card id.
+            let linked = app
+                .metrics
+                .sessions
+                .iter()
+                .find(|s| crate::cardlink::card_of(s, &ids).as_deref() == Some(c.id.as_str()));
+            let session = match linked {
+                Some(s) => format!("session {} {}", s.id.chars().take(8).collect::<String>(), s.health.unwrap_or("-")),
+                None => "session -".to_string(),
+            };
             let lines = vec![
                 Line::from(vec![
                     Span::styled("Code    ", t.dim()),
@@ -942,7 +956,10 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                     Span::styled("Title   ", t.dim()),
                     Span::styled(c.title.clone().unwrap_or_else(|| "no data".into()), t.text()),
                 ]),
-                Line::from(vec![Span::styled("Card    ", t.dim()), Span::styled(c.id.clone(), t.text())]),
+                Line::from(vec![
+                    Span::styled("Card    ", t.dim()),
+                    Span::styled(format!("{} · {session}", c.id), t.text()),
+                ]),
                 Line::from(vec![
                     Span::styled("State   ", t.dim()),
                     Span::styled(card_state_text(c.state()), t.card_state(c.state())),
@@ -1627,10 +1644,17 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     // The Branch column shows from 120 columns up. Its 20 columns and gap come out of the tools column.
     let wide = body.width as usize >= BRANCH_MIN_WIDTH;
     let branch_w = if wide { 21 } else { 0 };
+    // The Card column shows from 140 columns up (its 12 columns and gap come out of the tools column too).
+    let card_on = body.width as usize >= CARD_MIN_WIDTH;
+    let card_w = if card_on { 13 } else { 0 };
     // The seven fixed columns (49 plus Session) and their seven gaps take the rest; the tools column gets what is left.
-    let tools_w = (body.width as usize).saturating_sub(49 + session_w + 7 + branch_w).max(8);
-    // Numeric columns align right: Turns, Tools, Errors, Peak prompt.
-    let right: &[usize] = if wide { &[3, 4, 5, 6] } else { &[2, 3, 4, 5] };
+    let tools_w = (body.width as usize).saturating_sub(49 + session_w + 7 + branch_w + card_w).max(8);
+    // Numeric columns align right: Turns, Tools, Errors, Peak prompt. The base indexes are the Standard layout; the
+    // Branch and Card columns each move them one step right.
+    let shift = usize::from(wide) + usize::from(card_on);
+    let right_vec: Vec<usize> = [2, 3, 4, 5].iter().map(|i| i + shift).collect();
+    let right: &[usize] = &right_vec;
+    let ids = crate::cardlink::known_ids(app);
     let tree = crate::claude::nest(&app.visible_sessions());
     let rows = tree
         .iter()
@@ -1648,6 +1672,9 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let mut cells: Vec<String> = vec![session_cell(s, child.then_some(last), &m.sessions, session_w)];
             if wide {
                 cells.push(clip(s.branch.as_deref().unwrap_or("-"), 20));
+            }
+            if card_on {
+                cells.push(crate::cardlink::card_of(s, &ids).map_or("-".to_string(), |c| clip(&c, card_w - 1)));
             }
             cells.extend([
                 clip(short_claude(s.model.as_deref()), 15),
@@ -1673,6 +1700,10 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if wide {
         widths.push(Constraint::Length(20));
         names.push("Branch");
+    }
+    if card_on {
+        widths.push(Constraint::Length(card_w as u16 - 1));
+        names.push("Card");
     }
     widths.extend([
         Constraint::Length(15),
@@ -3472,6 +3503,85 @@ mod render_tests {
         assert!(head.contains("5h 42%"), "5h window missing: {head:?}");
         assert!(head.contains("wk 13%"), "weekly window missing: {head:?}");
         assert!(head.chars().count() <= 80, "header wider than 80: {head:?}");
+    }
+
+    #[test]
+    fn sessions_page_shows_the_card_column_from_140_columns() {
+        let mut app = demo_with_limits(false);
+        app.metrics.cards.truncate(1);
+        app.metrics.cards[0].id = "t_api12".into();
+        let (rows, _) = rows_of(app, Page::Sessions, 140, 40, false);
+        assert!(rows.iter().filter(|r| r.contains("Branch")).any(|r| r.contains("Card")), "header lacks Card");
+        assert!(rows.iter().any(|r| r.contains("t_api12")), "no linked card row");
+    }
+
+    #[test]
+    fn sessions_page_has_no_card_column_below_140_columns() {
+        let mut app = demo_with_limits(false);
+        app.metrics.cards.truncate(1);
+        app.metrics.cards[0].id = "t_api12".into();
+        let (rows, _) = rows_of(app, Page::Sessions, 130, 40, false);
+        assert!(
+            rows.iter().filter(|r| r.contains("Branch")).all(|r| !r.contains("Card")),
+            "Card column shows below 140"
+        );
+    }
+
+    /// Char column of the first `pat` in `row` (the rows hold one char per cell here).
+    fn col_of(row: &str, pat: &str) -> Option<usize> {
+        let byte = row.find(pat)?;
+        Some(row[..byte].chars().count())
+    }
+
+    /// The Turns value of the demo row for session 7f3a9c21: `42`. Model is left-aligned under its header, and Turns
+    /// is right-aligned under its header, at `w` columns.
+    fn assert_columns_align(w: u16) {
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, w, 40, false);
+        let head = rows.iter().find(|r| r.contains("Turns")).expect("header row");
+        let data = rows.iter().find(|r| r.contains("7f3a9c21")).expect("demo row 7f3a9c21");
+        let model_head = col_of(head, "Model").expect("Model header");
+        let model = col_of(data, "sonnet-4-5").expect("model value");
+        assert_eq!(model, model_head, "Model is left-aligned under its header at {w} cols:\n{head}\n{data}");
+        let turns_end = col_of(head, "Turns").unwrap() + "Turns".len();
+        let chars: Vec<char> = data.chars().collect();
+        let mut p = model + "sonnet-4-5".len();
+        while chars.get(p) == Some(&' ') {
+            p += 1;
+        }
+        let digits_start = p;
+        while chars.get(p).is_some_and(char::is_ascii_digit) {
+            p += 1;
+        }
+        assert_eq!(digits_start, p - "42".len(), "value is the demo 42 at {w} cols:\n{data}");
+        assert_eq!(p, turns_end, "Turns is right-aligned under its header at {w} cols:\n{head}\n{data}");
+    }
+
+    #[test]
+    fn sessions_columns_align_at_130_columns() {
+        assert_columns_align(130);
+    }
+
+    #[test]
+    fn sessions_columns_align_at_160_columns_with_the_card_column() {
+        assert_columns_align(160);
+    }
+
+    #[test]
+    fn cards_page_names_the_live_session_of_a_card() {
+        let mut app = demo_with_limits(false);
+        app.metrics.cards.truncate(1);
+        app.metrics.cards[0].id = "t_api12".into();
+        let (rows, _) = rows_of(app, Page::Cards, 140, 40, false);
+        assert!(rows.iter().any(|r| r.contains("t_api12 · session 7f3a9c21 alive")), "{rows:?}");
+    }
+
+    #[test]
+    fn cards_page_shows_dash_for_a_card_without_a_session() {
+        let mut app = demo_with_limits(false);
+        app.metrics.cards.truncate(1);
+        app.metrics.cards[0].id = "t_web09".into();
+        let (rows, _) = rows_of(app, Page::Cards, 140, 40, false);
+        assert!(rows.iter().any(|r| r.contains("t_web09 · session -")), "{rows:?}");
     }
 
     #[test]
