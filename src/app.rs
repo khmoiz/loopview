@@ -75,6 +75,35 @@ pub enum Sort {
     Id,
 }
 
+/// Sessions list order. `s` cycles it on the Sessions page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionSort {
+    Newest,
+    Peak,
+    Errors,
+    Turns,
+}
+
+impl SessionSort {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Newest => Self::Peak,
+            Self::Peak => Self::Errors,
+            Self::Errors => Self::Turns,
+            Self::Turns => Self::Newest,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Newest => "newest",
+            Self::Peak => "peak prompt",
+            Self::Errors => "tool errors",
+            Self::Turns => "turns",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Filter {
     All,
@@ -121,6 +150,7 @@ pub struct App {
     pub show_help: bool,
     pub quit: bool,
     pub sort: Sort,
+    pub session_sort: SessionSort,
     pub filter_idx: usize,
     /// Text filter from `--filter`: whitespace-separated terms, a row matches when any term matches.
     /// Empty means no text filter. Backspace and Esc clear it.
@@ -187,6 +217,7 @@ impl App {
             show_help: false,
             quit: false,
             sort: Sort::Worst,
+            session_sort: SessionSort::Newest,
             filter_idx: 0,
             text: String::new(),
             status: None,
@@ -429,10 +460,22 @@ impl App {
                 .collect(),
             Page::Sessions => match self.open_session() {
                 Some(s) => (0..s.requests.len()).map(Target::Request).collect(),
-                None => self.metrics.sessions.iter().map(|s| Target::Session(s.id.clone())).collect(),
+                None => self.visible_sessions().iter().map(|s| Target::Session(s.id.clone())).collect(),
             },
             _ => Vec::new(),
         }
+    }
+
+    /// The session list in the order `s` picked. Ties keep the newest-first read order.
+    pub fn visible_sessions(&self) -> Vec<&crate::claude::Session> {
+        let mut v: Vec<&crate::claude::Session> = self.metrics.sessions.iter().collect();
+        match self.session_sort {
+            SessionSort::Newest => v.sort_by_key(|s| std::cmp::Reverse(s.last_record)),
+            SessionSort::Peak => v.sort_by_key(|s| std::cmp::Reverse(s.peak_prompt_tokens)),
+            SessionSort::Errors => v.sort_by_key(|s| std::cmp::Reverse(s.tool_errors)),
+            SessionSort::Turns => v.sort_by_key(|s| std::cmp::Reverse(s.turns)),
+        }
+        v
     }
 
     /// The session the detail view shows, if one is open and still loaded.
@@ -712,6 +755,11 @@ impl App {
                 self.sel[Page::Cards.index()] = 0;
                 self.status =
                     Some(format!("sort: {}", if self.sort == Sort::Worst { "worst state" } else { "card id" }));
+            }
+            KeyCode::Char('s') if self.page == Page::Sessions && self.session.is_none() => {
+                // The sort shows in the Sessions title, not the footer: a footer status cut at 80 columns hid it.
+                self.session_sort = self.session_sort.next();
+                self.sel[Page::Sessions.index()] = 0;
             }
             KeyCode::Char('f') if self.page == Page::Cards => {
                 self.filter_idx = (self.filter_idx + 1) % self.filter_options().len();
