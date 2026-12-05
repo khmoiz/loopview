@@ -416,6 +416,13 @@
                 null
               ],
               "description": "5h for a 300 minute window, weekly for a 10080 minute window. Null for any other length or when window_minutes is null. Derived from window_minutes, never from the slot."
+            },
+            "plan": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The plan the source reports (Codex plan_type). Null when the source gives none (Claude)."
             }
           }
         }
