@@ -154,16 +154,19 @@ fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
     }
     // The rate-limit segment goes before the state, and only when the whole header still fits in `w`.
     let state = state_span(app.metrics.overall, t);
-    let mut room = w.saturating_sub(Line::from(spans.clone()).width() + state.width() + 3);
-    // The read time of the session list comes before the rates. It is dropped whole when it does not fit.
+    let room = w.saturating_sub(Line::from(spans.clone()).width() + state.width() + 3);
+    let rates = rate_spans(app, t, room);
+    let used: usize = rates.iter().map(|s| s.content.chars().count()).sum();
+    spans.extend(rates);
+    // The read time comes last, in the clock of the metrics time. It is dropped whole when the rates leave no room.
     if let Some(at) = app.sessions_read.filter(|_| !app.metrics.sessions.is_empty()) {
-        let read = format!(" · read {}", crate::app::clock_hms(at, app.utc_offset));
-        if read.chars().count() <= room {
-            room -= read.chars().count();
+        let base = if g.len() >= 19 { g.as_str() } else { "1970-01-01T00:00:00+00:00" };
+        let clock = crate::data::clock_at(base, at).unwrap_or_default();
+        let read = format!(" · read {}", clock.get(..5).unwrap_or("?"));
+        if read.chars().count() <= room.saturating_sub(used) {
             spans.push(Span::styled(read, t.dim()));
         }
     }
-    spans.extend(rate_spans(app, t, room));
     spans.push(Span::styled(" · ", t.dim()));
     spans.push(state);
     Line::from(spans)
@@ -3749,10 +3752,7 @@ mod render_tests {
             }
         }
         metrics.sessions = crate::claude::demo_sessions(include_str!("../demo/sessions.json"));
-        // The rate tests below check the rate segment alone: no read time to share the header width with.
-        let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
-        app.sessions_read = None;
-        app
+        App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0)
     }
 
     fn rows_of(mut app: App, page: Page, w: u16, h: u16, colour: bool) -> (Vec<String>, ratatui::buffer::Buffer) {
@@ -3791,14 +3791,29 @@ mod render_tests {
     }
 
     #[test]
-    fn header_shows_the_session_read_time_when_it_fits() {
-        // 120 columns: the read clock sits in the header. The clock is the App's offset from the read epoch.
+    fn header_shows_the_session_read_time_in_the_metrics_clock() {
+        // The metrics time is 14:00 in its own zone. A read 151 s later shows 14:02 in that clock, not the local one.
         let mut app = demo_with_limits(false);
-        app.utc_offset = 0;
+        app.metrics.generated = "1970-01-01T14:00:00+00:00".into();
+        app.utc_offset = 3 * 3600;
         app.sessions_read = Some(14 * 3600 + 2 * 60 + 31);
         let (rows, _) = rows_of(app, Page::Sessions, 120, 40, false);
-        assert!(rows[0].contains("read 14:02:31"), "read time missing: {:?}", rows[0]);
-        // 80 columns: the read time goes first, the header stays within 80.
+        assert!(rows[0].contains("read 14:02"), "read time missing or in another clock: {:?}", rows[0]);
+        assert!(!rows[0].contains("read 17:"), "read time in the local clock: {:?}", rows[0]);
+    }
+
+    #[test]
+    fn header_keeps_codex_and_claude_rates_at_120_columns_with_read_time() {
+        let app = demo_with_limits(false);
+        let (rows, _) = rows_of(app, Page::Sessions, 120, 40, false);
+        let head = rows[0].trim_end();
+        assert!(head.contains("codex 5h"), "codex rate dropped: {head:?}");
+        assert!(head.contains("claude 5h"), "claude rate dropped: {head:?}");
+        assert!(head.chars().count() <= 120, "header wider than 120: {head:?}");
+    }
+
+    #[test]
+    fn header_read_time_is_dropped_before_any_rate_part() {
         let mut app = demo_with_limits(false);
         app.sessions_read = Some(14 * 3600 + 2 * 60 + 31);
         let (rows, _) = rows_of(app, Page::Sessions, 80, 24, false);
