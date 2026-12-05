@@ -329,7 +329,12 @@ fn view(cli: &Cli) -> ExitCode {
                 );
             }
             let mut sessions = i.sessions.clone();
-            set_health(&mut sessions, loopview::ratelimit::codex_hold(&i.rate_limits, now_epoch()), now_epoch());
+            set_health(
+                &mut sessions,
+                loopview::ratelimit::codex_hold(&i.rate_limits, now_epoch()),
+                now_epoch(),
+                events_file(cli.demo).as_deref(),
+            );
             for s in &sessions {
                 if let Some(h) = s.health {
                     println!("session {}: {h}", s.id);
@@ -384,7 +389,12 @@ fn view(cli: &Cli) -> ExitCode {
         metrics.rate_limits = ingest.as_ref().map(|i| i.rate_limits.clone()).unwrap_or_default();
         metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
         gitinfo::fill(&mut metrics.sessions);
-        set_health(&mut metrics.sessions, loopview::ratelimit::codex_hold(&metrics.rate_limits, now), now);
+        set_health(
+            &mut metrics.sessions,
+            loopview::ratelimit::codex_hold(&metrics.rate_limits, now),
+            now,
+            events_file(cli.demo).as_deref(),
+        );
         join_statusline(cli, &mut metrics.sessions, &mut metrics.rate_limits);
     }
     if cli.json {
@@ -536,7 +546,12 @@ fn mcp_sessions(
         rates.extend(i.rate_limits);
     }
     all.sort_by_key(|s| std::cmp::Reverse(s.last_record));
-    set_health(&mut all, loopview::ratelimit::codex_hold(&rates, now_epoch()), now_epoch());
+    set_health(
+        &mut all,
+        loopview::ratelimit::codex_hold(&rates, now_epoch()),
+        now_epoch(),
+        events_file(cli.demo).as_deref(),
+    );
     join_statusline(cli, &mut all, &mut rates);
     (all, rates, unreadable)
 }
@@ -555,8 +570,8 @@ fn check_folder(unreadable: &mut Vec<String>, name: &str, dir: &std::path::Path)
 /// With --claude-code: the `--statusline` snapshots give the Claude limits and each session's context percent.
 /// The screen, `--json`, `--watch` and `--mcp` all read them here.
 fn join_statusline(cli: &Cli, sessions: &mut [loopview::claude::Session], rates: &mut Rates) {
-    if cli.claude_code.is_some() {
-        hooks::join_statusline(sessions, rates, &hooks::read_statusline(&hooks::events_path()));
+    if let (true, Some(events)) = (cli.claude_code.is_some(), events_file(cli.demo)) {
+        hooks::join_statusline(sessions, rates, &hooks::read_statusline(&events));
     }
     ratelimit::set_shares(sessions, rates);
 }
@@ -599,6 +614,9 @@ fn watch(cli: &Cli) -> ExitCode {
     const PS_TTL: Duration = Duration::from_secs(5);
     let mut snap: Option<(ProcSnap, std::collections::HashSet<String>)> = None;
     let watch_db = hermes_db.clone();
+    // The hook events file: None in a demo, so no run reads or creates it.
+    let events = events_file(cli.demo);
+    let events_read = events.clone();
     let read = move || {
         let mut all = Vec::new();
         let mut rates = Rates::new();
@@ -632,6 +650,7 @@ fn watch(cli: &Cli) -> ExitCode {
             &snap.as_ref().expect("set above").0,
             loopview::ratelimit::codex_hold(&rates, now_epoch()),
             now_epoch(),
+            events_read.as_deref(),
         );
         join_statusline(cli, &mut all, &mut rates);
         (all, rates)
@@ -648,8 +667,9 @@ fn watch(cli: &Cli) -> ExitCode {
     };
     // The hook sink folder too: a SessionEnd line gives `session_gone` at once. Made here, so the first hook line
     // after the start is seen. If it cannot be made, the watch runs on the transcripts alone.
-    let events_dir = hooks::events_path()
-        .parent()
+    let events_dir = events
+        .as_deref()
+        .and_then(std::path::Path::parent)
         .filter(|d| !d.as_os_str().is_empty())
         .map(PathBuf::from)
         .filter(|d| std::fs::create_dir_all(d).is_ok());
@@ -657,11 +677,10 @@ fn watch(cli: &Cli) -> ExitCode {
     // Alert commands come from `[alerts]` in the actions config. None unless the user wrote that table.
     let alerts = if cli.demo { actions::Alerts::default() } else { actions::alerts_from(&actions::config_path()) };
 
-    let events_path = hooks::events_path();
     match watch::run(
         &sources,
         events_dir.as_deref(),
-        Some(events_path.as_path()),
+        events.as_deref(),
         watch_db.as_deref(),
         &alerts,
         read,
@@ -678,9 +697,19 @@ fn watch(cli: &Cli) -> ExitCode {
     }
 }
 
+/// The hook events file for this run. None in a demo: a demo reads no hook events and creates no events folder.
+fn events_file(demo: bool) -> Option<PathBuf> {
+    (!demo).then(hooks::events_path)
+}
+
 /// Sets session health from the live process list and the agent cwds. `codex_hold` is `ratelimit::codex_hold`.
-fn set_health(sessions: &mut [loopview::claude::Session], codex_hold: Option<i64>, now: i64) {
-    apply_health(sessions, &ProcSnap::take(), codex_hold, now);
+fn set_health(
+    sessions: &mut [loopview::claude::Session],
+    codex_hold: Option<i64>,
+    now: i64,
+    events: Option<&std::path::Path>,
+) {
+    apply_health(sessions, &ProcSnap::take(), codex_hold, now, events);
 }
 
 /// One `ps` (and agent cwd) read, with the time it was taken.
@@ -698,9 +727,33 @@ impl ProcSnap {
     }
 }
 
-fn apply_health(sessions: &mut [loopview::claude::Session], snap: &ProcSnap, codex_hold: Option<i64>, now: i64) {
+fn apply_health(
+    sessions: &mut [loopview::claude::Session],
+    snap: &ProcSnap,
+    codex_hold: Option<i64>,
+    now: i64,
+    events: Option<&std::path::Path>,
+) {
     procs::set_health(sessions, snap.list.as_deref(), &snap.cwds, codex_hold, now);
-    hooks::apply(sessions, &hooks::read(&hooks::events_path()));
+    // A demo reads no hook events: `events` is None there (see events_file).
+    if let Some(events) = events {
+        hooks::apply(sessions, &hooks::read(events));
+    }
+}
+
+#[cfg(test)]
+mod events_gate_tests {
+    use super::events_file;
+
+    #[test]
+    fn demo_has_no_events_file() {
+        assert_eq!(events_file(true), None);
+    }
+
+    #[test]
+    fn a_real_run_uses_the_events_file() {
+        assert_eq!(events_file(false), Some(loopview::hooks::events_path()));
+    }
 }
 
 #[cfg(test)]
