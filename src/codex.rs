@@ -403,6 +403,8 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
     }
     streak.apply(&mut s);
     s.requests.shrink_to_fit();
+    // The model-prefix table gives the provider (no billing record in a transcript). Unknown models stay None.
+    s.provider = crate::hermes::provider_for(None, s.model.as_deref());
     (s, bad, rate)
 }
 

@@ -75,3 +75,15 @@ fn cli_reads_both_sources_together() {
     let text = String::from_utf8_lossy(&check.stdout);
     assert!(text.contains("codex: 3 files, 3 sessions, 1 malformed lines skipped"), "{text}");
 }
+
+/// A Codex transcript with a `gpt-` model gives openai from the model prefix; an unknown model stays None.
+#[test]
+fn provider_comes_from_the_gpt_model_prefix_only() {
+    let gpt = r#"{"type":"turn_context","payload":{"model":"gpt-5-codex"}}"#;
+    let (s, _) = codex::read_file(std::io::Cursor::new(gpt), "gpt");
+    assert_eq!(s.model.as_deref(), Some("gpt-5-codex"));
+    assert_eq!(s.provider.as_deref(), Some("openai"));
+    let (u, _) =
+        codex::read_file(std::io::Cursor::new(r#"{"type":"turn_context","payload":{"model":"model-x"}}"#), "unk");
+    assert_eq!(u.provider, None);
+}
