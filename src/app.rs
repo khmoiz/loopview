@@ -775,7 +775,12 @@ impl App {
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
             KeyCode::Esc if self.show_help => self.show_help = false,
             KeyCode::Esc if !self.text.is_empty() => self.text.clear(),
-            KeyCode::Esc if self.session.is_some() || !self.history.is_empty() => self.go_back(),
+            // Only a view open on this page goes back: a detail, or a jump that started here. A Tab leaves the jump behind.
+            KeyCode::Esc
+                if self.session.is_some() || self.history.last().is_some_and(|(from, _)| *from == self.page) =>
+            {
+                self.go_back()
+            }
             KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = !self.show_help,
             _ if self.show_help => {}

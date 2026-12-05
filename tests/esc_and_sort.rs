@@ -16,14 +16,15 @@ fn key(app: &mut App, code: KeyCode) {
     app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
 }
 
-/// Three sessions with different tool-error counts and turns, so each sort orders them differently.
+/// Five sessions. Newest first is sess-5..sess-1. Peak prompt first is sess-1..sess-5, so a sort reorders them.
 fn write_fixture(dir: &Path) {
     let proj = dir.join("proj");
     fs::create_dir_all(&proj).unwrap();
     for (n, sid) in ["sess-1", "sess-2", "sess-3", "sess-4", "sess-5"].iter().enumerate() {
         let ts = 60 + n * 5;
+        let prompt = 500 - n * 100;
         let line = format!(
-            r#"{{"type":"assistant","sessionId":"{sid}","requestId":"req-{sid}","timestamp":"2026-12-04T10:{:02}:{:02}Z","message":{{"model":"demo-model","content":[{{"type":"tool_use","id":"{sid}","name":"Bash"}}],"usage":{{"input_tokens":5,"output_tokens":3}}}}}}"#,
+            r#"{{"type":"assistant","sessionId":"{sid}","requestId":"req-{sid}","timestamp":"2026-12-04T10:{:02}:{:02}Z","message":{{"model":"demo-model","content":[{{"type":"tool_use","id":"{sid}","name":"Bash"}}],"usage":{{"input_tokens":{prompt},"output_tokens":3}}}}}}"#,
             ts / 60,
             ts % 60
         );
@@ -118,9 +119,27 @@ fn sort_keeps_the_selected_session() {
         key(&mut app, KeyCode::Down);
     }
     assert_eq!(app.selected(), 3, "row 4 selected");
+    assert_eq!(ids(&app), ["sess-5", "sess-4", "sess-3", "sess-2", "sess-1"], "newest order before sort");
     let before = selected_id(&app);
+    assert_eq!(before, "sess-2");
     key(&mut app, KeyCode::Char('s'));
+    assert_eq!(ids(&app), ["sess-1", "sess-2", "sess-3", "sess-4", "sess-5"], "peak order after sort");
     assert_eq!(selected_id(&app), before, "sort keeps the same session selected");
-    assert_ne!(app.selected(), 0, "the highlight is not reset to row 1");
+    assert_eq!(app.selected(), 1, "sess-2 is now row 2");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn esc_after_a_jump_then_tab_to_a_top_page_quits() {
+    let dir = temp_dir("jump-tab");
+    write_fixture(&dir);
+    let mut app = app_over(&dir);
+    key(&mut app, KeyCode::Enter);
+    assert!(app.session.is_some() && app.page == Page::Sessions, "detail open, jump made from Sessions");
+    key(&mut app, KeyCode::Tab);
+    assert_ne!(app.page, Page::Sessions, "Tab leaves Sessions");
+    assert!(app.session.is_none());
+    esc(&mut app);
+    assert!(app.quit, "Esc quits on a top page after a jump and a Tab");
     let _ = fs::remove_dir_all(&dir);
 }
