@@ -2,6 +2,7 @@ code/watch event=disk_low
 code/watch event=health_changed
 code/watch event=limit_stopped
 code/watch event=looping
+code/watch event=permission_denied
 code/watch event=rate_limit_reached
 code/watch event=session_gone
 code/watch event=session_started
@@ -65,6 +66,7 @@ json rate_limits.{}.secondary.window_minutes
 json rate_limits.{}.time
 json schema_version
 json sessions
+json sessions[].blocked_reason
 json sessions[].branch
 json sessions[].cache_read_tokens
 json sessions[].cache_write_tokens
@@ -82,6 +84,7 @@ json sessions[].model
 json sessions[].output_tokens
 json sessions[].parent_id
 json sessions[].peak_prompt_tokens
+json sessions[].permission_denials
 json sessions[].provider
 json sessions[].repo
 json sessions[].requests
@@ -102,6 +105,7 @@ json sessions[].window_share
 mcp/get_session returned
 mcp/get_session schema_version
 mcp/get_session sessions
+mcp/get_session sessions[].blocked_reason
 mcp/get_session sessions[].branch
 mcp/get_session sessions[].cache_read_tokens
 mcp/get_session sessions[].cache_write_tokens
@@ -119,6 +123,7 @@ mcp/get_session sessions[].model
 mcp/get_session sessions[].output_tokens
 mcp/get_session sessions[].parent_id
 mcp/get_session sessions[].peak_prompt_tokens
+mcp/get_session sessions[].permission_denials
 mcp/get_session sessions[].provider
 mcp/get_session sessions[].repo
 mcp/get_session sessions[].requests
@@ -177,6 +182,7 @@ mcp/list_sessions rate_limits.{}.time
 mcp/list_sessions returned
 mcp/list_sessions schema_version
 mcp/list_sessions sessions
+mcp/list_sessions sessions[].blocked_reason
 mcp/list_sessions sessions[].branch
 mcp/list_sessions sessions[].cache_read_tokens
 mcp/list_sessions sessions[].cache_write_tokens
@@ -194,6 +200,7 @@ mcp/list_sessions sessions[].model
 mcp/list_sessions sessions[].output_tokens
 mcp/list_sessions sessions[].parent_id
 mcp/list_sessions sessions[].peak_prompt_tokens
+mcp/list_sessions sessions[].permission_denials
 mcp/list_sessions sessions[].provider
 mcp/list_sessions sessions[].repo
 mcp/list_sessions sessions[].requests
@@ -210,6 +217,7 @@ mcp/recent_errors hours
 mcp/recent_errors returned
 mcp/recent_errors schema_version
 mcp/recent_errors sessions
+mcp/recent_errors sessions[].blocked_reason
 mcp/recent_errors sessions[].branch
 mcp/recent_errors sessions[].cache_read_tokens
 mcp/recent_errors sessions[].cache_write_tokens
@@ -227,6 +235,7 @@ mcp/recent_errors sessions[].model
 mcp/recent_errors sessions[].output_tokens
 mcp/recent_errors sessions[].parent_id
 mcp/recent_errors sessions[].peak_prompt_tokens
+mcp/recent_errors sessions[].permission_denials
 mcp/recent_errors sessions[].provider
 mcp/recent_errors sessions[].repo
 mcp/recent_errors sessions[].requests
@@ -246,6 +255,7 @@ schema/events event=disk_low
 schema/events event=health_changed
 schema/events event=limit_stopped
 schema/events event=looping
+schema/events event=permission_denied
 schema/events event=rate_limit_reached
 schema/events event=session_gone
 schema/events event=session_started
@@ -257,6 +267,7 @@ schema/events percent
 schema/events provider
 schema/events reason
 schema/events reason=null
+schema/events reason=permission_denied
 schema/events reason=rate_limit
 schema/events reason=usage_limit
 schema/events resets_at
@@ -349,6 +360,9 @@ schema/sessions rate_limits.codex.secondary.window_minutes
 schema/sessions rate_limits.codex.time
 schema/sessions schema_version
 schema/sessions sessions
+schema/sessions sessions[].blocked_reason
+schema/sessions sessions[].blocked_reason=null
+schema/sessions sessions[].blocked_reason=permission_denied
 schema/sessions sessions[].branch
 schema/sessions sessions[].cache_read_tokens
 schema/sessions sessions[].cache_write_tokens
@@ -359,6 +373,7 @@ schema/sessions sessions[].cwd
 schema/sessions sessions[].errors
 schema/sessions sessions[].health
 schema/sessions sessions[].health=alive
+schema/sessions sessions[].health=blocked
 schema/sessions sessions[].health=gone
 schema/sessions sessions[].health=limit_stopped
 schema/sessions sessions[].health=looping
@@ -377,6 +392,7 @@ schema/sessions sessions[].model
 schema/sessions sessions[].output_tokens
 schema/sessions sessions[].parent_id
 schema/sessions sessions[].peak_prompt_tokens
+schema/sessions sessions[].permission_denials
 schema/sessions sessions[].provider
 schema/sessions sessions[].repo
 schema/sessions sessions[].requests

@@ -1910,7 +1910,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             // The Health cell of a limit stop takes the theme warning state. The text carries the state too.
             let health_at = cells.len();
             let health = match s.health {
-                Some("limit_stopped") => Some((health_at, t.state(State::Amber))),
+                Some("limit_stopped" | "blocked") => Some((health_at, t.state(State::Amber))),
                 _ => None,
             };
             cells.extend([health_cell(s.health).to_string(), clip(&top, tools_w)]);
@@ -1919,7 +1919,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             // A waiting session needs a human: amber.
             match s.health {
                 Some("looping") => row.style(t.state(State::Red)),
-                Some("waiting" | "limit_stopped") => row.style(t.state(State::Amber)),
+                Some("waiting" | "limit_stopped" | "blocked") => row.style(t.state(State::Amber)),
                 _ => row,
             }
         })

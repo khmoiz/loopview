@@ -375,10 +375,13 @@ fn mark(e: &Event) -> Option<String> {
 
 /// Applies hook events on top of the process health from `procs::set_health`. Only the newest event at or after
 /// the session's last transcript record counts: PermissionRequest or a `permission_prompt` Notification turns alive or stalled into
-/// `waiting`; SessionEnd turns any recent health into `gone`, except looping and limit_stopped, which stay until the session resumes. Stop fires after every turn: it never sets `gone`, it only ends `waiting`. Looping always wins, then limit_stopped. Also fills `marks`.
+/// `waiting`; PermissionDenied turns alive or stalled into `blocked` (auto mode denied a tool call, `blocked_reason` is
+/// `permission_denied`); SessionEnd turns any recent health into `gone`, except looping and limit_stopped, which stay until the session resumes. Stop fires after every turn: it never sets `gone`, it only ends `waiting`. Looping always wins, then limit_stopped, then blocked (blocked applies only to alive or stalled). The count of PermissionDenied lines is kept whatever the health. Also fills `marks`.
 pub fn apply(sessions: &mut [Session], events: &HashMap<String, Vec<Event>>) {
     for s in sessions {
         let Some(list) = events.get(&s.id) else { continue };
+        // Every PermissionDenied line counts, whatever health the session ends with: watch reads the count.
+        s.permission_denials = Some(list.iter().filter(|e| e.event == "PermissionDenied").count() as u64);
         // The card of the newest sink line. A newer line without LOOPVIEW_CARD clears an older card: the session moved.
         // cardlink uses it only when a loaded card has that id.
         s.card_hint = list.iter().max_by_key(|e| e.time).and_then(|e| e.card.clone());
@@ -393,9 +396,12 @@ pub fn apply(sessions: &mut [Session], events: &HashMap<String, Vec<Event>>) {
             (Some("alive" | "stalled"), "Notification") if last.kind.as_deref() == Some("permission_prompt") => {
                 Some("waiting")
             }
+            // A denied tool call (auto mode). Only a live or stalled session: looping and limit_stopped win over it.
+            (Some("alive" | "stalled"), "PermissionDenied") => Some("blocked"),
             (Some(h), "SessionEnd") if h != "looping" && h != "limit_stopped" => Some("gone"),
             (h, _) => h,
         };
+        s.blocked_reason = (s.health == Some("blocked")).then_some("permission_denied");
         // Only a waiting health comes from the newest event here, so that event's time is when the wait began.
         s.waiting_since = (s.health == Some("waiting")).then_some(last.time);
     }
@@ -554,6 +560,28 @@ mod tests {
         apply(&mut one, &read(&f));
         assert_eq!(one[0].card_hint.as_deref(), Some("t9"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn looping_and_limit_stopped_win_over_blocked() {
+        // The procs health is set first. A PermissionDenied line after a record must not replace looping or limit_stopped.
+        let s = |id: &str, h| Session { id: id.into(), last_record: Some(100), health: h, ..Default::default() };
+        let mut list = vec![s("loop", Some("looping")), s("limit", Some("limit_stopped")), s("live", Some("alive"))];
+        let events = HashMap::from([
+            ("loop".to_string(), vec![ev(101, "PermissionDenied")]),
+            ("limit".to_string(), vec![ev(101, "PermissionDenied")]),
+            ("live".to_string(), vec![ev(101, "PermissionDenied")]),
+        ]);
+        apply(&mut list, &events);
+        let got: Vec<_> = list.iter().map(|s| (s.health, s.blocked_reason, s.permission_denials)).collect();
+        assert_eq!(
+            got,
+            [
+                (Some("looping"), None, Some(1)),
+                (Some("limit_stopped"), None, Some(1)),
+                (Some("blocked"), Some("permission_denied"), Some(1)),
+            ]
+        );
     }
 
     #[test]

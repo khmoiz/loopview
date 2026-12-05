@@ -16,7 +16,7 @@ use crate::procs::{RECENT_SECS, STALLED_SECS};
 use crate::ratelimit::{window_kind, RateLimits, Window};
 
 /// Every event name the schema allows.
-pub const EVENTS: [&str; 9] = [
+pub const EVENTS: [&str; 10] = [
     "session_started",
     "health_changed",
     "session_gone",
@@ -26,6 +26,7 @@ pub const EVENTS: [&str; 9] = [
     "usage_threshold",
     "disk_low",
     "waiting_on_human",
+    "permission_denied",
 ];
 
 /// Minutes a session may wait for a human before `waiting_on_human`, when `LOOPVIEW_WAITING_MINUTES` is unset.
@@ -269,9 +270,39 @@ fn limit_event(
     e
 }
 
+/// One `permission_denied` event per PermissionDenied hook line the session gained since the last read (the count, not the
+/// health, so a denial and the next record in one read still give one event). Reason is the kind, never the text.
+fn denial_event(time: i64, id: &str, src: Source) -> Value {
+    let mut e = event(time, "permission_denied", id, src, None, None);
+    e["reason"] = json!("permission_denied");
+    e
+}
+
+/// The PermissionDenied line count per session id, from the last read.
+pub type Denials = BTreeMap<String, u64>;
+
+pub fn denials(sessions: &[Session]) -> Denials {
+    sessions.iter().filter_map(|s| Some((s.id.clone(), s.permission_denials?))).collect()
+}
+
+/// The `permission_denied` events for the lines each session gained. A session missing from `old` had none. A count that
+/// fell (the sink rotated) gives no event.
+pub fn diff_denials(old: &Denials, sessions: &[Session], time: i64) -> Vec<Value> {
+    let mut out = Vec::new();
+    for s in sessions {
+        let Some(new) = s.permission_denials else { continue };
+        let before = old.get(&s.id).copied().unwrap_or(0);
+        for _ in 0..new.saturating_sub(before) {
+            out.push(denial_event(time, &s.id, s.source));
+        }
+    }
+    out
+}
+
 /// The events that turn `old` into `new`. A new id is `session_started`. A health change to `gone`, or an id
 /// whose file is gone, is `session_gone`. A health change to `looping` is `looping`. A health change to
 /// `limit_stopped` is `limit_stopped` (once per stop: the health must leave it first). Any other is `health_changed`.
+/// A denial is not here: `diff_denials` gives it from the count.
 pub fn diff(old: &State, new: &State, time: i64) -> Vec<Value> {
     let mut out = Vec::new();
     for (id, (src, to, reason, until)) in new {
@@ -386,6 +417,7 @@ pub fn run(
     let mut last = state(&sessions);
     let mut last_reached = reached(&rates, now());
     let mut last_usage = usage_crossings(&Usage::new(), &rates, &sessions, now()).1;
+    let mut last_denials = denials(&sessions);
     // Waits already past the deadline at the start are not reported (the start is the baseline, as for the others).
     let mut last_waiting = diff_waiting(&Waiting::new(), &sessions, now(), deadline_s).1;
     // The first reading sets the armed state and starts the 60 s clock. It gives no event.
@@ -411,6 +443,8 @@ pub fn run(
         let next_reached = reached(&rates, t);
         let mut events = diff(&last, &next, t);
         events.extend(diff_reached(&last_reached, &next_reached, &sessions, t));
+        events.extend(diff_denials(&last_denials, &sessions, t));
+        last_denials = denials(&sessions);
         // A limit hit while its source has no session is not marked seen, so the first session that appears gets it.
         last_reached = remember(&last_reached, next_reached, &sessions);
         let (usage_events, next_usage) = usage_crossings(&last_usage, &rates, &sessions, t);
@@ -449,6 +483,38 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_denials_in_one_read_give_two_events() {
+        let s = vec![Session { id: "a".into(), permission_denials: Some(2), ..Default::default() }];
+        let ev = diff_denials(&Denials::new(), &s, 5);
+        assert_eq!(ev.len(), 2);
+        assert!(ev.iter().all(|e| e["event"] == "permission_denied" && e["reason"] == "permission_denied"));
+    }
+
+    #[test]
+    fn denial_and_next_record_in_one_read_give_one_event() {
+        // The record after the denial ends the blocked health, but the line still counts once.
+        let s = vec![Session {
+            id: "a".into(),
+            health: Some("alive"),
+            last_record: Some(9),
+            permission_denials: Some(1),
+            ..Default::default()
+        }];
+        let ev = diff_denials(&Denials::new(), &s, 5);
+        assert_eq!(ev.len(), 1);
+        assert!(diff(&State::new(), &state(&s), 5).iter().all(|e| e["event"] != "permission_denied"));
+        // The next read with the same count gives nothing.
+        assert!(diff_denials(&denials(&s), &s, 6).is_empty());
+    }
+
+    #[test]
+    fn a_falling_count_gives_no_event() {
+        let s = vec![Session { id: "a".into(), permission_denials: Some(1), ..Default::default() }];
+        let old = Denials::from([("a".to_string(), 3)]);
+        assert!(diff_denials(&old, &s, 5).is_empty());
+    }
 
     fn st(items: &[(&str, Option<&'static str>)]) -> State {
         items.iter().map(|(id, h)| (id.to_string(), (Source::Claude, *h, None, None))).collect()

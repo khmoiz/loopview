@@ -62,6 +62,10 @@ pub struct Session {
     /// Hold-until time (epoch seconds) of an open Codex `usage_limit` stop: the reset of its window at 100%. Set by
     /// `procs::set_health`. None otherwise, and when the window is stale or has reset.
     pub limit_until: Option<i64>,
+    /// The reason kind of a `blocked` session: `permission_denied`. Set by `hooks::apply`. None otherwise.
+    pub blocked_reason: Option<&'static str>,
+    /// Count of PermissionDenied hook lines for the session. Null when the sink has no line for it. Set by `hooks::apply`.
+    pub permission_denials: Option<u64>,
     /// Project cwd: the newest record `cwd`, else the decoded project dir name. Used to match processes; never shown.
     pub cwd: Option<String>,
     /// One row per request, in first-seen order.
@@ -216,6 +220,7 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     Some("looping") => Some("looping"),
                     Some("limit_stopped") => Some("limit_stopped"),
                     Some("waiting") => Some("waiting"),
+                    Some("blocked") => Some("blocked"),
                     _ => None,
                 },
                 // The demo file names the reason of a limit stop. Only the file's `limit_stopped` health sets it.
@@ -241,6 +246,12 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     _ => None,
                 },
                 limit_until: None,
+                blocked_reason: o
+                    .get("health")
+                    .and_then(Value::as_str)
+                    .filter(|h| *h == "blocked")
+                    .map(|_| "permission_denied"),
+                permission_denials: None,
                 cwd: o.get("cwd").and_then(Value::as_str).map(str::to_string),
                 repo: o.get("repo").and_then(Value::as_str).map(str::to_string),
                 branch: o.get("branch").and_then(Value::as_str).map(str::to_string),

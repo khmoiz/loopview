@@ -175,6 +175,30 @@ fn sink_file_gives_waiting_in_json() {
 
 #[cfg(unix)]
 #[test]
+fn permission_denied_gives_blocked_and_keeps_no_text() {
+    let d = dir("blocked");
+    let (events, work) = (d.join("state/events.jsonl"), d.join("work"));
+    transcript(&d, "sess-block", &work);
+    let _agent = agent(&d, &work);
+    std::thread::sleep(Duration::from_millis(200));
+    // Synthetic payload: the reason and the tool input carry text that must never reach the sink.
+    let input = r#"{"hook_event_name":"PermissionDenied","session_id":"sess-block","cwd":"/w/x","tool_name":"Bash","tool_use_id":"toolu_fake1","tool_input":{"command":"secret-cmd"},"reason":"[Synthetic Verdict Text]"}"#;
+    hook(&events, input);
+    let sink = std::fs::read_to_string(&events).unwrap();
+    assert!(!sink.contains("secret-cmd") && !sink.contains("Synthetic Verdict"), "{sink}");
+    let out =
+        Command::new(BIN).args(["--json", "--claude-code"]).arg(d.join("cc")).env("LOOPVIEW_EVENTS", &events).output();
+    let v: Value = serde_json::from_slice(&out.unwrap().stdout).unwrap();
+    let s = v["sessions"].as_array().unwrap().iter().find(|s| s["id"] == "sess-block").expect("the session");
+    assert_eq!(
+        (&s["health"], &s["blocked_reason"], &s["permission_denials"]),
+        (&Value::from("blocked"), &Value::from("permission_denied"), &Value::from(1)),
+        "{s}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn watch_shows_waiting_then_session_end_is_gone_at_once() {
     let d = dir("watch");
     // The events folder does not exist yet: the watch must make it and still see the first line.
