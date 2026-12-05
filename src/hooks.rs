@@ -333,6 +333,11 @@ pub struct Event {
     pub card: Option<String>,
 }
 
+/// The time of the oldest PermissionDenied line in the sink (both files), or None when there is none.
+pub fn oldest_denial(path: &Path) -> Option<i64> {
+    read(path).values().flatten().filter(|e| e.event == "PermissionDenied").map(|e| e.time).min()
+}
+
 /// Every sink line per session id, oldest first (`.1` before the current file). Bad lines are skipped.
 pub fn read(path: &Path) -> HashMap<String, Vec<Event>> {
     let mut out: HashMap<String, Vec<Event>> = HashMap::new();
@@ -381,7 +386,8 @@ pub fn apply(sessions: &mut [Session], events: &HashMap<String, Vec<Event>>) {
     for s in sessions {
         let Some(list) = events.get(&s.id) else { continue };
         // Every PermissionDenied line counts, whatever health the session ends with: watch reads the count.
-        s.permission_denials = Some(list.iter().filter(|e| e.event == "PermissionDenied").count() as u64);
+        s.denial_times = list.iter().filter(|e| e.event == "PermissionDenied").map(|e| e.time).collect();
+        s.permission_denials = Some(s.denial_times.len() as u64);
         // The card of the newest sink line. A newer line without LOOPVIEW_CARD clears an older card: the session moved.
         // cardlink uses it only when a loaded card has that id.
         s.card_hint = list.iter().max_by_key(|e| e.time).and_then(|e| e.card.clone());
