@@ -269,11 +269,11 @@ fn a_custom_pass_at_1_good_moves_the_tick_the_label_and_the_trend_colour() {
     assert_ne!(ticks(&base), ticks(&rows), "the tick did not move:\n{}", rows.join("\n"));
     let w = 130;
     assert_eq!(
-        first_bar_colour(&base, &base_colors, w, "pass@1, last 20"),
+        first_bar_colour(&base, &base_colors, w, "pass@1 by card"),
         Theme::new(true, true).state(State::Amber).fg.unwrap()
     );
     assert_eq!(
-        first_bar_colour(&rows, &colors, w, "pass@1, last 20"),
+        first_bar_colour(&rows, &colors, w, "pass@1 by card"),
         Theme::new(true, true).state(State::Green).fg.unwrap()
     );
 }

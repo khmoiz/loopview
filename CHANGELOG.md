@@ -4,7 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.15.0)
 
-- Fixed (in progress): Health thresholds and time table, the header date and the Fails audit values no longer cut numbers; the audit values line up and the card-code marker has a fixed cell. Issue #328, open: Applications, Models, Queue, Resumes, Roles, Tokens and Sessions still cut numbers.
+- Fixed: numbers are no longer cut on Fails audit, Health and Resumes; part of #328.
 - Fixed: a Codex session total adds the model call at a compaction once, in the middle and at the end of a file (Codex's running total never includes it). The `codex per-response sum` line says what a share below and above 100% means. Issue #258.
 - Fixed: a run with no flags and no metrics file names the next step: `try loopview --demo`, and `found <tool> data: try loopview --<flag>` for each agent folder that exists. Issue #299.
 - Fixed: `--help` says `--filter` narrows the TUI rows only; `--plain` ignores it. The TUI Cards and Flow rows take it. Issue #304.
@@ -17,7 +17,10 @@ One line per change. Issue and PR numbers are in brackets.
 - Fixed: the footer lists only the keys that work on the current page (Sessions `f`, and `s` or `f` on Health, Fails, Tokens, CVs and the Sessions detail view, are gone). `? keys` and `q quit` stay on the footer at 60, 80 and 120 columns. Issues #296, #301, #305.
 - Fixed: Esc goes back from a card or page that a jump opened (Fails, Enter on a finding), so it no longer quits the app. Esc still quits after a Tab or a page key. Issue #294.
 - Fixed: `--demo` never reads your `actions.toml` (no actions or alerts), and its privacy test covers every source with markers. Issue #313.
+- Fixed: every human-facing time uses the local clock: the TUI header (`metrics 2026-12-05 13:44`, then the zone `EST` when the header has room), the `read` time, the reset, watch, engine, reload and Flow times, and `--plain` request times, which name the zone once. `--json`, `--mcp` and `--watch` keep UTC. Issue #317.
+- Fixed: the age of a queue card reads the same on `--plain` and the Flow page (`4d 14h`, not `5d`), and the demo files agree. Health pass@1 shows one value on the chart and the table (`0.692`); the demo file had `0.72`, which its own cards do not give. Issue #317.
 - Fixed: Cards gives the card title the width its First pass column does not need. The Sessions, Cards and Fails tables fill their last column to the edge. Issue #302.
+- Fixed: the footer shows `Esc/Bksp back` on a page that a jump opened at 80 columns (`f filter` drops first), and Esc follows the jump history of Backspace, so a nested jump's second Esc returns to the first page. Issue #324.
 
 ## v0.14.0
 

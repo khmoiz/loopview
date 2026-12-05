@@ -516,14 +516,14 @@ pub fn label(minutes: Option<u64>, slot: &str) -> String {
 }
 
 /// The header pieces, one per window, each with a flag for a reached limit. `full` adds the reset times. A window
-/// that reset shows `0%` and no reset time. An old value shows its age, e.g. `5h 42% (18m ago)`. The reset clock uses the wall-clock offset of `generated` (the metrics time),
-/// so no process starts.
-pub fn segments(r: &RateLimits, generated: &str, full: bool) -> Vec<(String, bool)> {
-    segments_with_rate(r, generated, full, full)
+/// that reset shows `0%` and no reset time. An old value shows its age, e.g. `5h 42% (18m ago)`. The reset clock is the local
+/// clock at `offset` seconds east of UTC (the caller passes the app's offset), so no process starts.
+pub fn segments(r: &RateLimits, offset: i64, full: bool) -> Vec<(String, bool)> {
+    segments_with_rate(r, offset, full, full)
 }
 
 /// `segments` with the burn rate given as a flag: `rate` adds ` rate 3.1%/h` (or `rate no data`) to a live window.
-pub fn segments_with_rate(r: &RateLimits, generated: &str, full: bool, rate: bool) -> Vec<(String, bool)> {
+pub fn segments_with_rate(r: &RateLimits, offset: i64, full: bool, rate: bool) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for (slot, w) in [("primary", &r.primary), ("secondary", &r.secondary)] {
         let Some(w) = w else { continue };
@@ -539,7 +539,7 @@ pub fn segments_with_rate(r: &RateLimits, generated: &str, full: bool, rate: boo
         // A window that reset shows no reset time. An old value still shows its reset time.
         if full && (!w.stale || w.age_s.is_some()) {
             if let Some(t) = w.resets_at {
-                text.push_str(&format!(" resets {}", reset_text(t, generated, w.window_minutes)));
+                text.push_str(&format!(" resets {}", reset_text(t, offset, w.window_minutes)));
             }
         }
         out.push((text, r.reached.is_some()));
@@ -559,9 +559,9 @@ pub fn age_label(age_s: i64) -> Option<String> {
 }
 
 /// A short reset time: `HH:MM` for a window under a day, `Mon DD` for longer ones and for unknown lengths.
-fn reset_text(t: i64, generated: &str, minutes: Option<u64>) -> String {
+fn reset_text(t: i64, offset: i64, minutes: Option<u64>) -> String {
     if minutes.is_some_and(|m| m < 24 * 60) {
-        crate::data::clock_at(generated, t).map_or("--:--".to_string(), |c| c[..5].to_string())
+        crate::claude::hms(Some(t), offset)[..5].to_string()
     } else {
         let iso = crate::data::iso_utc(t);
         let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -643,7 +643,7 @@ mod tests {
     fn reached_type_is_kept_and_flagged() {
         let r = from_payload(&payload(json!("primary")), 1).expect("snapshot");
         assert_eq!(r.reached.as_deref(), Some("primary"));
-        let segs = segments(&r, "2026-12-04T14:00:00Z", false);
+        let segs = segments(&r, 0, false);
         assert!(segs.iter().all(|(_, reached)| *reached));
     }
 
@@ -674,9 +674,9 @@ mod tests {
         assert_eq!(label(Some(WEEK), "secondary"), "wk");
         assert_eq!(label(Some(60), "primary"), "60m");
         let r = from_payload(&payload(Value::Null), 1_764_850_000).expect("snapshot");
-        let short = segments(&r, "2026-12-04T14:00:00Z", false);
+        let short = segments(&r, 0, false);
         assert_eq!(short, vec![("5h 42%".to_string(), false), ("wk 13%".to_string(), false)]);
-        let full = segments(&r, "2026-12-04T14:00:00Z", true);
+        let full = segments(&r, 0, true);
         assert_eq!(full[0].0, "5h 42% rate no data resets 15:40");
         assert_eq!(full[1].0, "wk 13% rate no data resets Dec 04");
     }
@@ -690,7 +690,7 @@ mod tests {
         });
         let r = from_payload(&v, 1).expect("snapshot");
         assert_eq!(r.primary.as_ref().and_then(|w| w.window_minutes), None);
-        let segs = segments(&r, "2026-12-04T14:00:00Z", false);
+        let segs = segments(&r, 0, false);
         assert_eq!(segs[0].0, "primary 7%");
         assert_eq!(segs[1].0, "secondary 9%");
     }
@@ -710,7 +710,7 @@ mod tests {
         let s = r.secondary.as_ref().expect("secondary kept");
         assert!(!s.stale);
         assert_eq!(s.used_percent, 13.0);
-        let segs = segments(&r, "2026-12-04T14:00:00Z", true);
+        let segs = segments(&r, 0, true);
         assert_eq!(segs[0].0, "5h 0%", "stale window shows no reset time");
         assert!(segs[1].0.starts_with("wk 13% rate no data resets"));
         assert_eq!(json_value(&r)["primary"]["stale"], json!(true));
@@ -784,9 +784,9 @@ mod tests {
     fn window_past_max_age_shows_its_age_and_keeps_its_reset() {
         let now = 1_000_000 - 3600;
         let r = timed(Some(now - 1200)).at(now);
-        let segs = segments(&r, "2026-12-04T14:00:00Z", true);
+        let segs = segments(&r, 0, true);
         assert!(segs[0].0.starts_with("5h 42% (20m ago) resets "), "{:?}", segs[0].0);
-        let short = segments(&r, "2026-12-04T14:00:00Z", false);
+        let short = segments(&r, 0, false);
         assert_eq!(short[0].0, "5h 42% (20m ago)");
     }
 

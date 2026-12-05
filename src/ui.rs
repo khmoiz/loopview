@@ -121,22 +121,27 @@ fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
         Span::styled(" · ", t.dim()),
         Span::styled(app.board.clone(), t.text()),
     ];
+    // The index of the metrics span, where the zone goes when the header has room for it.
+    let mut metrics_at = None;
     if g.is_empty() && !app.metrics.sessions.is_empty() {
         // Transcripts only: there is no metrics file to date, so the count of sessions read stands in.
         let n = app.metrics.sessions.len();
         spans.push(Span::styled(format!(" · {n} sessions"), t.text()));
     } else {
-        let date = if g.len() >= 16 { g[..16].replace('T', " ") } else { "no data".to_string() };
+        // Local time: `metrics 2026-12-05 13:44`, then the zone once (`EST`) if the header has room for it.
         // The metrics time goes whole or not at all: it is dropped when the header has no room for it.
-        let part = vec![
-            Span::styled(" · ", t.dim()),
-            Span::styled(scope_label(app.metrics.scope.as_deref()), t.text()),
-            Span::styled(" · metrics ", t.dim()),
-            Span::styled(date, t.text()),
-        ];
-        let part_w: usize = part.iter().map(|s| s.content.chars().count()).sum();
+        let date = match crate::data::parse_iso(g) {
+            Some(at) => crate::data::local_stamp(at, app.utc_offset),
+            None => "no data".to_string(),
+        };
+        let scope = scope_label(app.metrics.scope.as_deref());
+        let part_w = " · ".len() + scope.len() + " · metrics ".len() + date.chars().count();
         if Line::from(spans.clone()).width() + part_w + 3 + state_span(app.metrics.overall, t).width() <= w {
-            spans.extend(part);
+            spans.push(Span::styled(" · ", t.dim()));
+            spans.push(Span::styled(scope, t.text()));
+            spans.push(Span::styled(" · metrics ", t.dim()));
+            metrics_at = Some(spans.len());
+            spans.push(Span::styled(date, t.text()));
         }
     }
     // The rate-limit segment goes before the state, and only when the whole header still fits in `w`.
@@ -145,14 +150,20 @@ fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
     let rates = rate_spans(app, t, room);
     let used: usize = rates.iter().map(|s| s.content.chars().count()).sum();
     spans.extend(rates);
-    // The read time comes last, in the clock of the metrics time. It is dropped whole when the rates leave no room.
+    // The read time comes last, in the local clock. It is dropped whole when the rates leave no room.
+    let mut read_w = 0;
     if let Some(at) = app.sessions_read.filter(|_| !app.metrics.sessions.is_empty()) {
-        let base = if g.len() >= 19 { g.as_str() } else { "1970-01-01T00:00:00+00:00" };
-        let clock = crate::data::clock_at(base, at).unwrap_or_default();
+        let clock = crate::claude::hms(Some(at), app.utc_offset);
         let read = format!(" · read {}", clock.get(..5).unwrap_or("?"));
         if read.chars().count() <= room.saturating_sub(used) {
+            read_w = read.chars().count();
             spans.push(Span::styled(read, t.dim()));
         }
+    }
+    // The zone goes after the metrics time, and only when it fits after the rates and the read time.
+    let zone = format!(" {}", app.zone);
+    if let Some(i) = metrics_at.filter(|_| zone.chars().count() <= room.saturating_sub(used + read_w)) {
+        spans[i].content.to_mut().push_str(&zone);
     }
     spans.push(Span::styled(" · ", t.dim()));
     spans.push(state);
@@ -169,7 +180,7 @@ const CARD_MIN_WIDTH: usize = 140;
 /// Empty when nothing fits in `room` columns, or when there is no snapshot. A reached limit is in the error colour.
 fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
     let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
-    let generated = &app.metrics.generated;
+    let offset = app.utc_offset;
     // Codex first, then Claude. When both do not fit, the older snapshot goes first.
     let mut sources: Vec<(String, crate::ratelimit::RateLimits)> = ["codex", "claude"]
         .iter()
@@ -190,7 +201,7 @@ fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
                with_age: bool,
                rate: bool|
      -> Vec<Span<'static>> {
-        let segs = crate::ratelimit::segments_with_rate(&without_age(r), generated, full, rate);
+        let segs = crate::ratelimit::segments_with_rate(&without_age(r), offset, full, rate);
         let age = crate::ratelimit::age_label(rate_now - r.time).filter(|_| with_age);
         let mut out = Vec::new();
         for (i, (text, reached)) in segs.into_iter().enumerate() {
@@ -244,7 +255,9 @@ pub fn data_age(age: i64, t: &Theme) -> (String, Style) {
 /// The Flow page's title line: `loopview · jobhunter · data 15:33:42 (5s ago)`. The age counts from the screen clock,
 /// so it ticks each second; the clock is the flow file's generated time.
 fn flow_header(flow: &Flow, app: &App, t: &Theme) -> Line<'static> {
-    let clock = flow.generated.get(11..19).unwrap_or("?").to_string();
+    let clock = data::clock_of(&flow.generated, app.utc_offset).unwrap_or_else(|| "?".to_string());
+    // The zone follows the clock once, as in the header of the other pages.
+    let clock = format!("{clock} {}", app.zone);
     let mut spans = vec![
         Span::styled("loopview", t.text()),
         Span::styled(" · ", t.dim()),
@@ -991,7 +1004,7 @@ fn health_series(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
         "red"
     };
     let pass_now = if pass.is_empty() { "no window".to_string() } else { format!("now {now:.3} {now_word}") };
-    let pass_title = "pass@1, last 20";
+    let pass_title = "pass@1 by card";
     let [p, k, r] = Layout::vertical([Constraint::Fill(1); 3]).areas(area);
     bars_panel(
         f,
@@ -1919,7 +1932,7 @@ fn forecast_text(app: &App, key: &str, w: &crate::ratelimit::Window) -> Option<S
         .reduce(|a, b| if b.0 > a.0 || (b.0 == a.0 && b.1.id < a.1.id) { b } else { a })?;
     let id: String = top.1.id.chars().take(8).collect();
     let tail = match f.exhausts_at {
-        Some(t) => format!("full {}", crate::data::clock_at(&app.metrics.generated, t)?.get(..5)?),
+        Some(t) => format!("full {}", crate::claude::hms(Some(t), app.utc_offset).get(..5)?),
         None => format!("ends {:.0}%", f.end_percent),
     };
     Some(format!("{tail} top {id}"))
@@ -2281,36 +2294,23 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         None => no_data(f, job_body, NO_METRICS, t),
         Some(g) => {
             let [sum, table_a] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(job_body);
-            f.render_widget(
-                Paragraph::new(Line::styled(
-                    format!(
-                        "Jobs {}. Mean tokens in {}, out {}.",
-                        g.count,
-                        tokens_mean(g.tokens_in_mean),
-                        tokens_mean(g.tokens_out_mean)
-                    ),
-                    t.text(),
-                )),
-                sum,
+            // The summary line goes whole or not at all: a cut count reads as a wrong fact.
+            let summary = format!(
+                "Jobs {}. Mean tokens in {}, out {}.",
+                g.count,
+                tokens_mean(g.tokens_in_mean),
+                tokens_mean(g.tokens_out_mean)
             );
+            if summary.chars().count() <= sum.width as usize {
+                f.render_widget(Paragraph::new(Line::styled(summary, t.text())), sum);
+            }
             let rows = app
                 .metrics
                 .top_rows("top_jobs")
                 .iter()
-                .map(|(id, i, o)| {
-                    let name_w = (table_a.width as usize).saturating_sub(22);
-                    row(vec![clip(&app.metrics.name(id), name_w), count(*i), count(*o)])
-                })
+                .map(|(id, i, o)| vec![app.metrics.name(id), count(*i), count(*o)])
                 .collect();
-            table(
-                f,
-                table_a,
-                &["Job", "In", "Out"],
-                rows,
-                vec![Constraint::Min(24), Constraint::Length(10), Constraint::Length(10)],
-                None,
-                t,
-            );
+            table_fit(f, table_a, &["Job", "In", "Out"], rows, &[Kind::Text, Kind::Number, Kind::Number], t);
         }
     }
 }
@@ -3267,10 +3267,14 @@ fn flow_page(flow: &Flow, cards: &[&FlowCard], app: &App, t: &Theme, w: usize, h
     top.push(Line::from("")); // the row under the tabs
     top.extend(strip_lines(flow, cards, app, t, w.saturating_sub(1)).into_iter().map(lead));
     if w >= 120 {
-        top.push(lead(join(vec![engine_spans(flow, w < 100, t), watch_spans(&flow.watch, t)], "  │  ", t)));
+        top.push(lead(join(
+            vec![engine_spans(flow, w < 100, app.utc_offset, t), watch_spans(&flow.watch, app.utc_offset, t)],
+            "  │  ",
+            t,
+        )));
     } else {
-        top.push(lead(join(vec![engine_spans(flow, w < 100, t)], "", t)));
-        top.push(lead(join(vec![watch_spans(&flow.watch, t)], "", t)));
+        top.push(lead(join(vec![engine_spans(flow, w < 100, app.utc_offset, t)], "", t)));
+        top.push(lead(join(vec![watch_spans(&flow.watch, app.utc_offset, t)], "", t)));
     }
     let running = cards.iter().filter(|c| c.state == "run").count();
     top.push(lead(join(vec![mem_spans(flow, running, w < 100, t)], "", t)));
@@ -3378,6 +3382,12 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
     // Enter opens a row in the list. In a Sessions detail view it does nothing.
     let opens = moves && app.page != Page::Flow && app.session.is_none();
     let mut keys = Vec::new();
+    let back = if app.esc_goes_back() { "Esc/Bksp" } else { "Bksp" };
+    // After a jump the back key goes first: the footer drops keys from the right, and Esc/Bksp back must show at 80 columns.
+    let back_first = app.esc_goes_back();
+    if back_first {
+        keys.push((back, "back"));
+    }
     if moves {
         keys.push(("↑↓", "select"));
     }
@@ -3390,8 +3400,9 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
         Page::Sessions if app.session.is_none() => keys.push(("s", "sort")),
         _ => {}
     }
-    let back = if app.esc_goes_back() { "Esc/Bksp" } else { "Bksp" };
-    keys.push((back, "back"));
+    if !back_first {
+        keys.push((back, "back"));
+    }
     keys.push(("r", "reload"));
     keys
 }
@@ -3559,7 +3570,7 @@ fn minutes(c: &FlowCard) -> f64 {
 }
 
 /// `3m`, `1h 10m`, `4d 14h`. Two units at most. Empty when unknown.
-fn age_text(min: Option<f64>) -> String {
+pub fn age_text(min: Option<f64>) -> String {
     let Some(m) = min else {
         return String::new();
     };
@@ -3580,8 +3591,8 @@ fn age_text(min: Option<f64>) -> String {
 }
 
 /// The clock of an ISO time, `15:32`. `?` when the text is not one.
-fn clock(s: &str) -> &str {
-    s.get(11..16).unwrap_or("?")
+fn clock(s: &str, offset: i64) -> String {
+    crate::data::clock_of(s, offset).and_then(|c| c.get(..5).map(str::to_string)).unwrap_or_else(|| "?".to_string())
 }
 
 /// Cuts or pads text to `n` columns. A cut ends in `…`.
@@ -3634,21 +3645,21 @@ fn health_spans(flow: &Flow, app: &App, t: &Theme) -> Vec<Span<'static>> {
     }
 }
 
-fn watch_spans(w: &Log, t: &Theme) -> Vec<Span<'static>> {
+fn watch_spans(w: &Log, offset: i64, t: &Theme) -> Vec<Span<'static>> {
     let Some(time) = w.last_run.as_deref() else {
         return vec![Span::styled("Watch ? no data", t.dim())];
     };
     match w.alerts.first() {
         Some(first) => vec![Span::styled(
-            format!("Watch ▲ {} · {} open alerts: {first}", clock(time), w.alerts.len()),
+            format!("Watch ▲ {} · {} open alerts: {first}", clock(time, offset), w.alerts.len()),
             paint(t, AMBER_C),
         )],
-        None => vec![Span::styled(format!("Watch ✓ {} · no open alerts", clock(time)), t.text())],
+        None => vec![Span::styled(format!("Watch ✓ {} · no open alerts", clock(time, offset)), t.text())],
     }
 }
 
 /// The ENGINE line: the last cycle, its errors, the last release and the cards held for their parents.
-fn engine_spans(flow: &Flow, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
+fn engine_spans(flow: &Flow, narrow: bool, offset: i64, t: &Theme) -> Vec<Span<'static>> {
     let e = &flow.engine;
     let Some(time) = e.last_cycle.as_deref().or(e.last_run.as_deref()) else {
         return vec![Span::styled("Engine ? no cycle recorded", t.dim())];
@@ -3677,7 +3688,7 @@ fn engine_spans(flow: &Flow, narrow: bool, t: &Theme) -> Vec<Span<'static>> {
             format!(" · {} queued {noun} held for parents", flow.held)
         };
     }
-    vec![Span::styled(format!("Engine {mark} {}", clock(time)), style), Span::styled(rest, t.text())]
+    vec![Span::styled(format!("Engine {mark} {}", clock(time, offset)), style), Span::styled(rest, t.text())]
 }
 
 /// `1 agent`, `2 agents`.
@@ -4103,15 +4114,41 @@ mod render_tests {
     }
 
     #[test]
-    fn header_shows_the_session_read_time_in_the_metrics_clock() {
-        // The metrics time is 14:00 in its own zone. A read 151 s later shows 14:02 in that clock, not the local one.
-        let mut app = demo_with_limits(false);
-        app.metrics.generated = "1970-01-01T14:00:00+00:00".into();
-        app.utc_offset = 3 * 3600;
-        app.sessions_read = Some(14 * 3600 + 2 * 60 + 31);
-        let (rows, _) = rows_of(app, Page::Sessions, 120, 40, false);
-        assert!(rows[0].contains("read 14:02"), "read time missing or in another clock: {:?}", rows[0]);
-        assert!(!rows[0].contains("read 17:"), "read time in the local clock: {:?}", rows[0]);
+    fn health_chart_now_and_table_show_the_same_pass_at_1() {
+        // The chart's `now` and the table's pass_at_1 row are one value: the demo cards give 9 of 13, the file says 0.692.
+        let app = demo_with_limits(false);
+        let (rows, _) = rows_of(app, Page::Health, 120, 40, false);
+        let text = rows.join("\n");
+        assert!(text.contains("now 0.692 green"), "chart now not 0.692: {text}");
+        assert!(rows.iter().any(|r| r.contains("pass_at_1") && r.contains("0.692")), "table not 0.692: {text}");
+        assert!(!text.contains("0.72"), "a stale 0.72 is still on screen: {text}");
+    }
+
+    #[test]
+    fn one_age_formatter_gives_the_demo_api_20_age_on_flow_and_plain() {
+        // API-20 is 6600 minutes on both demo files; the plain queue prints this same text (see the --plain golden file).
+        assert_eq!(age_text(Some(6600.0)), "4d 14h");
+        assert_eq!(age_text(Some(70.0)), "1h 10m");
+    }
+
+    #[test]
+    fn header_shows_the_metrics_and_read_times_in_the_local_clock_with_the_zone_once() {
+        // The metrics time is 14:00 UTC; at UTC+3 it is 17:00. The read 151 s later shows 17:02, the same clock.
+        let setup = || {
+            let mut app = demo_with_limits(false);
+            app.metrics.generated = "1970-01-01T14:00:00+00:00".into();
+            app.utc_offset = 3 * 3600;
+            app.zone = "MSK".into();
+            app.sessions_read = Some(14 * 3600 + 2 * 60 + 31);
+            app
+        };
+        let (rows, _) = rows_of(setup(), Page::Sessions, 120, 40, false);
+        assert!(rows[0].contains("metrics 1970-01-01 17:00"), "metrics time not local: {:?}", rows[0]);
+        assert!(rows[0].contains("read 17:02"), "read time missing or not local: {:?}", rows[0]);
+        assert!(!rows[0].contains("14:00") && !rows[0].contains("read 14:"), "UTC clock shown: {:?}", rows[0]);
+        // The zone goes after the metrics time when the header has room for it (not at 120 columns with the full rates).
+        let (wide, _) = rows_of(setup(), Page::Sessions, 200, 40, false);
+        assert!(wide[0].contains("metrics 1970-01-01 17:00 MSK"), "zone missing at 200 columns: {:?}", wide[0]);
     }
 
     #[test]
@@ -4599,6 +4636,16 @@ mod render_tests {
         assert_eq!(app.page, Page::Cards, "Enter on a failed card jumps to Cards");
         let rows = screen_app(&app, 120, 24);
         assert!(rows[23].contains("Esc/Bksp back"), "jump from Failures: {:?}", rows[23]);
+    }
+
+    #[test]
+    fn jump_footer_shows_esc_back_at_80_columns() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = footer_app(Page::Failures, false);
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.page, Page::Cards);
+        let rows = screen_app(&app, 80, 24);
+        assert!(rows[23].contains("Esc/Bksp back"), "jump from Failures at 80: {:?}", rows[23]);
     }
 
     #[test]

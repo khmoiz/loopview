@@ -6,7 +6,7 @@
     "overall": "red",
     "metrics": {
       "pass_at_1": {
-        "value": 0.72,
+        "value": 0.692,
         "state": "green"
       },
       "escalation_rate": {
@@ -30,7 +30,7 @@
   "system": {
     "cards": 13,
     "done": 9,
-    "pass_at_1": 0.72,
+    "pass_at_1": 0.692,
     "escalation_rate": 0.2,
     "mean_tries_done": 1.3,
     "unhooked_actions": 0,
