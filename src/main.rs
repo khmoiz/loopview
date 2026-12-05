@@ -274,14 +274,6 @@ fn main() -> ExitCode {
     view(&cli)
 }
 
-/// The `--hermes` source: the db's sessions. A db that cannot be read gives one stderr line and an empty source, like a missing codex dir.
-fn hermes_ingest(db: &std::path::Path) -> Option<claude::Ingest> {
-    Some(hermes::read_db(db).unwrap_or_else(|e| {
-        eprintln!("loopview: {e}");
-        claude::Ingest::default()
-    }))
-}
-
 /// The session sources the flags name: the default folder when a flag has no value.
 fn session_paths(cli: &Cli) -> session_source::Paths {
     session_source::Paths {
@@ -497,8 +489,8 @@ fn serve_mcp(cli: &Cli) -> ExitCode {
     }
     let mut caches = (claude::Cache::default(), codex::Cache::default());
     let load = move || {
-        let (sessions, rates) = mcp_sessions(cli, &mut caches);
-        (sessions, mcp_card_ids(cli), rates)
+        let (sessions, rates, unreadable) = mcp_sessions(cli, &mut caches);
+        (sessions, mcp_card_ids(cli), rates, unreadable)
     };
     let stdin = std::io::stdin().lock();
     match mcp::serve(stdin, std::io::stdout().lock(), load, now_epoch) {
@@ -523,21 +515,37 @@ fn mcp_card_ids(cli: &Cli) -> Vec<String> {
 
 /// The sessions and rate limits the MCP tools see: the same sources, health and snapshots as `--json`.
 /// The caches keep each file's parse state, so a call reads only what changed since the last one.
-fn mcp_sessions(cli: &Cli, caches: &mut (claude::Cache, codex::Cache)) -> (Vec<loopview::claude::Session>, Rates) {
+/// The third value is one message per Hermes db that could not be read, so each MCP tool call can fail with it.
+fn mcp_sessions(
+    cli: &Cli,
+    caches: &mut (claude::Cache, codex::Cache),
+) -> (Vec<loopview::claude::Session>, Rates, Vec<String>) {
     if cli.demo {
         let now = cli.demo_now;
         let mut sessions = claude::demo_sessions(DEMO_SESSIONS, now);
         sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
         let rates = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v, now)).unwrap_or_default();
         ratelimit::set_shares(&mut sessions, &rates);
-        return (sessions, rates);
+        return (sessions, rates, Vec::new());
     }
     let mut all = Vec::new();
     let mut rates = Rates::new();
+    let mut unreadable = Vec::new();
+    if let Some(d) = &cli.claude_code {
+        check_folder(&mut unreadable, "claude-code", &d.clone().unwrap_or_else(claude::default_dir));
+    }
+    if let Some(d) = &cli.codex {
+        check_folder(&mut unreadable, "codex", &d.clone().unwrap_or_else(codex::default_dir));
+    }
     let claude = cli.claude_code.iter().map(|d| caches.0.refresh(&d.clone().unwrap_or_else(claude::default_dir)));
     let claude: Vec<_> = claude.collect();
     let codex = cli.codex.iter().map(|d| caches.1.refresh(&d.clone().unwrap_or_else(codex::default_dir)));
-    let hermes = cli.hermes.iter().filter_map(|d| hermes_ingest(&d.clone().unwrap_or_else(hermes::default_db)));
+    let hermes = cli.hermes.iter().filter_map(|d| {
+        let db = d.clone().unwrap_or_else(hermes::default_db);
+        hermes::read_db_reason(&db)
+            .map_err(|r| unreadable.push(format!("hermes source: cannot open the db ({r})")))
+            .ok()
+    });
     for i in claude.into_iter().chain(codex).chain(hermes) {
         all.extend(i.sessions);
         rates.extend(i.rate_limits);
@@ -545,10 +553,19 @@ fn mcp_sessions(cli: &Cli, caches: &mut (claude::Cache, codex::Cache)) -> (Vec<l
     all.sort_by_key(|s| std::cmp::Reverse(s.last_record));
     set_health(&mut all, loopview::ratelimit::codex_hold(&rates, now_epoch()), now_epoch());
     join_statusline(cli.claude_code.is_some(), &mut all, &mut rates);
-    (all, rates)
+    (all, rates, unreadable)
 }
 
 type Rates = session_source::Rates;
+
+/// Records one MCP error when a named transcript folder cannot be listed. The text has no path.
+fn check_folder(unreadable: &mut Vec<String>, name: &str, dir: &std::path::Path) {
+    if let Err(e) = std::fs::read_dir(dir) {
+        let reason =
+            if e.kind() == std::io::ErrorKind::NotFound { "folder not found" } else { "folder cannot be read" };
+        unreadable.push(format!("{name} source: {reason}"));
+    }
+}
 
 /// With --claude-code: the `--statusline` snapshots give the Claude limits and each session's context percent.
 /// The screen, `--json`, `--watch` and `--mcp` all read them here.
