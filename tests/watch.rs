@@ -114,3 +114,21 @@ fn watch_without_a_source_is_a_usage_error() {
     let out = Command::new(BIN).args(["--watch"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// A missing source folder is named with the fix. The raw notify text must not show.
+#[test]
+fn missing_source_folder_gives_a_clear_line() {
+    let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("watch-nohome-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let out = Command::new(BIN).args(["--watch", "--json", "--claude-code"]).env("HOME", &home).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    let want = format!(
+        "no folder {}: run Claude Code once, or pass the folder as an argument",
+        home.join(".claude/projects").display()
+    );
+    assert!(err.contains(&want), "{err}");
+    assert!(!err.contains("No path was found"), "{err}");
+    assert!(!home.join(".claude/projects").exists(), "the folder must not be created");
+}

@@ -433,8 +433,12 @@ fn join_statusline(cli: &Cli, sessions: &mut [loopview::claude::Session], rates:
 fn watch(cli: &Cli) -> ExitCode {
     let claude_dir = cli.claude_code.as_ref().map(|d| d.clone().unwrap_or_else(claude::default_dir));
     let codex_dir = cli.codex.as_ref().map(|d| d.clone().unwrap_or_else(codex::default_dir));
-    let dirs: Vec<PathBuf> = claude_dir.iter().chain(codex_dir.iter()).cloned().collect();
-    if dirs.is_empty() {
+    let sources: Vec<(&str, PathBuf)> = claude_dir
+        .iter()
+        .map(|d| ("Claude Code", d.clone()))
+        .chain(codex_dir.iter().map(|d| ("Codex", d.clone())))
+        .collect();
+    if sources.is_empty() {
         eprintln!("loopview: --watch needs --claude-code or --codex");
         return ExitCode::from(2);
     }
@@ -468,7 +472,7 @@ fn watch(cli: &Cli) -> ExitCode {
         .filter(|d| !d.as_os_str().is_empty())
         .map(PathBuf::from)
         .filter(|d| std::fs::create_dir_all(d).is_ok());
-    match watch::run(&dirs, events_dir.as_deref(), read, now_epoch, &mut std::io::stdout().lock()) {
+    match watch::run(&sources, events_dir.as_deref(), read, now_epoch, &mut std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("loopview: {e}");

@@ -107,14 +107,21 @@ fn drain(rx: &mpsc::Receiver<()>) {
 /// Watches the dirs and writes events to `out` until the reader closes it (a closed pipe ends the watch with Ok).
 /// `read` gives all sessions with health set, and the newest rate-limit snapshot per source.
 /// `extra` is one more dir watched without its subdirs (the hook sink folder).
-/// Errors: a dir that cannot be watched.
+/// `sources` is each transcript dir with its agent name (`Claude Code` or `Codex`). A missing one is an error: the
+/// folder is not created, so the watch never starts half-blind.
+/// Errors: a source dir that does not exist, or a dir that cannot be watched.
 pub fn run(
-    dirs: &[PathBuf],
+    sources: &[(&str, PathBuf)],
     extra: Option<&std::path::Path>,
     mut read: impl FnMut() -> (Vec<Session>, BTreeMap<String, RateLimits>),
     now: impl Fn() -> i64,
     out: &mut impl Write,
 ) -> Result<(), String> {
+    for (agent, d) in sources {
+        if !d.exists() {
+            return Err(format!("no folder {}: run {agent} once, or pass the folder as an argument", d.display()));
+        }
+    }
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
         // Access events (a file read) change nothing; skip them, or our own reads wake us again.
@@ -123,7 +130,7 @@ pub fn run(
         }
     })
     .map_err(|e| format!("cannot start the file watch: {e}"))?;
-    for d in dirs {
+    for (_, d) in sources {
         watcher.watch(d, RecursiveMode::Recursive).map_err(|e| format!("cannot watch {}: {e}", d.display()))?;
     }
     if let Some(d) = extra {
@@ -269,7 +276,7 @@ mod tests {
         let d = d.canonicalize().unwrap();
         let reads = Arc::new(AtomicUsize::new(0));
         let r = reads.clone();
-        let dirs = vec![d.clone()];
+        let dirs = vec![("Claude Code", d.clone())];
         // The watch never ends here (nothing closes `out`); the thread ends with the test process.
         std::thread::spawn(move || {
             let read = move || {
