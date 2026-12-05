@@ -44,34 +44,54 @@ struct Row {
 
 /// Reads every session in the db at `db`. A missing db, a missing sqlite3 or a locked db gives one line, never a panic.
 pub fn read_db(db: &Path) -> Result<Ingest, String> {
+    read_db_kind(db).map_err(|(_, message)| message)
+}
+
+/// `read_db` for MCP text: a fixed reason and no path, no sqlite3 stderr (either may hold a path).
+pub fn read_db_reason(db: &Path) -> Result<Ingest, &'static str> {
+    read_db_kind(db).map_err(|(reason, _)| reason)
+}
+
+/// Each error: (fixed reason, the message for stderr).
+fn read_db_kind(db: &Path) -> Result<Ingest, (&'static str, String)> {
     // The file: URI below needs UTF-8. A lossy copy of the path would open another file, so refuse it here.
     let Some(path) = db.to_str() else {
-        return Err(
-            "the Hermes db path is not valid UTF-8: rename the file or pass another path to --hermes".to_string()
-        );
+        return Err((
+            "not a valid path",
+            "the Hermes db path is not valid UTF-8: rename the file or pass another path to --hermes".to_string(),
+        ));
     };
     if !db.is_file() {
-        return Err(format!("no Hermes db at {}: pass --hermes DB", db.display()));
+        return Err(("not found", format!("no Hermes db at {}: pass --hermes DB", db.display())));
     }
     // A file: URI: escape the characters that would end or change the path.
     let path = path.replace('%', "%25").replace('?', "%3F").replace('#', "%23").replace(' ', "%20");
     let out =
         Command::new("sqlite3").args(sqlite_args(&format!("file:{path}?mode=ro"))).output().map_err(|e| {
             match e.kind() {
-                std::io::ErrorKind::NotFound => "--hermes needs the sqlite3 command on PATH".to_string(),
-                _ => format!("cannot run sqlite3: {e}"),
+                std::io::ErrorKind::NotFound => {
+                    ("sqlite3 not on PATH", "--hermes needs the sqlite3 command on PATH".to_string())
+                }
+                _ => ("cannot run sqlite3", format!("cannot run sqlite3: {e}")),
             }
         })?;
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
         let first = why.lines().next().unwrap_or("").trim();
-        return Err(format!("cannot read Hermes db {} ({first}); is it locked?", db.display()));
+        let reason = if first.contains("locked") || first.contains("busy") {
+            "locked"
+        } else if first.contains("not a database") {
+            "not a sqlite db"
+        } else {
+            "cannot open"
+        };
+        return Err((reason, format!("cannot read Hermes db {} ({first}); is it locked?", db.display())));
     }
     // sqlite3 prints nothing for zero rows.
     let rows: Vec<Row> = if out.stdout.iter().all(u8::is_ascii_whitespace) {
         Vec::new()
     } else {
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("unreadable Hermes rows: {e}"))?
+        serde_json::from_slice(&out.stdout).map_err(|e| ("unreadable rows", format!("unreadable Hermes rows: {e}")))?
     };
     let mut sessions: Vec<Session> = rows
         .into_iter()

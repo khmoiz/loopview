@@ -179,7 +179,7 @@ fn list_sessions_limit_bounds_the_reply() {
 }
 
 #[test]
-fn a_missing_hermes_db_fails_every_tool_and_names_the_source() {
+fn a_missing_hermes_db_fails_every_tool_with_a_fixed_reason_and_no_path() {
     let lines = [
         call(1, "health", json!({})),
         call(2, "list_sessions", json!({})),
@@ -191,23 +191,60 @@ fn a_missing_hermes_db_fails_every_tool_and_names_the_source() {
         let r = by_id(&replies, id);
         assert_eq!(r["result"]["isError"], true, "{r}");
         let text = r["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.starts_with("hermes source: no Hermes db at /nonexistent/missing.db"), "{text}");
-        assert!(!text.contains('\n'), "one line: {text}");
+        assert_eq!(text, "hermes source: cannot open the db (not found)");
+        assert!(!text.contains("missing.db") && !text.contains("/nonexistent"), "path in error: {text}");
     }
+}
+
+#[test]
+fn a_missing_claude_folder_fails_the_call_with_no_path() {
+    let (replies, _) =
+        session_with(&["--mcp", "--claude-code", "/nonexistent/claude-dir"], &[call(1, "health", json!({}))]);
+    let r = by_id(&replies, 1);
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert_eq!(r["result"]["content"][0]["text"], "claude-code source: folder not found");
+}
+
+#[test]
+fn several_unreadable_sources_make_one_line() {
+    let args = ["--mcp", "--claude-code", "/nonexistent/claude-dir", "--hermes", "/nonexistent/missing.db"];
+    let (replies, _) = session_with(&args, &[call(1, "health", json!({}))]);
+    let text = by_id(&replies, 1)["result"]["content"][0]["text"].as_str().unwrap().to_string();
+    assert_eq!(text, "claude-code source: folder not found; hermes source: cannot open the db (not found)");
+}
+
+#[test]
+fn meta_in_arguments_is_ignored() {
+    let (replies, _) = session(&[call(1, "list_sessions", json!({"_meta": {"progressToken": 1}}))]);
+    assert_eq!(tool_json(by_id(&replies, 1))["schema_version"], 1);
+}
+
+#[test]
+fn unknown_argument_message_is_bounded_and_lists_valid_names() {
+    let long = "x".repeat(60);
+    let mut args = serde_json::Map::new();
+    for i in 0..7 {
+        args.insert(format!("{long}{i}"), json!(1));
+    }
+    let (replies, _) = session(&[call(1, "health", Value::Object(args))]);
+    let text = by_id(&replies, 1)["result"]["content"][0]["text"].as_str().unwrap().to_string();
+    let cut = "x".repeat(40);
+    let names = (0..5).map(|_| format!("{cut}…")).collect::<Vec<_>>().join(", ");
+    assert_eq!(text, format!("unknown argument: {names} and 2 more. Valid: none"));
 }
 
 #[test]
 fn each_tool_refuses_one_unknown_argument_by_name() {
     let cases = [
-        ("list_sessions", json!({"limt": 5}), "limt"),
-        ("get_session", json!({"id": "7f3a", "bogus": 1}), "bogus"),
-        ("health", json!({"bogus": 1}), "bogus"),
-        ("recent_errors", json!({"hours": 2, "bogus": 1}), "bogus"),
+        ("list_sessions", json!({"limt": 5}), "limt. Valid: limit, source"),
+        ("get_session", json!({"id": "7f3a", "bogus": 1}), "bogus. Valid: id"),
+        ("health", json!({"bogus": 1}), "bogus. Valid: none"),
+        ("recent_errors", json!({"hours": 2, "bogus": 1}), "bogus. Valid: hours, limit"),
     ];
-    for (i, (name, args, bad)) in cases.into_iter().enumerate() {
+    for (i, (name, args, expect)) in cases.into_iter().enumerate() {
         let (replies, _) = session(&[call(i as u64, name, args)]);
         let r = by_id(&replies, i as u64);
         assert_eq!(r["result"]["isError"], true, "{name}: {r}");
-        assert_eq!(r["result"]["content"][0]["text"], format!("unknown argument: {bad}"), "{name}");
+        assert_eq!(r["result"]["content"][0]["text"], format!("unknown argument: {expect}"), "{name}");
     }
 }

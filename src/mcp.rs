@@ -230,7 +230,7 @@ fn tools_call(
     }
     let (sessions, ids, rates, unreadable) = load();
     if !unreadable.is_empty() {
-        return Ok(tool_result(&json!(unreadable.join("\n")), true));
+        return Ok(tool_result(&json!(unreadable.join("; ")), true));
     }
     let outcome = match name {
         "list_sessions" => {
@@ -251,11 +251,28 @@ fn tools_call(
     })
 }
 
-/// The argument names the tool's schema does not list, as one message. A typo such as `limt` would otherwise be ignored.
+/// The argument names the tool's schema does not list, as one message: at most 5 names, each cut to 40 characters,
+/// then the valid names. `_meta` (MCP request metadata) is ignored, not refused.
 fn unknown_args(args: &Value, props: &Value) -> Option<String> {
-    let unknown: Vec<&str> =
-        args.as_object()?.keys().filter(|k| props.get(k.as_str()).is_none()).map(String::as_str).collect();
-    (!unknown.is_empty()).then(|| format!("unknown argument: {}", unknown.join(", ")))
+    let unknown: Vec<String> = args
+        .as_object()?
+        .keys()
+        .filter(|k| k.as_str() != "_meta" && props.get(k.as_str()).is_none())
+        .map(|k| match k.char_indices().nth(40) {
+            Some((i, _)) => format!("{}…", &k[..i]),
+            None => k.clone(),
+        })
+        .collect();
+    if unknown.is_empty() {
+        return None;
+    }
+    let more = match unknown.len() {
+        n if n > 5 => format!(" and {} more", n - 5),
+        _ => String::new(),
+    };
+    let valid: Vec<&str> = props.as_object().map(|m| m.keys().map(String::as_str).collect()).unwrap_or_default();
+    let valid = if valid.is_empty() { "none".to_string() } else { valid.join(", ") };
+    Some(format!("unknown argument: {}{more}. Valid: {valid}", unknown[..unknown.len().min(5)].join(", ")))
 }
 
 /// The MCP tool result: one text item holding the JSON. `text` is a string, so the client parses it.

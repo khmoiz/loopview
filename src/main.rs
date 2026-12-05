@@ -500,12 +500,20 @@ fn mcp_sessions(
     let mut all = Vec::new();
     let mut rates = Rates::new();
     let mut unreadable = Vec::new();
+    if let Some(d) = &cli.claude_code {
+        check_folder(&mut unreadable, "claude-code", &d.clone().unwrap_or_else(claude::default_dir));
+    }
+    if let Some(d) = &cli.codex {
+        check_folder(&mut unreadable, "codex", &d.clone().unwrap_or_else(codex::default_dir));
+    }
     let claude = cli.claude_code.iter().map(|d| caches.0.refresh(&d.clone().unwrap_or_else(claude::default_dir)));
     let claude: Vec<_> = claude.collect();
     let codex = cli.codex.iter().map(|d| caches.1.refresh(&d.clone().unwrap_or_else(codex::default_dir)));
     let hermes = cli.hermes.iter().filter_map(|d| {
         let db = d.clone().unwrap_or_else(hermes::default_db);
-        hermes::read_db(&db).map_err(|e| unreadable.push(format!("hermes source: {e}"))).ok()
+        hermes::read_db_reason(&db)
+            .map_err(|r| unreadable.push(format!("hermes source: cannot open the db ({r})")))
+            .ok()
     });
     for i in claude.into_iter().chain(codex).chain(hermes) {
         all.extend(i.sessions);
@@ -518,6 +526,15 @@ fn mcp_sessions(
 }
 
 type Rates = std::collections::BTreeMap<String, ratelimit::RateLimits>;
+
+/// Records one MCP error when a named transcript folder cannot be listed. The text has no path.
+fn check_folder(unreadable: &mut Vec<String>, name: &str, dir: &std::path::Path) {
+    if let Err(e) = std::fs::read_dir(dir) {
+        let reason =
+            if e.kind() == std::io::ErrorKind::NotFound { "folder not found" } else { "folder cannot be read" };
+        unreadable.push(format!("{name} source: {reason}"));
+    }
+}
 
 /// With --claude-code: the `--statusline` snapshots give the Claude limits and each session's context percent.
 /// The screen, `--json`, `--watch` and `--mcp` all read them here.
