@@ -2052,7 +2052,7 @@ fn sessions_top_tools_keep_every_shown_count_at_80_columns() {
     app.metrics.sessions[0].tools = tools.iter().map(|(n, c)| (n.to_string(), *c)).collect();
     app.page = Page::Sessions;
     let text = screen_text(&app, 80, 24);
-    assert!(text.contains("Read 22…") || text.contains("Read 22, Grep 7…"), "{text}");
+    assert!(text.contains("Read 22 ") || text.contains("Read 22, Grep 7 +"), "{text}");
     assert!(!text.contains("Grep…"), "{text}");
 }
 
