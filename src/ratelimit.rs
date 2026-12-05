@@ -30,6 +30,137 @@ pub struct Window {
     /// The oldest snapshot of this same window (same window kind and reset time): (epoch seconds, used_percent).
     /// None when the source gave one snapshot only. Set by `with_prior` on the newest snapshot.
     pub prior: Option<(i64, f64)>,
+    /// The back-test gate of this window's kind for the source. None until `with_gate` sets it.
+    pub gate: Option<Gate>,
+}
+
+/// Back-test tolerance: a back-tested window counts as within when its error is at most this many points.
+pub const BACKTEST_TOL: f64 = 5.0;
+/// Fewest back-tested windows before a forecast may show.
+pub const BACKTEST_MIN_WINDOWS: usize = 10;
+/// Share of back-tested windows that must be within `BACKTEST_TOL`, in whole percent.
+pub const BACKTEST_SHARE: usize = 95;
+
+/// The back-test of one (source, window kind) over its closed windows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gate {
+    /// Back-tested windows.
+    pub windows: usize,
+    /// Back-tested windows with error at most `BACKTEST_TOL`.
+    pub within: usize,
+    /// Largest error in percent points. None with no back-tested window.
+    pub max_error: Option<f64>,
+    /// True when `windows >= BACKTEST_MIN_WINDOWS` and `within` is at least `BACKTEST_SHARE` percent of `windows`.
+    pub passed: bool,
+    /// Why the gate failed: `not enough data` or `forecast error too high`. None when it passed.
+    pub reason: Option<&'static str>,
+}
+
+/// A projection of one window: the percent at reset, and the epoch seconds it crosses 100 (only before reset).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Forecast {
+    pub end_percent: f64,
+    pub exhausts_at: Option<i64>,
+}
+
+/// Projection at reset: `used_percent` now plus `burn_rate` times the hours to reset, from the snapshot time.
+/// Hand-worked (test `forecast_end_and_exhaust_by_hand`): 60% used, 30 %/h, 2 h left: end 60 + 30 × 2 = 120.
+/// It crosses 100 after (100 - 60) / 30 = 1.333 h = 4800 s, before the 7200 s reset: exhausts_at = t + 4800.
+/// None when the gate did not pass, the window is stale, or there is no burn rate.
+pub fn forecast(w: &Window) -> Option<Forecast> {
+    if w.stale || !w.gate.as_ref()?.passed {
+        return None;
+    }
+    let burn = burn_rate(w)?;
+    let (t1, resets) = (w.observed_at?, w.resets_at?);
+    if resets <= t1 {
+        return None;
+    }
+    let hours = (resets - t1) as f64 / 3600.0;
+    let end_percent = w.used_percent + burn * hours;
+    let exhausts_at = if w.used_percent >= 100.0 {
+        Some(t1)
+    } else if burn > 0.0 {
+        let t = t1 + ((100.0 - w.used_percent) / burn * 3600.0).floor() as i64;
+        (t < resets).then_some(t)
+    } else {
+        None
+    };
+    Some(Forecast { end_percent, exhausts_at })
+}
+
+/// Back-tests the closed windows of one window kind in `history` (one source's snapshots). For each closed window
+/// (reset times within `RESET_JITTER_S` are one window): the snapshot nearest to 1 h before reset gives the burn
+/// rate from the run of snapshots up to it; that burn projects the end percent. Error = |projection - last observed|.
+/// A window with fewer than 2 snapshots up to that point, or with no run, is skipped. Closed = reset at or before
+/// the newest snapshot in `history`.
+/// Hand-worked (test `backtest_projects_from_one_hour_before_reset`): 10% at 0 s, 20% at 3600 s (the target is 1 h before
+/// a reset at 7200 s), reset 7200 s. Burn = (20 - 10) / 1 = 10 %/h. Projection = 20 + 10 × 1 = 30. Last observed 33: error 3.
+pub fn backtest(history: &[RateLimits], kind: &str) -> (usize, usize, Option<f64>) {
+    let mut snaps: Vec<(i64, f64, i64)> = Vec::new();
+    for r in history {
+        for w in [&r.primary, &r.secondary].into_iter().flatten() {
+            if let (true, Some(res)) = (window_kind(w.window_minutes) == Some(kind), w.resets_at) {
+                snaps.push((r.time, w.used_percent, res));
+            }
+        }
+    }
+    let Some(now) = history.iter().map(|r| r.time).max() else { return (0, 0, None) };
+    snaps.sort_by_key(|s| (s.2, s.0));
+    let mut errors: Vec<f64> = Vec::new();
+    let mut i = 0;
+    while i < snaps.len() {
+        let mut j = i + 1;
+        while j < snaps.len() && snaps[j].2 - snaps[j - 1].2 <= RESET_JITTER_S {
+            j += 1;
+        }
+        let group = &snaps[i..j];
+        i = j;
+        let resets = group.iter().map(|s| s.2).max().unwrap_or(0);
+        if resets > now {
+            continue;
+        }
+        let target = resets - 3600;
+        let Some(star) = group.iter().min_by_key(|s| ((s.0 - target).abs(), s.0)) else { continue };
+        let upto: Vec<(i64, f64)> = group.iter().filter(|s| s.0 <= star.0).map(|s| (s.0, s.1)).collect();
+        if upto.len() < 2 {
+            continue;
+        }
+        let Some((t0, p0)) = run_start(upto) else { continue };
+        if star.0 <= t0 {
+            continue;
+        }
+        let burn = (star.1 - p0) / ((star.0 - t0) as f64 / 3600.0);
+        let projection = star.1 + burn * ((resets - star.0) as f64 / 3600.0);
+        let last = group.iter().max_by_key(|s| s.0).map_or(star.1, |s| s.1);
+        errors.push((projection - last).abs());
+    }
+    let within = errors.iter().filter(|e| **e <= BACKTEST_TOL).count();
+    let max = errors.iter().cloned().fold(None, |m: Option<f64>, e| Some(m.map_or(e, |m| m.max(e))));
+    (errors.len(), within, max)
+}
+
+/// The gate of a back-test: passes with at least `BACKTEST_MIN_WINDOWS` windows and `BACKTEST_SHARE` percent within.
+/// Hand-worked (test `gate_both_ways`): 10 windows, all within 5 points: 10 >= 10 and 10 × 100 >= 95 × 10: pass.
+/// 10 windows, one at 6 points: 9 × 100 = 900 < 950: fail, `forecast error too high`. 9 windows: `not enough data`.
+pub fn gate(windows: usize, within: usize, max_error: Option<f64>) -> Gate {
+    let passed = windows >= BACKTEST_MIN_WINDOWS && within * 100 >= BACKTEST_SHARE * windows;
+    let reason = match (passed, windows < BACKTEST_MIN_WINDOWS) {
+        (true, _) => None,
+        (false, true) => Some("not enough data"),
+        (false, false) => Some("forecast error too high"),
+    };
+    Gate { windows, within, max_error, passed, reason }
+}
+
+/// Sets `gate` on the windows of `newest`: the back-test of each window's kind over `history` (the same source).
+pub fn with_gate(newest: &mut RateLimits, history: &[RateLimits]) {
+    for slot in [&mut newest.primary, &mut newest.secondary] {
+        let Some(w) = slot.as_mut() else { continue };
+        let Some(kind) = window_kind(w.window_minutes) else { continue };
+        let (n, within, max) = backtest(history, kind);
+        w.gate = Some(gate(n, within, max));
+    }
 }
 
 /// The window rate in percent per hour: (newest used_percent - prior used_percent) / hours between their times.
@@ -153,6 +284,7 @@ fn build(v: &Value, time: i64, observed: Option<i64>) -> Option<RateLimits> {
             observed_at: observed,
             age_s: None,
             prior: None,
+            gate: None,
         })
     };
     let (primary, secondary) = (window("primary"), window("secondary"));
@@ -249,6 +381,8 @@ pub fn demo(root: &Value, now: i64) -> BTreeMap<String, RateLimits> {
         .filter_map(|(k, v)| {
             let age = v.get("age_s").and_then(Value::as_i64)?;
             let mut r = from_payload(v, now - age)?;
+            // Synthetic closed windows for the back-test gate (`closed` in the demo file).
+            with_gate(&mut r, &demo_closed(&v["closed"], now));
             // Optional snapshots of each window: `history` is [[age_s, used_percent], ...], oldest first, the last one
             // the window itself. The prior is the run start, as for real snapshots.
             for (slot, w) in [("primary", r.primary.as_mut()), ("secondary", r.secondary.as_mut())] {
@@ -269,6 +403,38 @@ pub fn demo(root: &Value, now: i64) -> BTreeMap<String, RateLimits> {
             Some((k.clone(), r))
         })
         .collect()
+}
+
+/// Synthetic closed windows for the demo's back-test. `spec` maps a kind (`5h`, `weekly`) to `{"windows": n, "bad": b}`:
+/// n closed windows back to back before `now`, the last b of them with a 6 point error, the others 1 point. A window's
+/// used share is 100 × (time since its start) / its length, so the projection 1 h before reset is 100 and the error is
+/// exactly the number given. Invented values, never real usage.
+fn demo_closed(spec: &Value, now: i64) -> Vec<RateLimits> {
+    let mut out = Vec::new();
+    for (kind, minutes) in [("5h", FIVE_HOURS), ("weekly", WEEK)] {
+        let Some(n) = spec[kind]["windows"].as_u64() else { continue };
+        let bad = spec[kind]["bad"].as_u64().unwrap_or(0);
+        let span = minutes as i64 * 60;
+        for i in 0..n {
+            let resets = now - (n as i64 - i as i64) * span;
+            let start = resets - span;
+            let err = if i >= n.saturating_sub(bad) { 6.0 } else { 1.0 };
+            let snap = |t: i64, used: f64| {
+                from_payload(
+                    &json!({"primary": {"used_percent": used, "window_minutes": minutes, "resets_at": resets}}),
+                    t,
+                )
+            };
+            // Nine points up to 1 h before reset (the last at exactly that time). The last observed value comes 1 min after
+            // reset: a window is closed only once a snapshot is past its reset.
+            for k in 0..=8 {
+                let t = start + (span - 3600) * k / 8;
+                out.extend(snap(t, 100.0 * (t - start) as f64 / span as f64));
+            }
+            out.extend(snap(resets + 60, 100.0 + err));
+        }
+    }
+    out
 }
 
 /// Sets the provider and the agent tool of both windows. Called where a source's snapshot enters the loaded data.
@@ -367,6 +533,8 @@ pub fn json_value(r: &RateLimits) -> Value {
                 "tool": w.tool,
                 "window_kind": window_kind(w.window_minutes),
                 "burn_percent_per_hour": burn_rate(w),
+                "forecast_end_percent": forecast(w).map(|f| f.end_percent),
+                "exhausts_at": forecast(w).and_then(|f| f.exhausts_at),
                 "plan": r.plan,
             })
         })
@@ -728,5 +896,98 @@ mod tests {
         rates.insert("claude".to_string(), snap_at(5_000, 40.0, 10_000));
         set_shares(&mut sessions, &rates);
         assert_eq!(sessions[0].window_share, None, "a tool with no window gets no share");
+    }
+}
+
+#[cfg(test)]
+mod forecast_tests {
+    use super::*;
+
+    /// Invented 5h snapshot at `time` with `pct` used and reset `resets`.
+    fn snap5(time: i64, pct: f64, resets: i64) -> RateLimits {
+        let v = json!({"primary": {"used_percent": pct, "window_minutes": 300, "resets_at": resets}});
+        from_payload(&v, time).expect("snapshot")
+    }
+
+    /// A live window at `observed` with `used` percent, reset `resets`, and a prior (`prior_t`, `prior_p`).
+    fn live(used: f64, observed: i64, resets: i64, prior: (i64, f64), gate: Option<Gate>) -> Window {
+        Window {
+            used_percent: used,
+            window_minutes: Some(300),
+            resets_at: Some(resets),
+            stale: false,
+            provider: Some("openai"),
+            tool: Some("codex"),
+            observed_at: Some(observed),
+            age_s: None,
+            prior: Some(prior),
+            gate,
+        }
+    }
+
+    /// Hand-worked: 60% used at 0 s, prior 30% at -3600 s: burn 30 %/h. Reset at 7200 s (2 h left).
+    /// End = 60 + 30 × 2 = 120. Crosses 100 after 40 / 30 h = 4800 s, before the reset: exhausts_at = 4800.
+    /// Second window: 40% used, burn 20 %/h: end = 40 + 20 × 2 = 80. Crossing would take 60 / 20 h = 10800 s > 7200: null.
+    #[test]
+    fn forecast_end_and_exhaust_by_hand() {
+        let g = Some(gate(10, 10, Some(1.0)));
+        let w = live(60.0, 0, 7200, (-3600, 30.0), g.clone());
+        let f = forecast(&w).expect("forecast");
+        assert_eq!(f.end_percent, 120.0);
+        assert_eq!(f.exhausts_at, Some(4800));
+        let w2 = live(40.0, 0, 7200, (-3600, 20.0), g);
+        let f2 = forecast(&w2).expect("forecast");
+        assert_eq!(f2.end_percent, 80.0);
+        assert_eq!(f2.exhausts_at, None);
+    }
+
+    /// No forecast when the gate failed, even with a burn rate.
+    #[test]
+    fn no_forecast_without_a_passed_gate() {
+        let failed = Some(gate(10, 9, Some(6.0)));
+        assert!(forecast(&live(60.0, 0, 7200, (-3600, 30.0), failed)).is_none());
+        assert!(forecast(&live(60.0, 0, 7200, (-3600, 30.0), None)).is_none());
+    }
+
+    /// Hand-worked: 10% at 0 s, 20% at 3600 s, 25% at 6000 s, 33% at 7300 s, one reset at 7200 s. The snapshot nearest to
+    /// 1 h before reset (3600 s) is 20%. Burn = (20 - 10) / 1 = 10 %/h.
+    /// Projection = 20 + 10 × 1 = 30. Last observed 33: error 3.
+    #[test]
+    fn backtest_projects_from_one_hour_before_reset() {
+        let hist = [snap5(0, 10.0, 7200), snap5(3600, 20.0, 7200), snap5(6000, 25.0, 7200), snap5(7300, 33.0, 7200)];
+        let (n, within, max) = backtest(&hist, "5h");
+        assert_eq!((n, within), (1, 1));
+        assert!((max.expect("error") - 3.0).abs() < 1e-9);
+    }
+
+    /// Fewer than 2 snapshots up to the point: the window is skipped, not counted.
+    #[test]
+    fn backtest_skips_a_window_with_one_snapshot_before_the_point() {
+        let hist = [snap5(3600, 20.0, 7200), snap5(7300, 33.0, 7200)];
+        assert_eq!(backtest(&hist, "5h"), (0, 0, None));
+    }
+
+    /// Demo-style closed windows: 10 windows with error 1 pass. One window at error 6 fails (9 of 10 is 90%).
+    /// 9 windows is too few. Hand-worked gate: 10 × 100 >= 95 × 10 passes; 9 × 100 = 900 < 950 fails.
+    #[test]
+    fn gate_both_ways() {
+        let good = demo_closed(&json!({"5h": {"windows": 10, "bad": 0}}), 10_000_000);
+        let (n, within, max) = backtest(&good, "5h");
+        assert_eq!((n, within), (10, 10));
+        assert!((max.expect("error") - 1.0).abs() < 1e-6);
+        let g = gate(n, within, max);
+        assert!(g.passed && g.reason.is_none());
+
+        let one_bad = demo_closed(&json!({"5h": {"windows": 10, "bad": 1}}), 10_000_000);
+        let (n, within, max) = backtest(&one_bad, "5h");
+        assert_eq!((n, within), (10, 9));
+        assert!((max.expect("error") - 6.0).abs() < 1e-6);
+        let g = gate(n, within, max);
+        assert!(!g.passed);
+        assert_eq!(g.reason, Some("forecast error too high"));
+
+        let few = demo_closed(&json!({"5h": {"windows": 9, "bad": 0}}), 10_000_000);
+        let (n, within, max) = backtest(&few, "5h");
+        assert_eq!(gate(n, within, max).reason, Some("not enough data"));
     }
 }

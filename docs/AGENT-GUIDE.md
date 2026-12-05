@@ -75,6 +75,8 @@ Each window also has `observed_at`: epoch seconds of the source record (the stat
 
 Each window also has `burn_percent_per_hour`: the window rate. It is (newest `used_percent` minus the oldest `used_percent` of the same window) divided by the hours between their `observed_at`. A window is the same window when its kind and `resets_at` match. The unit is percent points per hour: a window that moves from 10 to 15 percent in one hour gives 5.0. It is `null` with one snapshot only, across a reset, or with zero elapsed time. A drop in `used_percent` starts a new run: only the snapshots after the last drop count, and `null` when fewer than two remain. `null` means no data. It is never 0.
 
+Each window also has `forecast_end_percent` and `exhausts_at`. The forecast projects the window to its reset: `used_percent` plus `burn_percent_per_hour` times the hours to reset. `exhausts_at` is the epoch second the projection crosses 100, and only when that is before `resets_at`. Both are `null` unless the back-test gate passed. The gate covers the window's kind (source and `5h` or `weekly`). It passes with at least 10 back-tested windows, and at least 95% of them with error at most 5 percentage points. The back-test projects each closed window from its snapshot one hour before reset, and compares with its last observed `used_percent`. A `null` forecast is not zero risk: it means the gate did not pass or there is not enough history. Do not read it as no risk of exhaustion.
+
 `stale: true` means: do not act on this percent as current. Either the window reset (`used_percent` is 0 and `resets_at` is in the past), or the value is older than 15 minutes (`used_percent` is kept). For the second case, the age is now minus `observed_at`.
 
 ### Session filter

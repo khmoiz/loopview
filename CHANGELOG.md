@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.14.0)
 
+- Added: each rate-limit window has `forecast_end_percent` (projected used share at reset) and `exhausts_at` (epoch seconds the projection crosses 100, only before reset). Both are null unless a back-test of the window kind passes: at least 10 closed windows, and at least 95% within 5 points of error. The TUI Sessions title shows the forecast after the rate, with the session of largest window share. `--check --usage` prints one back-test line per source and window kind. Additive, schema_version stays 1. Issue #231.
 - Added: each rate-limit window has `burn_percent_per_hour`, the window rate. It is null with one snapshot, across a reset, or with zero elapsed time. Each session has `window_share`, its share of its tool's tokens in the primary window. Both fields are in `--json` and MCP. The TUI shows the rate in the header and the share in the session detail. A missing value shows `no data`. Additive, schema_version stays 1. Issue #230.
 
 ## v0.13.0

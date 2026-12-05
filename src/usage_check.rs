@@ -603,12 +603,37 @@ pub fn records_line(records: u64, total: u64) -> String {
 fn coverage_section(codex_sessions: &[Session], codex_dir: &Path, events: &Path, now: i64) -> Vec<String> {
     let claude_ingest = claude::read_dir(&claude::default_dir());
     let all: Vec<&Session> = codex_sessions.iter().chain(claude_ingest.sessions.iter()).collect();
+    let (claude_hist, codex_hist) = (claude_history(events), codex_history(codex_dir));
     let (mut claude_snaps, mut codex_snaps) = (BTreeMap::new(), BTreeMap::new());
-    add_snaps(&mut claude_snaps, &claude_history(events));
-    add_snaps(&mut codex_snaps, &codex_history(codex_dir));
+    add_snaps(&mut claude_snaps, &claude_hist);
+    add_snaps(&mut codex_snaps, &codex_hist);
     let mut out = coverage_lines("anthropic", "claude-code", &claude_snaps, &requests(&all, "claude-code"), now);
     out.extend(coverage_lines("openai", "codex", &codex_snaps, &requests(&all, "codex"), now));
+    out.extend(backtest_lines("anthropic", "claude-code", &claude_hist));
+    out.extend(backtest_lines("openai", "codex", &codex_hist));
     out
+}
+
+/// One back-test line for a provider, tool and window kind: the back-tested windows, the share within 5 points,
+/// the max error and the gate. Numbers only, no target. `no data` when no window was back-tested.
+pub fn backtest_line(label: &str, history: &[RateLimits], kind: &str) -> String {
+    let (n, within, max) = ratelimit::backtest(history, kind);
+    let g = ratelimit::gate(n, within, max);
+    let share = if n == 0 { "no data".to_string() } else { format!("{:.1}%", within as f64 * 100.0 / n as f64) };
+    let max_text = max.map_or("no data".to_string(), |m| format!("{m:.1} points"));
+    let verdict = match g.reason {
+        None => "gate pass".to_string(),
+        Some(why) => format!("gate fail: {why}"),
+    };
+    format!("{label} backtest: windows = {n}, share within 5 points = {share}, max error = {max_text}, {verdict}")
+}
+
+/// The back-test lines of one source: both window kinds, so a source with no history still shows its lines.
+pub fn backtest_lines(provider: &str, tool: &str, history: &[RateLimits]) -> Vec<String> {
+    ["5h", "weekly"]
+        .into_iter()
+        .map(|kind| backtest_line(&format!("{tool} {kind} ({provider})"), history, kind))
+        .collect()
 }
 
 /// `--check --usage`: prints the numbers and returns the exit code (1 only on a parse error).
@@ -685,6 +710,7 @@ mod tests {
             observed_at: None,
             age_s: None,
             prior: None,
+            gate: None,
         }
     }
 

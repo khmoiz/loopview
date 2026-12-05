@@ -297,6 +297,7 @@ pub fn read_statusline(path: &Path) -> Statusline {
     }
     if let Some(r) = out.rate_limits.as_mut() {
         crate::ratelimit::with_prior(r, &out.history);
+        crate::ratelimit::with_gate(r, &out.history);
     }
     out
 }

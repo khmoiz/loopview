@@ -1674,21 +1674,48 @@ fn rate_text(burn: Option<f64>) -> String {
 }
 
 /// The Sessions title's rate parts, one per live window: `codex 5h +4.1%/h`. Codex first, then Claude, each 5h then wk.
-fn session_title_rates(app: &App) -> Vec<String> {
+/// Each part is (with the forecast, without it). A forecast shows only when the back-test gate passed.
+fn session_title_rates(app: &App) -> Vec<(String, String)> {
     let now = app.metrics.generated_epoch.unwrap_or(app.now);
     let mut out = Vec::new();
     for key in ["codex", "claude"] {
         let Some(r) = app.metrics.rate_limits.get(key).map(|r| r.at(now)) else { continue };
         for (slot, w) in [("primary", &r.primary), ("secondary", &r.secondary)] {
             let Some(w) = w.as_ref().filter(|w| !w.stale) else { continue };
-            out.push(format!(
+            let plain = format!(
                 "{key} {} {}",
                 crate::ratelimit::label(w.window_minutes, slot),
                 rate_text(crate::ratelimit::burn_rate(w))
-            ));
+            );
+            let full = match forecast_text(app, key, w) {
+                Some(f) => format!("{plain} {f}"),
+                None => plain.clone(),
+            };
+            out.push((full, plain));
         }
     }
     out
+}
+
+/// The forecast part of a window: `out 14:20 7f3a9c21` (the time it runs out, then the 8-char id of the session with
+/// the largest window share of this source), or `end 120% 7f3a9c21` when it does not run out before reset.
+/// None when the gate did not pass or no session has a share.
+fn forecast_text(app: &App, key: &str, w: &crate::ratelimit::Window) -> Option<String> {
+    let f = crate::ratelimit::forecast(w)?;
+    let tool = if key == "claude" { crate::claude::Source::Claude } else { crate::claude::Source::Codex };
+    let top = app
+        .metrics
+        .sessions
+        .iter()
+        .filter(|s| s.source == tool)
+        .filter_map(|s| Some((s.window_share?, s)))
+        .max_by(|a, b| a.0.total_cmp(&b.0))?;
+    let id: String = top.1.id.chars().take(8).collect();
+    let tail = match f.exhausts_at {
+        Some(t) => format!("out {}", crate::data::clock_at(&app.metrics.generated, t)?.get(..5)?),
+        None => format!("end {:.0}%", f.end_percent),
+    };
+    Some(format!("{tail} {id}"))
 }
 
 /// One session's requests: time, model, prompt and output tokens, tool names, error flag. Bksp goes back.
@@ -1774,8 +1801,12 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     // The window rates follow the sort label, one part each, in order. A part that does not fit is dropped whole.
     let mut title = format!("Agent sessions (sort: {})", app.session_sort.label());
     let room = (right_margin(area).width as usize).saturating_sub(2);
-    for part in session_title_rates(app) {
-        let next = format!("{title} · {part}");
+    for (full, plain) in session_title_rates(app) {
+        // The forecast is one part of the rate: a title that does not fit drops it whole, and keeps the rate.
+        let mut next = format!("{title} · {full}");
+        if next.chars().count() > room {
+            next = format!("{title} · {plain}");
+        }
         if next.chars().count() > room {
             break;
         }
