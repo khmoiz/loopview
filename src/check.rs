@@ -676,7 +676,14 @@ fn identity(rep: &mut Report, m: Option<&Metrics>, f: Option<&Flow>, q: Option<&
 
 /// `loopview --check`: prints one line per finding and a count line. Exit 1 when there is an error.
 /// Control characters in a finding are printed as escapes, so a data file cannot change the terminal.
-pub fn run(file: Option<PathBuf>, flow: Option<PathBuf>, queue: Option<PathBuf>, board: &str, now: i64) -> ExitCode {
+pub fn run(
+    file: Option<PathBuf>,
+    flow: Option<PathBuf>,
+    queue: Option<PathBuf>,
+    board: &str,
+    now: i64,
+    demo: bool,
+) -> ExitCode {
     let findings = check(&Paths::resolve(file, flow, queue, board), now);
     let errors = findings.iter().filter(|f| f.level == Level::Error).count();
     let mut text = String::new();
@@ -697,7 +704,7 @@ pub fn run(file: Option<PathBuf>, flow: Option<PathBuf>, queue: Option<PathBuf>,
     let mut errors = errors;
     let warnings = findings.len() - errors;
     let actions_path = crate::actions::config_path();
-    if let crate::actions::Load::Invalid(msg) = crate::actions::load(&actions_path) {
+    if let crate::actions::Load::Invalid(msg) = crate::actions::load_config(&actions_path, demo) {
         text += &visible(&format!("error {} (actions): {msg}", actions_path.display()));
         text.push('\n');
         errors += 1;
