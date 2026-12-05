@@ -2,11 +2,13 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
-## Unreleased (v0.12.0)
+## v0.12.0
 
 - Fixed: the sweep of page, key and flag bugs. Issue #197, PR #204.
 - Fixed: Enter on a Fails row opens the card shown under a text filter. Issue #208, PR #210.
-- Frozen: schema_version 1 for `--json`, `--watch` events and MCP replies. A field change needs a version bump, a new lock file and a line here. Refs #157.
+- Fixed: `--watch` with a missing source folder exits 1 with one line that names the folder and the fix. Issue #213, PR #214.
+- Docs: `docs/AGENT-GUIDE.md`, the three uses first in the README, new screens and a tool comparison. Issue #156, PR #211.
+- Frozen: schema_version 1 for `--json`, `--watch` events and MCP replies. A field change needs a version bump, a new lock file and a line here. Issue #157, PR #212.
 
 ## v0.11.1
 
