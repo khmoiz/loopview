@@ -91,10 +91,9 @@ const DEMO_TIME: &str = "__GENERATED__";
 fn enter_demo() -> std::io::Result<DemoDir> {
     // A new folder each run: create_dir fails on a path that exists, so a planted symlink in a shared temp dir is never followed.
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-    let dir = std::env::temp_dir().join(format!("loopview-demo-{}-{nanos}", std::process::id()));
-    // Before the folder exists: a signal from now on deletes it, since Drop does not run when a signal ends the process.
-    #[cfg(unix)]
-    demo_signal::cleanup_on_signal(dir.clone());
+    let tmp = std::env::temp_dir();
+    sweep_dead_demo_dirs(&tmp);
+    let dir = tmp.join(format!("loopview-demo-{}-{nanos}", std::process::id()));
     std::fs::create_dir(&dir)?;
     let dir = DemoDir(dir);
     let now = data::iso_utc(now_epoch());
@@ -127,71 +126,35 @@ fn remove_demo_dir(dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// SIGINT and SIGTERM end the process without unwinding, so `DemoDir::drop` never runs and the folder stays.
-/// The handler only writes one byte to a pipe (the async-signal-safe step). A thread reads the byte, deletes the
-/// folder and re-raises the signal with its default action, so the exit status is the same as before.
-#[cfg(unix)]
-mod demo_signal {
-    use std::ffi::{c_int, c_void};
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicI32, Ordering};
-
-    unsafe extern "C" {
-        fn pipe(fds: *mut c_int) -> c_int;
-        fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
-        fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
-        fn signal(sig: c_int, handler: Option<extern "C" fn(c_int)>) -> usize;
-        fn raise(sig: c_int) -> c_int;
-    }
-
-    // Same numbers on Linux and macOS.
-    const SIGINT: c_int = 2;
-    const SIGTERM: c_int = 15;
-    static WAKE_FD: AtomicI32 = AtomicI32::new(-1);
-    static CAUGHT: AtomicI32 = AtomicI32::new(0);
-
-    extern "C" fn on_signal(sig: c_int) {
-        CAUGHT.store(sig, Ordering::SeqCst);
-        let byte = 1u8;
-        // SAFETY: write is async-signal-safe, and WAKE_FD holds the pipe's write end before the handler is set.
-        unsafe { write(WAKE_FD.load(Ordering::SeqCst), (&byte as *const u8).cast(), 1) };
-    }
-
-    /// Deletes `dir` on SIGINT or SIGTERM, then ends the process with that signal. Does nothing if the pipe fails.
-    pub fn cleanup_on_signal(dir: PathBuf) {
-        let mut fds = [0 as c_int; 2];
-        // SAFETY: on success pipe writes two valid fds into the array.
-        if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
-            return;
+/// Deletes the demo folders that dead runs left behind. A run killed by a signal or SIGKILL skips Drop, so its
+/// folder stays until the next demo run. Only real folders (not symlinks) named for a pid that is not running go.
+/// Without a process list (Windows, no `ps`) nothing is swept. Errors on one entry are ignored.
+// shortcut: cleanup happens at the next demo run, not at the signal. Upgrade to a signal handler only if a user
+// needs the folder gone at once.
+fn sweep_dead_demo_dirs(tmp: &Path) {
+    let Some(procs) = procs::list() else { return };
+    let live: std::collections::HashSet<u32> = procs.iter().map(|p| p.pid).collect();
+    let me = std::process::id();
+    let Ok(entries) = std::fs::read_dir(tmp) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(demo_dir_pid) else { continue };
+        if pid == me || live.contains(&pid) {
+            continue;
         }
-        let read_fd = fds[0];
-        WAKE_FD.store(fds[1], Ordering::SeqCst);
-        // SAFETY: on_signal has the C handler signature and calls only async-signal-safe functions.
-        unsafe {
-            signal(SIGINT, Some(on_signal));
-            signal(SIGTERM, Some(on_signal));
+        let path = entry.path();
+        // symlink_metadata: a symlink is never followed, so its target is never touched.
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+            let _ = std::fs::remove_dir_all(&path);
         }
-        std::thread::spawn(move || {
-            loop {
-                let mut byte = 0u8;
-                // SAFETY: reads at most one byte into a valid one-byte buffer.
-                let n = unsafe { read(read_fd, (&mut byte as *mut u8).cast(), 1) };
-                if n == 1 {
-                    break;
-                }
-                if n != -1 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                    return;
-                }
-            }
-            let sig = CAUGHT.load(Ordering::SeqCst);
-            super::remove_demo_dir(&dir);
-            // SAFETY: None restores the default action, so raise ends the process by this signal.
-            unsafe {
-                signal(sig, None);
-                raise(sig);
-            }
-        });
     }
+}
+
+/// The pid in a demo folder name `loopview-demo-<pid>-<nanos>`. None for any other name.
+fn demo_dir_pid(name: &str) -> Option<u32> {
+    let (pid, nanos) = name.strip_prefix("loopview-demo-")?.split_once('-')?;
+    nanos.parse::<u32>().ok()?;
+    pid.parse().ok()
 }
 
 fn now_epoch() -> i64 {
