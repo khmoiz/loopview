@@ -36,7 +36,13 @@ fn build_db(tag: &str, rows: &str) -> (PathBuf, PathBuf) {
 
 /// Runs SQL against the db with the sqlite3 command (a writer, as Hermes is).
 fn sqlite(db: &Path, sql: &str) {
-    let mut child = Command::new("sqlite3").arg(db).stdin(Stdio::piped()).spawn().expect("sqlite3 on PATH");
+    // The watch reads the db at the same time; without a busy timeout a write can fail at once with "database is locked".
+    let mut child = Command::new("sqlite3")
+        .args(["-cmd", ".timeout 5000"])
+        .arg(db)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("sqlite3 on PATH");
     child.stdin.take().unwrap().write_all(sql.as_bytes()).unwrap();
     assert!(child.wait().unwrap().success(), "sqlite3 ran the SQL");
 }
