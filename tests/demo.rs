@@ -73,6 +73,7 @@ fn mcp_removes_its_temp_folder_when_stdin_closes() {
     assert_eq!(entries(&tmp), Vec::<String>::new());
 }
 
+// Needs a process list; Windows has none, so age decides and a new folder stays (#268).
 #[cfg(unix)]
 #[test]
 fn sweep_removes_the_folder_of_a_dead_run_and_keeps_a_live_one() {
