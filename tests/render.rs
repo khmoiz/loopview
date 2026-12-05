@@ -263,8 +263,8 @@ fn tokens_names_are_cut_at_a_word_boundary_at_80x24() {
     let text = screen_text(&app, 80, 24);
     assert!(!text.contains("pagi…"), "card name cut mid-word: {text}");
     assert!(!text.contains("Labs · M…"), "job name cut mid-word: {text}");
-    assert!(text.contains("LOOP-42 invented…"), "card name not cut at a word: {text}");
-    assert!(text.contains("Example Labs ·…"), "job name not cut at a word: {text}");
+    assert!(text.contains("LOOP-42 invented sample…"), "card name not cut at a word: {text}");
+    assert!(text.contains("Example Labs · ML…"), "job name not cut at a word: {text}");
 }
 
 #[test]
@@ -2329,7 +2329,9 @@ fn cut_numbers(full: &[String], narrow: &[String]) -> Vec<String> {
     let full_text: String = full_rows.iter().map(|r| r.as_str()).collect::<Vec<_>>().join("\n");
     let full_nums: Vec<String> = number_words(&full_text).iter().map(|n| core(n)).collect();
     let narrow_rows = body(narrow);
-    let narrow_text: String = narrow_rows.iter().map(|r| r.as_str()).collect::<Vec<_>>().join("\n");
+    // A `… 12 more cards` line counts hidden lines: the full screen has none, so its number is not checked.
+    let narrow_text: String =
+        narrow_rows.iter().filter(|r| !r.trim().starts_with('…')).map(|r| r.as_str()).collect::<Vec<_>>().join("\n");
     let mut cut: Vec<String> =
         number_words(&narrow_text).into_iter().filter(|n| n.ends_with('…') || !full_nums.contains(&core(n))).collect();
     for piece in narrow_rows.iter().flat_map(|r| number_pieces(r)) {
@@ -2339,12 +2341,37 @@ fn cut_numbers(full: &[String], narrow: &[String]) -> Vec<String> {
                 seen = true;
                 let left = row[..p].chars().last().is_some_and(|c| c.is_ascii_digit() || c == '.');
                 let after = &row[p + piece.len()..];
-                let right = after.strip_prefix(' ').unwrap_or(after).starts_with(|c: char| c.is_ascii_digit());
+                // One space then a digit glues only after a word (`3 of` of `3 of 38`), not after a unit or a
+                // number (`150.0 k` of `150.0 k 1.5 k` is two whole numbers).
+                let last = piece.rsplit(' ').next().unwrap_or(piece);
+                let unit = last.starts_with(|c: char| c.is_ascii_digit()) || ["k", "M", "G", "B", "%"].contains(&last);
+                let right = after.starts_with(|c: char| c.is_ascii_digit())
+                    || (!unit && after.strip_prefix(' ').is_some_and(|a| a.starts_with(|c: char| c.is_ascii_digit())));
                 clean |= !left && !right;
             }
         }
         if seen && !clean {
             cut.push(piece.to_string());
+        }
+    }
+    // A line cut with `…` that hides some of its numbers: its words before the cut start a full-screen row that
+    // shows more numbers (`Open cards: 7 = owner 1 + in…` of `... + in flight 2 + ready 1 + other 3`).
+    let is_num = |w: &&&str| w.starts_with(|c: char| c.is_ascii_digit());
+    for row in &narrow_rows {
+        let Some(head) = row.trim_end().strip_suffix('…') else { continue };
+        let words: Vec<&str> = head.split_whitespace().collect();
+        // `14h …`: the cut follows a whole word, so every word counts; else the last word is the cut one.
+        let before = if head.ends_with(' ') { &words[..] } else { words.split_last().map_or(&words[..0], |(_, b)| b) };
+        let shown = before.iter().filter(is_num).count();
+        if before.len() < 2 || shown == 0 {
+            continue;
+        }
+        let longer = full_rows.iter().any(|f| {
+            let fw: Vec<&str> = f.split_whitespace().collect();
+            fw.starts_with(before) && fw.iter().filter(is_num).count() > shown
+        });
+        if longer {
+            cut.push(row.trim().to_string());
         }
     }
     cut
@@ -2367,20 +2394,36 @@ fn demo_app(page: Page, open: bool) -> App {
     app
 }
 
+/// The cut detector: it finds `3 of` of `3 of 38` and a left-cut digit, and passes two whole numbers in a row.
+#[test]
+fn cut_detector_finds_cut_numbers_and_passes_whole_ones() {
+    let rows = |a: &[&str]| -> Vec<String> { a.iter().map(|s| s.to_string()).collect() };
+    let full = rows(&["head", "tabs", "Card  3 of 38  x", "Job  150.0 k 1.5 k", "Run  148 done"]);
+    assert_eq!(cut_numbers(&full, &rows(&["head", "tabs", "Card  3 of"])), ["3 of"]);
+    assert!(cut_numbers(&full, &rows(&["head", "tabs", "Run  48 done"])).contains(&"48".to_string()));
+    assert!(cut_numbers(&full, &rows(&["head", "tabs", "Job  150.0 k"])).is_empty());
+}
+
 #[test]
 fn no_number_is_cut_on_any_page_at_any_width() {
     // Every page and detail of `--demo` at 30 to 120 columns, 24 and 40 rows. A narrow screen may drop a whole line
     // or column, never cut a number. The 120-column screen is the reference.
     let mut shown = 0;
     let mut bad = Vec::new();
-    // shortcut: these pages still cut numbers; PR 2 for #328 moves them to table_fit and empties this list.
-    const PENDING_328: [Page; 6] =
-        [Page::Applications, Page::Models, Page::Queue, Page::Roles, Page::Tokens, Page::Sessions];
-    for p in demo_app(Page::Flow, false).pages().into_iter().filter(|p| !PENDING_328.contains(p)) {
+    for p in demo_app(Page::Flow, false).pages() {
+        // shortcut: Roles (tall tables) and Models (detail and cards) still use table_right and cut numbers; the
+        // next PR of #328 moves them to table_fit, with the Fails follow-ups.
+        const PENDING: [Page; 2] = [Page::Roles, Page::Models];
+        if PENDING.contains(&p) {
+            continue;
+        }
         for open in [false, true] {
             for h in [24, 40] {
-                let full = page(&demo_app(p, open), 120, h);
+                // The reference is the 120 and 200 column screens together: a page may show a column only from
+                // 120 or more columns, and so give less room to another (Sessions Top tools).
+                let mut full = page(&demo_app(p, open), 120, h);
                 shown += number_words(&full.join("\n")).len();
+                full.extend(page(&demo_app(p, open), 200, h).into_iter().skip(2));
                 for w in 30..=120 {
                     let text = page_text(&demo_app(p, open), w, h);
                     if text.contains("too small") {

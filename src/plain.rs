@@ -186,7 +186,7 @@ pub fn summary(m: &Metrics, now: i64) -> String {
     out
 }
 
-fn age(min: Option<f64>) -> String {
+pub(crate) fn age(min: Option<f64>) -> String {
     // The same formatter as the Flow page, so one value reads the same on both (API-20: `4d 14h`).
     match min {
         None => "-".to_string(),

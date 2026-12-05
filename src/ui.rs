@@ -467,10 +467,23 @@ fn distinct_min(vals: &[&str]) -> usize {
 /// A table of text cells whose columns fit `area` with `fit_columns`: `kinds` gives each column's kind. Text cells are
 /// cut at whole words, Number cells are shown whole, and a dropped column is not drawn. A Text column is never cut
 /// so short that two of its values look the same.
-fn table_fit(f: &mut Frame, area: Rect, head: &[&str], data: Vec<Vec<String>>, kinds: &[Kind], t: &Theme) {
+fn table_fit(
+    f: &mut Frame,
+    area: Rect,
+    head: &[&str],
+    data: Vec<Vec<String>>,
+    kinds: &[Kind],
+    selected: Option<usize>,
+    t: &Theme,
+) {
+    // The first column never drops in fit_columns, so it must be Text: a Number first column could be cut.
+    assert!(kinds[0] == Kind::Text, "table_fit: the first column is text");
     let cols: Vec<Col> = (0..head.len())
         .map(|i| {
-            let vals: Vec<&str> = data.iter().map(|r| r[i].as_str()).collect();
+            // Equal values need no prefix to tell them apart (`none` on many rows): judge each value once.
+            let mut vals: Vec<&str> = data.iter().map(|r| r[i].as_str()).collect();
+            vals.sort();
+            vals.dedup();
             let natural = vals.iter().map(|s| s.chars().count()).chain([head[i].chars().count()]).max().unwrap_or(0);
             Col {
                 kind: kinds[i],
@@ -492,11 +505,7 @@ fn table_fit(f: &mut Frame, area: Rect, head: &[&str], data: Vec<Vec<String>>, k
             Row::new(cells.map(Cell::from).collect::<Vec<_>>())
         })
         .collect();
-    table(f, area, &names, rows, widths, None, t);
-}
-
-fn row(cells: Vec<String>) -> Row<'static> {
-    Row::new(cells.into_iter().map(Cell::from).collect::<Vec<_>>())
+    table(f, area, &names, rows, widths, selected, t);
 }
 
 /// A row whose cells at the `right` indexes are right-aligned, so numbers line up.
@@ -598,12 +607,18 @@ fn top_tools(tools: &[(&String, &u64)], w: usize) -> String {
 /// a cut number. The number goes with the rest of the text.
 fn clip_text(s: &str, max: usize) -> String {
     let cut = clip_words(s, max);
-    let Some(head) = cut.strip_suffix('…') else { return cut };
-    match head.rsplit_once(' ') {
-        Some((rest, last)) if last.starts_with(|c: char| c.is_ascii_digit()) => format!("{rest}…"),
-        None if head.starts_with(|c: char| c.is_ascii_digit()) => "…".to_string(),
-        _ => cut,
+    let Some(mut head) = cut.strip_suffix('…') else { return cut };
+    // `4d 14h` is one number: drop each number word at the end, not only the last.
+    while let Some((rest, last)) = head.rsplit_once(' ') {
+        if !last.starts_with(|c: char| c.is_ascii_digit()) {
+            break;
+        }
+        head = rest.trim_end();
     }
+    if head.starts_with(|c: char| c.is_ascii_digit()) && !head.contains(' ') {
+        return "…".to_string();
+    }
+    format!("{head}…")
 }
 
 /// Like `clip`, but a cut text ends after a whole word, so a reason never breaks mid-word. One long word is cut hard.
@@ -749,7 +764,7 @@ fn durations(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
     data.extend(d.profiles.iter().map(|(p, s)| stat(p, s)));
     let head = ["Row (min)", "n", "shortest", "avg short 10%", "average", "avg long 10%", "longest"];
     let kinds = [Kind::Text, Kind::Number, Kind::Number, Kind::Number, Kind::Number, Kind::Number, Kind::Number];
-    table_fit(f, body, &head, data, &kinds, t);
+    table_fit(f, body, &head, data, &kinds, None, t);
 }
 
 fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
@@ -1171,7 +1186,10 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     table_spread(f, table_area, &names, rows, widths, sel, t);
     f.render_widget(
-        Paragraph::new(Line::styled("First pass counts verdicts. Tries count receipts.", t.dim())),
+        Paragraph::new(Line::styled(
+            clip_words("First pass counts verdicts. Tries count receipts.", legend_area.width as usize),
+            t.dim(),
+        )),
         legend_area,
     );
     let detail_body = section(f, detail, "Selected card", t);
@@ -1263,54 +1281,50 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let n_ex = app.metrics.executors.len();
     let sel = app.selected();
     let ex_body = section(f, ex, "Executors (Enter opens their cards)", t);
-    // The name gets what the three numeric columns and their gaps (30 + 3) leave.
-    let ex_name_w = (ex_body.width as usize).saturating_sub(33).max(12);
-    let ex_rows = app
+    let ex_rows: Vec<Vec<String>> = app
         .metrics
         .executors
         .iter()
         .map(|a| {
             let cs = executor_cards(&app.metrics, &a.name);
-            row(vec![
-                profile_label(&app.metrics, &a.name, ex_name_w),
+            vec![
+                profile_label(&app.metrics, &a.name, ex_body.width as usize),
                 cs.len().to_string(),
                 // Same cards[] source as Card outcomes: done in one try over done.
                 pct(first_pass_rate(&cs)),
                 mean(mean_tries(&cs)),
-            ])
+            ]
         })
         .collect();
-    table(
+    table_fit(
         f,
         ex_body,
         &["Profile", "Cards", "First pass", "Mean tries"],
         ex_rows,
-        vec![Constraint::Min(12), Constraint::Length(7), Constraint::Length(12), Constraint::Length(11)],
+        &[Kind::Text, Kind::Number, Kind::Number, Kind::Number],
         (sel < n_ex).then_some(sel),
         t,
     );
     let rv_body = section(f, rv, "Reviewers", t);
-    // The name gets what the three numeric columns and their gaps (28 + 3) leave.
-    let rv_name_w = (rv_body.width as usize).saturating_sub(31).max(12);
-    let rv_rows = app
+    let rv_rows: Vec<Vec<String>> = app
         .metrics
         .reviewers
         .iter()
         .map(|a| {
-            row(vec![
-                profile_label(&app.metrics, &a.name, rv_name_w),
+            vec![
+                profile_label(&app.metrics, &a.name, rv_body.width as usize),
                 num_opt(a.verdicts),
                 pct(a.reject_rate),
                 num_opt(a.cards_reviewed),
-            ])
+            ]
         })
         .collect();
-    table(
+    table_fit(
         f,
         rv_body,
         &["Profile", "Verdicts", "Reject rate", "Cards"],
         rv_rows,
-        vec![Constraint::Min(12), Constraint::Length(9), Constraint::Length(12), Constraint::Length(7)],
+        &[Kind::Text, Kind::Number, Kind::Number, Kind::Number],
         (sel >= n_ex).then(|| sel - n_ex),
         t,
     );
@@ -1371,12 +1385,13 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     if models.is_empty() {
         no_data(f, model_body, NO_METRICS, t);
     } else {
-        table(
+        let rows = models.iter().map(group_cells).collect();
+        table_fit(
             f,
             model_body,
             &["Model", "Runs", "Tokens in", "Tokens out", "Cost"],
-            group_rows(&models, &[]),
-            group_widths(),
+            rows,
+            &[Kind::Text, Kind::Number, Kind::Number, Kind::Number, Kind::Number],
             None,
             t,
         );
@@ -1441,22 +1456,18 @@ fn num_opt(v: Option<u64>) -> String {
     v.map_or("no data".to_string(), |n| n.to_string())
 }
 
+fn group_cells(g: &Group) -> Vec<String> {
+    vec![
+        g.name.clone(),
+        g.count.to_string(),
+        tokens_mean(g.tokens_in_mean),
+        tokens_mean(g.tokens_out_mean),
+        cost(g.cost_usd),
+    ]
+}
+
 fn group_rows(groups: &[Group], right: &[usize]) -> Vec<Row<'static>> {
-    groups
-        .iter()
-        .map(|g| {
-            row_right(
-                vec![
-                    g.name.clone(),
-                    g.count.to_string(),
-                    tokens_mean(g.tokens_in_mean),
-                    tokens_mean(g.tokens_out_mean),
-                    cost(g.cost_usd),
-                ],
-                right,
-            )
-        })
-        .collect()
+    groups.iter().map(|g| row_right(group_cells(g), right)).collect()
 }
 
 fn group_widths() -> Vec<Constraint> {
@@ -1645,34 +1656,15 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let sel = app.selected();
     let n = top_cards.len();
     // Two 10-column numbers and two gaps leave the rest of the row for the name.
-    let to_rows = |rows: &[(String, Option<u64>, Option<u64>)], area: Rect| -> Vec<Row<'static>> {
-        let name_w = (area.width as usize).saturating_sub(22);
-        rows.iter()
-            .map(|(id, i, o)| row(vec![clip_words(&app.metrics.name(id), name_w), count(*i), count(*o)]))
-            .collect()
+    let to_rows = |rows: &[(String, Option<u64>, Option<u64>)]| -> Vec<Vec<String>> {
+        rows.iter().map(|(id, i, o)| vec![app.metrics.name(id), count(*i), count(*o)]).collect()
     };
-    let widths = || vec![Constraint::Min(14), Constraint::Length(10), Constraint::Length(10)];
+    let text_num = [Kind::Text, Kind::Number, Kind::Number];
     let cards_body = section(f, cards_a, "Top 10 cards by tokens (Enter opens Cards)", t);
-    table(
-        f,
-        cards_body,
-        &["Card", "In", "Out"],
-        to_rows(&top_cards, cards_body),
-        widths(),
-        (sel < n).then_some(sel),
-        t,
-    );
+    table_fit(f, cards_body, &["Card", "In", "Out"], to_rows(&top_cards), &text_num, (sel < n).then_some(sel), t);
     let jobs_body = section(f, jobs_a, "Top 10 jobs by tokens (Enter opens Resumes)", t);
     let [jobs_table, jobs_detail] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(jobs_body);
-    table(
-        f,
-        jobs_table,
-        &["Job", "In", "Out"],
-        to_rows(&top_jobs, jobs_table),
-        widths(),
-        (sel >= n).then(|| sel - n),
-        t,
-    );
+    table_fit(f, jobs_table, &["Job", "In", "Out"], to_rows(&top_jobs), &text_num, (sel >= n).then(|| sel - n), t);
     let detail = match sel.checked_sub(n).and_then(|i| top_jobs.get(i)) {
         Some((id, _, _)) => {
             let name = app.metrics.name(id);
@@ -1692,17 +1684,14 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             };
             // Fill is per model; the other groups leave the cell empty.
             let fill = if kind == "model" { pct(app.metrics.model_fill(&g.name)) } else { String::new() };
-            groups.push(row_right(
-                vec![
-                    label,
-                    g.count.to_string(),
-                    tokens_mean(g.tokens_in_mean),
-                    tokens_mean(g.tokens_out_mean),
-                    cost(g.cost_usd),
-                    fill,
-                ],
-                &[5],
-            ));
+            groups.push(vec![
+                label,
+                g.count.to_string(),
+                tokens_mean(g.tokens_in_mean),
+                tokens_mean(g.tokens_out_mean),
+                cost(g.cost_usd),
+                fill,
+            ]);
         }
     }
     // The fill rows take the rows the group table leaves: each model with a fill, then the top cards by fill.
@@ -1736,51 +1725,18 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         (g, Some(rest))
     };
     let mid_body = section(f, mid, "Mean tokens per run: role, model, job step", t);
-    table_right(
-        f,
-        right_margin(mid_body),
-        &["Group", "Runs", "Tokens in", "Tokens out", "Cost", "Fill"],
-        groups,
-        vec![
-            Constraint::Min(18),
-            Constraint::Length(7),
-            Constraint::Length(12),
-            Constraint::Length(12),
-            Constraint::Length(10),
-            Constraint::Length(9),
-        ],
-        None,
-        t,
-        &[5],
-    );
+    let kinds6 = [Kind::Text, Kind::Number, Kind::Number, Kind::Number, Kind::Number, Kind::Number];
+    table_fit(f, mid_body, &["Group", "Runs", "Tokens in", "Tokens out", "Cost", "Fill"], groups, &kinds6, None, t);
     if let Some(fill_area) = fill_area {
         let fill_body = section(f, fill_area, "Context fill: peak prompt over window (models, then top cards)", t);
-        let name_w = (fill_body.width as usize).saturating_sub(52).max(8);
         let rows = fill
             .iter()
             .map(|(name, model, peak, window, f)| {
-                row_right(
-                    vec![clip(name, name_w), clip(model, 18), count(*peak), count(*window), pct(Some(*f))],
-                    &[2, 3, 4],
-                )
+                vec![name.clone(), model.clone(), count(*peak), count(*window), pct(Some(*f))]
             })
             .collect();
-        table_right(
-            f,
-            right_margin(fill_body),
-            &["Name", "Model", "Peak", "Window", "Fill"],
-            rows,
-            vec![
-                Constraint::Min(8),
-                Constraint::Length(18),
-                Constraint::Length(10),
-                Constraint::Length(10),
-                Constraint::Length(9),
-            ],
-            None,
-            t,
-            &[2, 3, 4],
-        );
+        let kinds = [Kind::Text, Kind::Text, Kind::Number, Kind::Number, Kind::Number];
+        table_fit(f, fill_body, &["Name", "Model", "Peak", "Window", "Fill"], rows, &kinds, None, t);
     }
     let spark_body = section(f, bottom, "Mean tokens in per try", t);
     let tries = app.metrics.per_try();
@@ -1957,9 +1913,14 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     let width = (area.width as usize).saturating_sub(2);
     // A limit stop names its reason here; the Health column shows only `limit`.
     let limit = s.limit_reason.map(|r| format!(" · {}", limit_label(r))).unwrap_or_default();
-    let with = |rate: &str| format!("Session {id} requests · window share {share}{rate}{ctx}{limit} (Bksp back)");
-    let full = with(rate.as_deref().unwrap_or(""));
-    let title = if full.chars().count() <= width { full } else { with("") };
+    // Parts drop whole while the title is too wide, the window rate first, so no number in it is cut.
+    let mut parts = [format!(" · window share {share}"), rate.unwrap_or_default(), ctx, limit, " (Bksp back)".into()];
+    for i in [1, 4, 3, 2, 0] {
+        if format!("Session {id} requests{}", parts.concat()).chars().count() > width {
+            parts[i].clear();
+        }
+    }
+    let title = format!("Session {id} requests{}", parts.concat());
     let mut body = section(f, area, &title, t);
     // Hook marks (failures, compaction) take the last body line, newest first so a cut drops the oldest.
     if !s.marks.is_empty() && body.height > 2 {
@@ -1974,44 +1935,50 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
         let at = Rect { y: body.y + body.height, height: 1, ..body };
         f.render_widget(Paragraph::new(line).style(t.state(State::Amber)), at);
     }
-    // Five fixed columns and five gaps; the tools column gets the rest.
-    let tools_w = (body.width as usize).saturating_sub(8 + 13 + 8 + 7 + 7 + 5).max(8);
+    // Time and the token counts keep their width; Model, Err and Tools shrink, then drop from the right.
+    let col = |kind, natural, min| Col { kind, natural, min, drop: None };
+    let w = fit_columns(
+        &[
+            col(Kind::Number, 8, 8),
+            col(Kind::Text, 13, 6),
+            col(Kind::Number, 7, 7),
+            col(Kind::Number, 6, 6),
+            col(Kind::Text, 7, 7),
+            col(Kind::Text, usize::MAX / 2, 8),
+        ],
+        body.width as usize,
+        1,
+    );
+    let tools_w = w[5];
     let rows = s
         .requests
         .iter()
         .map(|r| {
             let names: Vec<String> = r.tools.iter().map(|n| n.to_string()).collect();
             let tools = whole_entries(&names, tools_w);
-            row_right(
-                vec![
-                    crate::claude::hms(r.time, app.utc_offset),
-                    clip(short_claude(r.model.as_deref()), 13),
-                    count(Some(r.prompt)),
-                    count(Some(r.output)),
-                    // `rep` adds to `err`, never hides it: a loop row is still a failed request.
-                    match (r.error, r.repeat) {
-                        (true, true) => "err rep",
-                        (false, true) => "rep",
-                        (true, false) => "err",
-                        _ => "-",
-                    }
-                    .to_string(),
-                    if tools.is_empty() { "-".to_string() } else { clip(&tools, tools_w) },
-                ],
-                &[2, 3],
-            )
+            let cells = vec![
+                crate::claude::hms(r.time, app.utc_offset),
+                clip_words(short_claude(r.model.as_deref()), w[1]),
+                count(Some(r.prompt)),
+                count(Some(r.output)),
+                // `rep` adds to `err`, never hides it: a loop row is still a failed request.
+                match (r.error, r.repeat) {
+                    (true, true) => "err rep",
+                    (false, true) => "rep",
+                    (true, false) => "err",
+                    _ => "-",
+                }
+                .to_string(),
+                if tools.is_empty() { "-".to_string() } else { clip(&tools, tools_w) },
+            ];
+            let kept = cells.into_iter().zip(&w).filter(|(_, n)| **n > 0).map(|(c, _)| c).collect();
+            row_right(kept, &[2, 3])
         })
         .collect();
-    let widths = vec![
-        Constraint::Length(8),
-        Constraint::Length(13),
-        Constraint::Length(8),
-        Constraint::Length(7),
-        Constraint::Length(7),
-        Constraint::Min(8),
-    ];
     let head = ["Time", "Model", "Prompt", "Output", "Err", "Tools"];
-    table_right(f, body, &head, rows, widths, Some(app.selected()), t, &[2, 3]);
+    let names: Vec<&str> = head.iter().zip(&w).filter(|(_, n)| **n > 0).map(|(h, _)| *h).collect();
+    let widths = w.iter().filter(|n| **n > 0).map(|n| Constraint::Length(*n as u16)).collect();
+    table_right(f, body, &names, rows, widths, Some(app.selected()), t, &[2, 3]);
 }
 
 /// Agent sessions: counts and tool names only, never prompt, code or error text.
@@ -2290,6 +2257,7 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 &["Writer model", "Pass rate", "Records", "Review rounds"],
                 rows,
                 &[Kind::Text, Kind::Number, Kind::Number, Kind::Number],
+                None,
                 t,
             );
         }
@@ -2315,7 +2283,7 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .iter()
                 .map(|(id, i, o)| vec![app.metrics.name(id), count(*i), count(*o)])
                 .collect();
-            table_fit(f, table_a, &["Job", "In", "Out"], rows, &[Kind::Text, Kind::Number, Kind::Number], t);
+            table_fit(f, table_a, &["Job", "In", "Out"], rows, &[Kind::Text, Kind::Number, Kind::Number], None, t);
         }
     }
 }
@@ -2333,21 +2301,20 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let rows = m
                 .iter()
                 .map(|(p, v)| {
-                    row(vec![
+                    vec![
                         p.clone(),
                         num(v, "records"),
                         num(v, "errors"),
                         pct(v.get("error_rate").and_then(Value::as_f64)),
-                    ])
+                    ]
                 })
                 .collect();
-            table(
+            table_fit(
                 f,
                 fill_body,
                 &["Platform", "Records", "Errors", "Error rate"],
                 rows,
-                // 36 columns with the gaps: fits a half-width panel at 80 columns.
-                vec![Constraint::Min(10), Constraint::Length(7), Constraint::Length(6), Constraint::Length(10)],
+                &[Kind::Text, Kind::Number, Kind::Number, Kind::Number],
                 None,
                 t,
             );
@@ -2359,23 +2326,14 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Some(m) => {
             let rows = m
                 .iter()
-                .map(|(p, v)| {
-                    row(vec![p.clone(), num(v, "applied"), num(v, "blocked"), num(v, "pending"), num(v, "step")])
-                })
+                .map(|(p, v)| vec![p.clone(), num(v, "applied"), num(v, "blocked"), num(v, "pending"), num(v, "step")])
                 .collect();
-            table(
+            table_fit(
                 f,
                 apply_body,
                 &["Platform", "Applied", "Blocked", "Pending", "Steps"],
                 rows,
-                // 40 columns with the gaps: fits a half-width panel at 80 columns.
-                vec![
-                    Constraint::Min(10),
-                    Constraint::Length(7),
-                    Constraint::Length(7),
-                    Constraint::Length(7),
-                    Constraint::Length(5),
-                ],
+                &[Kind::Text, Kind::Number, Kind::Number, Kind::Number, Kind::Number],
                 None,
                 t,
             );
@@ -2384,21 +2342,28 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let mid_body = section(f, mid, "Accounts and mail", t);
     let account = app.metrics.area("account");
     let mail = app.metrics.area("mail");
-    let line = |label: &str, v: Option<&Value>, key: &str| -> Line<'static> {
+    // Each line wraps at whole words, so it never hides a number. When the lines do not fit, each shows only its
+    // record count (`Mail: records 17`).
+    let w = mid_body.width as usize;
+    let line = |label: &str, v: Option<&Value>, key: &str| -> (Vec<String>, String) {
         match v {
-            None => Line::styled(format!("{label}: {NO_AREAS}"), t.dim()),
+            None => (vec![format!("{label}: {NO_AREAS}")], format!("{label}: {NO_AREAS}")),
             Some(v) => {
                 let parts: Vec<String> = v
                     .get(key)
                     .and_then(Value::as_object)
                     .map(|m| m.iter().map(|(k, n)| format!("{k} {}", n.as_u64().unwrap_or(0))).collect())
                     .unwrap_or_default();
-                Line::styled(format!("{label}: {} (records {})", parts.join(", "), num(v, "records")), t.text())
+                let full = format!("{label}: {} (records {})", parts.join(", "), num(v, "records"));
+                (queue_fit(&full, w), format!("{label}: records {}", num(v, "records")))
             }
         }
     };
+    let (a, b) = (line("Accounts", account, "by_status"), line("Mail", mail, "by_class"));
+    let style = if account.is_none() && mail.is_none() { t.dim() } else { t.text() };
+    let lines = if a.0.len() + b.0.len() <= mid_body.height as usize { [a.0, b.0].concat() } else { vec![a.1, b.1] };
     f.render_widget(
-        Paragraph::new(vec![line("Accounts", account, "by_status"), line("Mail", mail, "by_class")]),
+        Paragraph::new(lines.into_iter().map(|l| Line::styled(clip_text(&l, w), style)).collect::<Vec<_>>()),
         mid_body,
     );
     let cap_body = section(f, bottom, "Captcha solve rate per widget", t);
@@ -2408,20 +2373,20 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let rows = m
                 .iter()
                 .map(|(w, v)| {
-                    row(vec![
+                    vec![
                         w.clone(),
                         num(v, "outcomes"),
                         num(v, "solved"),
                         pct(v.get("solve_rate").and_then(Value::as_f64)),
-                    ])
+                    ]
                 })
                 .collect();
-            table(
+            table_fit(
                 f,
                 cap_body,
                 &["Widget", "Outcomes", "Solved", "Solve rate"],
                 rows,
-                vec![Constraint::Min(24), Constraint::Length(10), Constraint::Length(9), Constraint::Length(11)],
+                &[Kind::Text, Kind::Number, Kind::Number, Kind::Number],
                 None,
                 t,
             );
@@ -3792,28 +3757,78 @@ fn join(parts: Vec<Vec<Span<'static>>>, sep: &'static str, t: &Theme) -> Line<'s
 
 // ---- Models: one row per served model ------------------------------------------
 
-// Owner queue first, then role queues, ladder counts and every open card. Same lines as --plain.
+/// A queue line in `w` columns with each number shown: the text after the last number is cut first. A line that
+/// would hide a number wraps onto more lines at whole words instead, its spaces closed up.
+fn queue_fit(l: &str, w: usize) -> Vec<String> {
+    let nums = |s: &str| s.split_whitespace().filter(|x| x.starts_with(|c: char| c.is_ascii_digit())).count();
+    let cut = clip_text(l, w);
+    if nums(&cut) == nums(l)
+        && !cut.split_whitespace().any(|x| x.starts_with(|c: char| c.is_ascii_digit()) && x.ends_with('…'))
+    {
+        return vec![cut];
+    }
+    let indent = &l[..l.len() - l.trim_start().len()];
+    let mut out = vec![indent.to_string()];
+    for word in l.split_whitespace() {
+        let last = out.last_mut().expect("one line");
+        if last.trim().is_empty() || last.chars().count() + 1 + word.chars().count() <= w {
+            if !last.trim().is_empty() {
+                last.push(' ');
+            }
+            last.push_str(word);
+        } else {
+            out.push(format!("{indent}  {word}"));
+        }
+    }
+    out
+}
+
+// Owner queue first, then role queues, ladder counts and every open card. Same lines as --plain. The role queues
+// are a table, so their values stay under their headers.
 fn queue(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let Some(q) = &app.queue else {
         let why = app.queue_error.as_deref().unwrap_or("queue data missing");
         return note(f, area, &format!("{why}. Write the queue file (see demo/queue.json)."), t);
     };
     let w = area.width as usize;
-    let mut lines: Vec<Line> = crate::plain::queue_lines(q)
-        .into_iter()
-        .map(|l| {
-            let head = !l.starts_with(' ');
-            let style = if head { t.text().add_modifier(Modifier::BOLD) } else { t.dim() };
-            Line::from(Span::styled(clip_words(&l, w), style))
+    let all = crate::plain::queue_lines(q);
+    // The role table: the line after `Role queues`, its header, then one line per role.
+    let at = all.iter().position(|l| l == "Role queues").map_or(all.len(), |i| i + 1);
+    let fit = |ls: &[String]| -> Vec<Line<'static>> {
+        ls.iter()
+            .flat_map(|l| {
+                let style = if l.starts_with(' ') { t.dim() } else { t.text().add_modifier(Modifier::BOLD) };
+                queue_fit(l, w).into_iter().map(move |x| Line::from(Span::styled(x, style)))
+            })
+            .collect()
+    };
+    let top = fit(&all[..at]);
+    let mut rest = fit(&all[(at + 1 + q.roles.len()).min(all.len())..]);
+    let table_h = (1 + q.roles.len()) as u16;
+    let [a, b, c] =
+        Layout::vertical([Constraint::Length(top.len() as u16), Constraint::Length(table_h), Constraint::Min(0)])
+            .areas(area);
+    f.render_widget(Paragraph::new(top), a);
+    let data = q
+        .roles
+        .iter()
+        .map(|(role, depth, oldest, running)| {
+            vec![crate::check::visible(role), depth.to_string(), crate::plain::age(*oldest), running.to_string()]
         })
         .collect();
-    let room = area.height as usize;
-    if lines.len() > room && room > 0 {
-        let hidden = lines.len() - room + 1;
-        lines.truncate(room - 1);
-        lines.push(Line::from(Span::styled(format!("  … {hidden} more cards"), t.dim())));
+    let kinds = [Kind::Text, Kind::Number, Kind::Number, Kind::Number];
+    let inset = Rect { x: b.x + 2, width: b.width.saturating_sub(2), ..b };
+    table_fit(f, inset, &["Role", "Ready", "Oldest", "In flight"], data, &kinds, None, t);
+    let room = c.height as usize;
+    if rest.len() > room && room > 0 {
+        // A card's wrapped lines start with four spaces: count cards, not lines.
+        let card =
+            |l: &Line| l.spans.first().is_some_and(|s| s.content.starts_with("  ") && !s.content.starts_with("    "));
+        let hidden = rest[room - 1..].iter().filter(|l| card(l)).count();
+        rest.truncate(room - 1);
+        rest.push(Line::from(Span::styled(format!("  … {hidden} more cards"), t.dim())));
     }
-    f.render_widget(Paragraph::new(lines), area);
+    f.render_widget(Paragraph::new(rest), c);
 }
 
 fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
@@ -3913,28 +3928,25 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             );
         }
     }
-    // At 80 columns Cache write and Per run are dropped; the other columns stay.
+    // Numbers stay whole; the Model and Flags text cuts with `…` when the width is short.
     let wide = body.width >= 110;
     let mut head = vec!["Model", "Runs", "Fresh"];
-    let mut widths = vec![Constraint::Length(18), Constraint::Length(5), Constraint::Length(7)];
+    let mut kinds = vec![Kind::Text, Kind::Number, Kind::Number];
     if wide {
         head.push("Cache write");
-        widths.push(Constraint::Length(11));
+        kinds.push(Kind::Number);
     }
     head.extend(["Cache read", "Out", "Hit %"]);
-    widths.extend([Constraint::Length(10), Constraint::Length(7), Constraint::Length(7)]);
+    kinds.extend([Kind::Number, Kind::Number, Kind::Number]);
     if wide {
         head.push("Per run");
-        widths.push(Constraint::Length(7));
+        kinds.push(Kind::Number);
     }
     head.push("Est. $");
-    widths.push(Constraint::Length(7));
+    kinds.push(Kind::Number);
     head.push("Flags");
-    widths.push(Constraint::Min(10));
-    // The Flags column gets what the fixed columns and their gaps leave; a flag list cut there ends in `…`.
-    let fixed: usize = widths.iter().map(|c| if let Constraint::Length(n) = c { usize::from(*n) } else { 0 }).sum();
-    let flags_w = (table_area.width as usize).saturating_sub(fixed + widths.len() - 1).max(1);
-    let rows = app
+    kinds.push(Kind::Text);
+    let data: Vec<Vec<String>> = app
         .metrics
         .models
         .iter()
@@ -3951,14 +3963,17 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 cells.push(tokens_mean(m.tokens_per_run));
             }
             cells.push(cost(m.est_cost_usd));
-            cells.push(clip_words(&flags, flags_w));
-            row(cells)
+            cells.push(flags);
+            cells
         })
         .collect();
-    table(f, table_area, &head, rows, widths, None, t);
+    table_fit(f, table_area, &head, data, &kinds, None, t);
     f.render_widget(
         Paragraph::new(Line::styled(
-            "input = fresh + cache write + cache read; cache read costs ~1/10 of fresh",
+            clip_text(
+                "input = fresh + cache write + cache read; cache read costs ~1/10 of fresh",
+                legend_area.width as usize,
+            ),
             t.dim(),
         )),
         legend_area,
@@ -4041,6 +4056,15 @@ mod render_tests {
         let note = rows.iter().find(|r| r.contains("Note:")).expect("note row shown");
         assert!(note.trim_end().ends_with('…'), "note cut without ellipsis: {note:?}");
         assert!(!note.contains("made up."), "full note should not fit at 80 columns: {note:?}");
+    }
+
+    #[test]
+    fn queue_fit_keeps_numbers_whole() {
+        let l = "  API-20                   orchestrator     owner   4d 14h  [dev] webhook signing key rotation";
+        for w in 20..60 {
+            let out = queue_fit(l, w).join("\n");
+            assert!(!out.contains("4d…") && !out.contains(" 1…") && !out.contains("14…"), "{w}: {out:?}");
+        }
     }
 
     #[test]
