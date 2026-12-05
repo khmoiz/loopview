@@ -55,6 +55,14 @@ Each session object has these keys: `id`, `source`, `model`, `cwd`, `started`, `
 
 `health` is one of `looping`, `waiting`, `alive`, `stalled`, `gone`, `no data`, or `null`. `looping` wins over the other states.
 
+Each window in `rate_limits` (`primary` and `secondary`) has three fields that say which window it is:
+
+- `provider`: the LLM provider, `anthropic` or `openai`.
+- `tool`: the agent tool, `claude-code` or `codex`.
+- `window_kind`: `5h` for a 300 minute window, `weekly` for a 10080 minute window, `null` for any other length.
+
+Read `window_kind` from these fields, not from `primary` or `secondary`. The same three fields appear in the MCP `list_sessions` reply.
+
 ### Session filter
 
 `--session <ID_PREFIX>` sets `requests` on each matching session. It exits 1 when no session matches.
