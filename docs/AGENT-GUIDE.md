@@ -61,6 +61,8 @@ Limits: Hermes is read with the `sqlite3` command, read-only, so `sqlite3` must 
 
 `health` is one of `looping`, `limit_stopped`, `waiting`, `alive`, `stalled`, `gone`, `no data`, or `null`. `looping` wins over the other states. `limit_stopped` comes next: the agent stopped at a usage limit and no normal turn came after it. Its `limit_reason` is `usage_limit` (Codex) or `rate_limit` (Claude 429), else `null`. A later turn means the session resumed, so the normal rules apply again. The reason kind is the only text read: no error text is kept. A Codex `usage_limit` stop stays `limit_stopped` after 2 h, until the reset of a window whose last snapshot is at 100% (the hold). A Claude 429 keeps the 2 h rule.
 
+Read an unknown value of `health`, `limit_reason` or a `--watch` event kind as unknown. Do not fail on it. New values can come in a minor release. `schema_version` stays 1, because the change is additive.
+
 Each window in `rate_limits` (`primary` and `secondary`) has three fields that say which window it is:
 
 - `provider`: the LLM provider, `anthropic` or `openai`.
