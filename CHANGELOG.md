@@ -5,6 +5,7 @@ One line per change. Issue and PR numbers are in brackets.
 ## Unreleased (v0.15.0)
 
 - Fixed: numbers are no longer cut on Fails audit, Health and Resumes; part of #328.
+- Fixed: numbers are no longer cut on Applications, Tokens, Queue and Sessions, and a cut note line ends in `…`; part of #328.
 - Fixed: a Codex session total adds the model call at a compaction once, in the middle and at the end of a file (Codex's running total never includes it). The `codex per-response sum` line says what a share below and above 100% means. Issue #258.
 - Fixed: a run with no flags and no metrics file names the next step: `try loopview --demo`, and `found <tool> data: try loopview --<flag>` for each agent folder that exists. Issue #299.
 - Fixed: `--help` says `--filter` narrows the TUI rows only; `--plain` ignores it. The TUI Cards and Flow rows take it. Issue #304.
