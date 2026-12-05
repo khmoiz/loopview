@@ -2342,25 +2342,28 @@ fn applications(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let mid_body = section(f, mid, "Accounts and mail", t);
     let account = app.metrics.area("account");
     let mail = app.metrics.area("mail");
+    // Each line wraps at whole words, so it never hides a number. When the lines do not fit, each shows only its
+    // record count (`Mail: records 17`).
     let w = mid_body.width as usize;
-    let line = |label: &str, v: Option<&Value>, key: &str| -> Line<'static> {
+    let line = |label: &str, v: Option<&Value>, key: &str| -> (Vec<String>, String) {
         match v {
-            None => Line::styled(format!("{label}: {NO_AREAS}"), t.dim()),
+            None => (vec![format!("{label}: {NO_AREAS}")], format!("{label}: {NO_AREAS}")),
             Some(v) => {
                 let parts: Vec<String> = v
                     .get(key)
                     .and_then(Value::as_object)
                     .map(|m| m.iter().map(|(k, n)| format!("{k} {}", n.as_u64().unwrap_or(0))).collect())
                     .unwrap_or_default();
-                Line::styled(
-                    clip_text(&format!("{label}: {} (records {})", parts.join(", "), num(v, "records")), w),
-                    t.text(),
-                )
+                let full = format!("{label}: {} (records {})", parts.join(", "), num(v, "records"));
+                (queue_fit(&full, w), format!("{label}: records {}", num(v, "records")))
             }
         }
     };
+    let (a, b) = (line("Accounts", account, "by_status"), line("Mail", mail, "by_class"));
+    let style = if account.is_none() && mail.is_none() { t.dim() } else { t.text() };
+    let lines = if a.0.len() + b.0.len() <= mid_body.height as usize { [a.0, b.0].concat() } else { vec![a.1, b.1] };
     f.render_widget(
-        Paragraph::new(vec![line("Accounts", account, "by_status"), line("Mail", mail, "by_class")]),
+        Paragraph::new(lines.into_iter().map(|l| Line::styled(clip_text(&l, w), style)).collect::<Vec<_>>()),
         mid_body,
     );
     let cap_body = section(f, bottom, "Captcha solve rate per widget", t);
@@ -3754,40 +3757,78 @@ fn join(parts: Vec<Vec<Span<'static>>>, sep: &'static str, t: &Theme) -> Line<'s
 
 // ---- Models: one row per served model ------------------------------------------
 
-/// A queue line cut to `w` with each number whole: the text after the last number is cut first. When the numbers
-/// alone do not fit, the column spaces close up, then the cut drops whole words.
-fn queue_fit(l: &str, w: usize) -> String {
-    let has_num = |s: &str| s.split_whitespace().filter(|x| x.starts_with(|c: char| c.is_ascii_digit())).count();
+/// A queue line in `w` columns with each number shown: the text after the last number is cut first. A line that
+/// would hide a number wraps onto more lines at whole words instead, its spaces closed up.
+fn queue_fit(l: &str, w: usize) -> Vec<String> {
+    let nums = |s: &str| s.split_whitespace().filter(|x| x.starts_with(|c: char| c.is_ascii_digit())).count();
     let cut = clip_text(l, w);
-    if has_num(&cut) == has_num(l) {
-        return cut;
+    if nums(&cut) == nums(l)
+        && !cut.split_whitespace().any(|x| x.starts_with(|c: char| c.is_ascii_digit()) && x.ends_with('…'))
+    {
+        return vec![cut];
     }
     let indent = &l[..l.len() - l.trim_start().len()];
-    clip_text(&format!("{indent}{}", l.split_whitespace().collect::<Vec<_>>().join(" ")), w)
+    let mut out = vec![indent.to_string()];
+    for word in l.split_whitespace() {
+        let last = out.last_mut().expect("one line");
+        if last.trim().is_empty() || last.chars().count() + 1 + word.chars().count() <= w {
+            if !last.trim().is_empty() {
+                last.push(' ');
+            }
+            last.push_str(word);
+        } else {
+            out.push(format!("{indent}  {word}"));
+        }
+    }
+    out
 }
 
-// Owner queue first, then role queues, ladder counts and every open card. Same lines as --plain.
+// Owner queue first, then role queues, ladder counts and every open card. Same lines as --plain. The role queues
+// are a table, so their values stay under their headers.
 fn queue(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let Some(q) = &app.queue else {
         let why = app.queue_error.as_deref().unwrap_or("queue data missing");
         return note(f, area, &format!("{why}. Write the queue file (see demo/queue.json)."), t);
     };
     let w = area.width as usize;
-    let mut lines: Vec<Line> = crate::plain::queue_lines(q)
-        .into_iter()
-        .map(|l| {
-            let head = !l.starts_with(' ');
-            let style = if head { t.text().add_modifier(Modifier::BOLD) } else { t.dim() };
-            Line::from(Span::styled(queue_fit(&l, w), style))
+    let all = crate::plain::queue_lines(q);
+    // The role table: the line after `Role queues`, its header, then one line per role.
+    let at = all.iter().position(|l| l == "Role queues").map_or(all.len(), |i| i + 1);
+    let fit = |ls: &[String]| -> Vec<Line<'static>> {
+        ls.iter()
+            .flat_map(|l| {
+                let style = if l.starts_with(' ') { t.dim() } else { t.text().add_modifier(Modifier::BOLD) };
+                queue_fit(l, w).into_iter().map(move |x| Line::from(Span::styled(x, style)))
+            })
+            .collect()
+    };
+    let top = fit(&all[..at]);
+    let mut rest = fit(&all[(at + 1 + q.roles.len()).min(all.len())..]);
+    let table_h = (1 + q.roles.len()) as u16;
+    let [a, b, c] =
+        Layout::vertical([Constraint::Length(top.len() as u16), Constraint::Length(table_h), Constraint::Min(0)])
+            .areas(area);
+    f.render_widget(Paragraph::new(top), a);
+    let data = q
+        .roles
+        .iter()
+        .map(|(role, depth, oldest, running)| {
+            vec![crate::check::visible(role), depth.to_string(), crate::plain::age(*oldest), running.to_string()]
         })
         .collect();
-    let room = area.height as usize;
-    if lines.len() > room && room > 0 {
-        let hidden = lines.len() - room + 1;
-        lines.truncate(room - 1);
-        lines.push(Line::from(Span::styled(format!("  … {hidden} more cards"), t.dim())));
+    let kinds = [Kind::Text, Kind::Number, Kind::Number, Kind::Number];
+    let inset = Rect { x: b.x + 2, width: b.width.saturating_sub(2), ..b };
+    table_fit(f, inset, &["Role", "Ready", "Oldest", "In flight"], data, &kinds, None, t);
+    let room = c.height as usize;
+    if rest.len() > room && room > 0 {
+        // A card's wrapped lines start with four spaces: count cards, not lines.
+        let card =
+            |l: &Line| l.spans.first().is_some_and(|s| s.content.starts_with("  ") && !s.content.starts_with("    "));
+        let hidden = rest[room - 1..].iter().filter(|l| card(l)).count();
+        rest.truncate(room - 1);
+        rest.push(Line::from(Span::styled(format!("  … {hidden} more cards"), t.dim())));
     }
-    f.render_widget(Paragraph::new(lines), area);
+    f.render_widget(Paragraph::new(rest), c);
 }
 
 fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
@@ -4021,7 +4062,7 @@ mod render_tests {
     fn queue_fit_keeps_numbers_whole() {
         let l = "  API-20                   orchestrator     owner   4d 14h  [dev] webhook signing key rotation";
         for w in 20..60 {
-            let out = queue_fit(l, w);
+            let out = queue_fit(l, w).join("\n");
             assert!(!out.contains("4d…") && !out.contains(" 1…") && !out.contains("14…"), "{w}: {out:?}");
         }
     }

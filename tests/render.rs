@@ -2329,7 +2329,9 @@ fn cut_numbers(full: &[String], narrow: &[String]) -> Vec<String> {
     let full_text: String = full_rows.iter().map(|r| r.as_str()).collect::<Vec<_>>().join("\n");
     let full_nums: Vec<String> = number_words(&full_text).iter().map(|n| core(n)).collect();
     let narrow_rows = body(narrow);
-    let narrow_text: String = narrow_rows.iter().map(|r| r.as_str()).collect::<Vec<_>>().join("\n");
+    // A `… 12 more cards` line counts hidden lines: the full screen has none, so its number is not checked.
+    let narrow_text: String =
+        narrow_rows.iter().filter(|r| !r.trim().starts_with('…')).map(|r| r.as_str()).collect::<Vec<_>>().join("\n");
     let mut cut: Vec<String> =
         number_words(&narrow_text).into_iter().filter(|n| n.ends_with('…') || !full_nums.contains(&core(n))).collect();
     for piece in narrow_rows.iter().flat_map(|r| number_pieces(r)) {
@@ -2350,6 +2352,26 @@ fn cut_numbers(full: &[String], narrow: &[String]) -> Vec<String> {
         }
         if seen && !clean {
             cut.push(piece.to_string());
+        }
+    }
+    // A line cut with `…` that hides some of its numbers: its words before the cut start a full-screen row that
+    // shows more numbers (`Open cards: 7 = owner 1 + in…` of `... + in flight 2 + ready 1 + other 3`).
+    let is_num = |w: &&&str| w.starts_with(|c: char| c.is_ascii_digit());
+    for row in &narrow_rows {
+        let Some(head) = row.trim_end().strip_suffix('…') else { continue };
+        let words: Vec<&str> = head.split_whitespace().collect();
+        // `14h …`: the cut follows a whole word, so every word counts; else the last word is the cut one.
+        let before = if head.ends_with(' ') { &words[..] } else { words.split_last().map_or(&words[..0], |(_, b)| b) };
+        let shown = before.iter().filter(is_num).count();
+        if before.len() < 2 || shown == 0 {
+            continue;
+        }
+        let longer = full_rows.iter().any(|f| {
+            let fw: Vec<&str> = f.split_whitespace().collect();
+            fw.starts_with(before) && fw.iter().filter(is_num).count() > shown
+        });
+        if longer {
+            cut.push(row.trim().to_string());
         }
     }
     cut
