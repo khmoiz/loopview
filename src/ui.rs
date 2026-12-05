@@ -475,7 +475,7 @@ fn table_fit(f: &mut Frame, area: Rect, head: &[&str], data: Vec<Vec<String>>, k
             Col {
                 kind: kinds[i],
                 natural,
-                min: if kinds[i] == Kind::Text { distinct_min(&vals).max(6) } else { 0 },
+                min: if kinds[i] == Kind::Text { distinct_min(&vals).max(head[i].chars().count()).max(6) } else { 0 },
                 drop: None,
             }
         })
@@ -677,8 +677,12 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let cause =
         ranked.iter().find(|x| x.state == State::Red).or_else(|| ranked.iter().find(|x| x.state == State::Amber));
     let mut spans = vec![Span::styled("Overall  ", t.dim()), state_span(app.metrics.overall, t)];
+    // The cause goes whole or not at all: a clipped cause reads as a wrong fact.
     if let Some(x) = cause {
-        spans.push(Span::styled(format!("  ·  cause: {} {}", x.name, value_text(x.value)), t.state(x.state)));
+        let seg = format!("  ·  cause: {} {}", x.name, value_text(x.value));
+        if Line::from(spans.clone()).width() + seg.chars().count() <= area.width as usize {
+            spans.push(Span::styled(seg, t.state(x.state)));
+        }
     }
     let overall = Line::from(spans);
     f.render_widget(Paragraph::new(vec![overall, Line::default()]), head);
@@ -744,28 +748,8 @@ fn durations(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
     let mut data: Vec<Vec<String>> = d.cards.iter().map(|s| stat("cards", s)).collect();
     data.extend(d.profiles.iter().map(|(p, s)| stat(p, s)));
     let head = ["Row (min)", "n", "shortest", "avg short 10%", "average", "avg long 10%", "longest"];
-    let col = |i: usize| Col {
-        kind: if i == 0 { Kind::Text } else { Kind::Number },
-        natural: data.iter().map(|r| r[i].chars().count()).chain([head[i].len()]).max().unwrap_or(0),
-        min: if i == 0 { 6 } else { 0 },
-        drop: None,
-    };
-    let cols: Vec<Col> = (0..head.len()).map(col).collect();
-    let w = fit_columns(&cols, body.width as usize, 1);
-    let kept: Vec<usize> = (0..head.len()).filter(|&i| w[i] > 0).collect();
-    let head: Vec<&str> = kept.iter().map(|&i| head[i]).collect();
-    let widths = kept.iter().map(|&i| Constraint::Length(w[i] as u16)).collect();
-    let rows = data
-        .iter()
-        .map(|r| {
-            Row::new(
-                kept.iter()
-                    .map(|&i| Cell::from(if i == 0 { clip_words(&r[i], w[i]) } else { r[i].clone() }))
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-    table(f, body, &head, rows, widths, None, t);
+    let kinds = [Kind::Text, Kind::Number, Kind::Number, Kind::Number, Kind::Number, Kind::Number, Kind::Number];
+    table_fit(f, body, &head, data, &kinds, t);
 }
 
 fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
@@ -784,7 +768,8 @@ fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
         },
         Col { kind: Kind::Number, natural: longest(&values, "Value"), min: 0, drop: None },
         Col { kind: Kind::Text, natural: 8, min: 8, drop: Some(0) },
-        Col { kind: Kind::Text, natural: longest(&thresholds, "Threshold"), min: 10, drop: None },
+        // A threshold is never cut: its numbers are part of it. It drops whole before the state and the value do.
+        Col { kind: Kind::Number, natural: longest(&thresholds, "Threshold"), min: 0, drop: Some(1) },
         Col { kind: Kind::Number, natural: longest(&states, "State"), min: 0, drop: None },
     ];
     let w = fit_columns(&cols, area.width as usize, 1);
