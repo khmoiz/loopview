@@ -235,3 +235,14 @@ fn codex_windows_carry_provider_tool_and_window_kind() {
     assert_eq!(c["secondary"]["tool"], "codex");
     assert_eq!(c["secondary"]["window_kind"], "weekly");
 }
+
+/// The view time is top level: an agent computes a window age as `generated_at - observed_at`.
+#[test]
+fn generated_at_is_the_view_time_for_window_ages() {
+    let doc = json_out(&["--json", "--codex", "tests/fixtures/codex_limits"]);
+    let generated = doc["generated_at"].as_i64().expect("generated_at is an integer");
+    let observed = doc["rate_limits"]["codex"]["primary"]["observed_at"].as_i64().expect("observed_at");
+    assert_eq!(observed, 1_893_578_400);
+    // The view time is the real clock. The fixture record is dated later, so its window age clamps to 0.
+    assert!(generated > 1_700_000_000, "generated_at is not a view time: {generated}");
+}

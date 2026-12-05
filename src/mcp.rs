@@ -224,8 +224,10 @@ fn tools_call(
     let outcome = match name {
         "list_sessions" => {
             let (sessions, ids, rates) = load();
+            let at = now();
             list_sessions(args, &sessions, &ids).map(|mut v| {
-                v["rate_limits"] = crate::plain::rates_json(&rates, now());
+                v["rate_limits"] = crate::plain::rates_json(&rates, at);
+                v["generated_at"] = json!(at);
                 v
             })
         }
