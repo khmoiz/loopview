@@ -13,13 +13,21 @@ pub struct Window {
     pub window_minutes: Option<u64>,
     /// Epoch seconds. None when the snapshot had no reset time.
     pub resets_at: Option<i64>,
-    /// True when `resets_at` is at or before the time of the view. The window has reset, so `used_percent` is 0.
+    /// True when `resets_at` is at or before the time of the view (the window has reset, so `used_percent` is 0),
+    /// or when `observed_at` is more than `MAX_AGE_S` before it (old value, `used_percent` kept).
     pub stale: bool,
     /// LLM provider that sent the window (`anthropic`, `openai`). None until `tag` sets it.
     pub provider: Option<&'static str>,
     /// Agent tool that reported the window (`claude-code`, `codex`). None until `tag` sets it.
     pub tool: Option<&'static str>,
+    /// Epoch seconds of the source record that held the window (statusline snapshot time, Codex record time).
+    /// None when the source has no time.
+    pub observed_at: Option<i64>,
 }
+
+/// Past this age (seconds) a window's value is stale. Shortcut: a fixed 15 minutes, no rules config yet, upgrade
+/// to a config key when #236 (rules config) lands.
+pub const MAX_AGE_S: i64 = 15 * 60;
 
 /// One snapshot of a source's limits. `time` is the epoch of the record that held it.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,6 +48,11 @@ pub const WEEK: u64 = 10_080;
 /// Reads a `rate_limits` object. `time` is the epoch of the record it came from. None when neither window has a
 /// `used_percent`. A window with a null `window_minutes` is kept.
 pub fn from_payload(v: &Value, time: i64) -> Option<RateLimits> {
+    build(v, time, Some(time))
+}
+
+/// `from_payload` with the source time of the windows given as an option (None: the windows get `observed_at` null).
+fn build(v: &Value, time: i64, observed: Option<i64>) -> Option<RateLimits> {
     let window = |k: &str| -> Option<Window> {
         let w = v.get(k)?;
         let used_percent = w.get("used_percent")?.as_f64()?;
@@ -48,7 +61,15 @@ pub fn from_payload(v: &Value, time: i64) -> Option<RateLimits> {
             .get("resets_at")
             .and_then(Value::as_i64)
             .or_else(|| w.get("resets_in_seconds").and_then(Value::as_i64).map(|s| time + s));
-        Some(Window { used_percent, window_minutes, resets_at, stale: false, provider: None, tool: None })
+        Some(Window {
+            used_percent,
+            window_minutes,
+            resets_at,
+            stale: false,
+            provider: None,
+            tool: None,
+            observed_at: observed,
+        })
     };
     let (primary, secondary) = (window("primary"), window("secondary"));
     if primary.is_none() && secondary.is_none() {
@@ -71,18 +92,24 @@ pub fn from_payload(v: &Value, time: i64) -> Option<RateLimits> {
 
 impl RateLimits {
     /// The snapshot as seen at epoch `now`. A window whose reset is at or before `now` has reset: its used share
-    /// is 0 and it is marked `stale`. A window with no reset time is left as it is.
+    /// is 0 and it is marked `stale`. A window older than `MAX_AGE_S` is marked `stale` and keeps its share.
+    /// A window with no reset time or no `observed_at` is left as it is.
     pub fn at(&self, now: i64) -> RateLimits {
+        let reset = |w: &Window| w.resets_at.is_some_and(|r| r <= now);
         let fix = |w: &Option<Window>| {
-            w.as_ref().map(|w| match w.resets_at {
-                Some(r) if r <= now => Window { used_percent: 0.0, stale: true, ..w.clone() },
-                _ => w.clone(),
+            w.as_ref().map(|w| {
+                if reset(w) {
+                    Window { used_percent: 0.0, stale: true, ..w.clone() }
+                } else {
+                    let old = w.observed_at.is_some_and(|o| now - o > MAX_AGE_S);
+                    Window { stale: old, ..w.clone() }
+                }
             })
         };
         let primary = fix(&self.primary);
         let secondary = fix(&self.secondary);
         // Once every window has reset, the old reached flag is history, not a current limit.
-        let all_reset = [&primary, &secondary].iter().all(|w| w.as_ref().is_none_or(|w| w.stale));
+        let all_reset = [&self.primary, &self.secondary].iter().all(|w| w.as_ref().is_none_or(reset));
         let reached = if all_reset && (primary.is_some() || secondary.is_some()) { None } else { self.reached.clone() };
         RateLimits { primary, secondary, reached, ..self.clone() }
     }
@@ -184,6 +211,7 @@ pub fn json_value(r: &RateLimits) -> Value {
                 "window_minutes": w.window_minutes,
                 "resets_at": w.resets_at,
                 "stale": w.stale,
+                "observed_at": w.observed_at,
                 "provider": w.provider,
                 "tool": w.tool,
                 "window_kind": window_kind(w.window_minutes),
@@ -304,7 +332,7 @@ mod tests {
             "primary": {"used_percent": 42.0, "window_minutes": 300, "resets_at": now - 1},
             "secondary": {"used_percent": 13.0, "window_minutes": 10080, "resets_at": now + 1},
         });
-        let r = from_payload(&v, 1).expect("snapshot").at(now);
+        let r = from_payload(&v, now).expect("snapshot").at(now);
         let p = r.primary.as_ref().expect("primary kept");
         assert!(p.stale);
         assert_eq!(p.used_percent, 0.0);
@@ -344,5 +372,49 @@ mod tests {
         assert_eq!(m.keys().collect::<Vec<_>>(), vec!["codex"]);
         assert_eq!(m["codex"].time, 900);
         assert_eq!(m["codex"].primary.as_ref().and_then(|w| w.resets_at), Some(1_500));
+    }
+
+    /// Invented snapshot: one 5h window that resets later, no reset check needed.
+    fn timed(observed: Option<i64>) -> RateLimits {
+        let v = json!({"primary": {"used_percent": 42.0, "window_minutes": 300, "resets_at": 1_000_000}});
+        build(&v, 1, observed).expect("snapshot")
+    }
+
+    #[test]
+    fn fresh_window_is_not_stale_and_keeps_its_share() {
+        let now = 1_000_000 - 3600;
+        let r = timed(Some(now - 60)).at(now);
+        let json = json_value(&r);
+        assert_eq!(json["primary"]["stale"], json!(false));
+        assert_eq!(json["primary"]["used_percent"], json!(42.0));
+        assert_eq!(json["primary"]["observed_at"], json!(now - 60));
+    }
+
+    #[test]
+    fn window_past_reset_is_stale_and_zero() {
+        let r = timed(Some(1_000_000 - 30)).at(1_000_001);
+        let json = json_value(&r);
+        assert_eq!(json["primary"]["stale"], json!(true));
+        assert_eq!(json["primary"]["used_percent"], json!(0.0));
+    }
+
+    #[test]
+    fn window_past_max_age_is_stale_and_keeps_its_share() {
+        let now = 1_000_000 - 3600;
+        let at_limit = timed(Some(now - MAX_AGE_S)).at(now);
+        assert_eq!(json_value(&at_limit)["primary"]["stale"], json!(false), "exactly the max age is still fresh");
+        let old = timed(Some(now - MAX_AGE_S - 1)).at(now);
+        let json = json_value(&old);
+        assert_eq!(json["primary"]["stale"], json!(true));
+        assert_eq!(json["primary"]["used_percent"], json!(42.0), "an old value keeps its share, it did not reset");
+    }
+
+    #[test]
+    fn no_source_time_gives_null_observed_at_and_no_age_stale() {
+        let now = 1_000_000 - 3600;
+        let r = timed(None).at(now);
+        let json = json_value(&r);
+        assert_eq!(json["primary"]["observed_at"], Value::Null);
+        assert_eq!(json["primary"]["stale"], json!(false));
     }
 }
