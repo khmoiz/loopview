@@ -84,6 +84,26 @@ fn subagent_keeps_its_own_row_and_is_not_summed_into_the_parent() {
 }
 
 #[test]
+fn hermes_keeps_the_four_kinds_apart_per_session() {
+    let db = build_db("kinds", ROWS);
+    let i = hermes::read_db(&db).expect("db reads");
+    // s-a: input 100, cache read 5, cache write 1, output 10. Its tokens_in is the sum of the three input kinds.
+    let a = session(&i.sessions, "s-a");
+    assert_eq!(
+        (a.input_tokens, a.cache_read_tokens, a.cache_write_tokens, a.output_tokens),
+        (Some(100), Some(5), Some(1), Some(10))
+    );
+    assert_eq!((a.tokens_in, a.tokens_out), (106, 10));
+    assert_eq!(a.input_tokens.unwrap() + a.cache_read_tokens.unwrap() + a.cache_write_tokens.unwrap(), a.tokens_in);
+    // s-b has no cache: the kinds are known and zero, not null.
+    let b = session(&i.sessions, "s-b");
+    assert_eq!(
+        (b.input_tokens, b.cache_read_tokens, b.cache_write_tokens, b.output_tokens),
+        (Some(300), Some(0), Some(0), Some(30))
+    );
+}
+
+#[test]
 fn missing_db_gives_one_clear_stderr_line_and_no_crash() {
     let out = Command::new(BIN)
         .args(["--hermes", "/nonexistent/loopview-test/state.db", "--json"])

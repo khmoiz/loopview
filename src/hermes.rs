@@ -12,11 +12,14 @@ pub fn default_db() -> PathBuf {
 }
 
 /// One row per session. Tokens come from `session_model_usage` (summed per session), never from the session's
-/// own totals, so a subagent's counts are not added to its parent. Prompt is input plus cache read plus cache write.
+/// own totals, so a subagent's counts are not added to its parent. Prompt is input plus cache read plus cache write;
+/// the four kinds are also selected on their own (`fresh`, `cache_read`, `cache_write`, `output_tokens`, NULL without usage rows).
 const QUERY: &str = "SELECT s.id AS id, s.parent_session_id AS parent, s.started_at AS started, s.ended_at AS ended, \
 s.model AS model, s.billing_provider AS provider, s.tool_call_count AS tools, \
 COALESCE(SUM(u.input_tokens + u.cache_read_tokens + u.cache_write_tokens), 0) AS prompt, \
-COALESCE(SUM(u.output_tokens), 0) AS output \
+COALESCE(SUM(u.output_tokens), 0) AS output, \
+SUM(u.input_tokens) AS fresh, SUM(u.cache_read_tokens) AS cache_read, SUM(u.cache_write_tokens) AS cache_write, \
+SUM(u.output_tokens) AS output_tokens \
 FROM sessions s LEFT JOIN session_model_usage u ON u.session_id = s.id GROUP BY s.id";
 
 /// Fixed model-prefix table (owner decision on #222), used only when `billing_provider` is blank.
@@ -33,6 +36,10 @@ struct Row {
     tools: Option<u64>,
     prompt: u64,
     output: u64,
+    fresh: Option<u64>,
+    cache_read: Option<u64>,
+    cache_write: Option<u64>,
+    output_tokens: Option<u64>,
 }
 
 /// Reads every session in the db at `db`. A missing db, a missing sqlite3 or a locked db gives one line, never a panic.
@@ -73,6 +80,10 @@ pub fn read_db(db: &Path) -> Result<Ingest, String> {
             tool_calls: r.tools.unwrap_or(0),
             tokens_in: r.prompt,
             tokens_out: r.output,
+            input_tokens: r.fresh,
+            cache_read_tokens: r.cache_read,
+            cache_write_tokens: r.cache_write,
+            output_tokens: r.output_tokens,
             first_record: r.started.map(|t| t as i64),
             last_record: r.ended.or(r.started).map(|t| t as i64),
             ..Default::default()
