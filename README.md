@@ -20,7 +20,7 @@ The recording uses the built-in demo board. Every name and number in it is made 
 
 - **Dashboard.** `loopview` draws the board in a terminal. Read only.
 - **Scripts.** `loopview --json` prints the flow and session data as one JSON object. `loopview --watch --json` prints one line per session change.
-- **Agents.** `loopview --mcp` serves four read-only MCP tools to an agent. The `--mcp` paragraph below lists them.
+- **Agents.** `loopview --mcp` serves four read-only MCP tools to an agent. The `--mcp` paragraph below lists them. For an orchestrator agent, see [the agent guide](docs/AGENT-GUIDE.md).
 
 ## Try it
 
