@@ -9,8 +9,13 @@ const BIN: &str = env!("CARGO_BIN_EXE_loopview");
 
 /// Runs `--mcp --demo` with the given request lines and returns (replies by id, stderr).
 fn session(lines: &[Value]) -> (Vec<Value>, String) {
+    session_with(&["--mcp", "--demo"], lines)
+}
+
+/// Runs the server with `args` and the given request lines and returns (replies by id, stderr).
+fn session_with(args: &[&str], lines: &[Value]) -> (Vec<Value>, String) {
     let mut child = Command::new(BIN)
-        .args(["--mcp", "--demo"])
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -171,4 +176,38 @@ fn list_sessions_limit_bounds_the_reply() {
     assert!(list["total"].as_u64().unwrap() >= 2);
     assert_eq!(list["sessions"].as_array().unwrap().len(), 2);
     assert_eq!(by_id(&replies, 2)["result"]["isError"], true);
+}
+
+#[test]
+fn a_missing_hermes_db_fails_every_tool_and_names_the_source() {
+    let lines = [
+        call(1, "health", json!({})),
+        call(2, "list_sessions", json!({})),
+        call(3, "get_session", json!({"id": "7f3a"})),
+        call(4, "recent_errors", json!({})),
+    ];
+    let (replies, _) = session_with(&["--mcp", "--hermes", "/nonexistent/missing.db"], &lines);
+    for id in 1..=4 {
+        let r = by_id(&replies, id);
+        assert_eq!(r["result"]["isError"], true, "{r}");
+        let text = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("hermes source: no Hermes db at /nonexistent/missing.db"), "{text}");
+        assert!(!text.contains('\n'), "one line: {text}");
+    }
+}
+
+#[test]
+fn each_tool_refuses_one_unknown_argument_by_name() {
+    let cases = [
+        ("list_sessions", json!({"limt": 5}), "limt"),
+        ("get_session", json!({"id": "7f3a", "bogus": 1}), "bogus"),
+        ("health", json!({"bogus": 1}), "bogus"),
+        ("recent_errors", json!({"hours": 2, "bogus": 1}), "bogus"),
+    ];
+    for (i, (name, args, bad)) in cases.into_iter().enumerate() {
+        let (replies, _) = session(&[call(i as u64, name, args)]);
+        let r = by_id(&replies, i as u64);
+        assert_eq!(r["result"]["isError"], true, "{name}: {r}");
+        assert_eq!(r["result"]["content"][0]["text"], format!("unknown argument: {bad}"), "{name}");
+    }
 }

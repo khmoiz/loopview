@@ -151,6 +151,8 @@ Start the server with `loopview --mcp --claude-code` (or `--codex`, or `--demo`)
 | `health` | none | Count per health state, and the ids of looping and stalled sessions. |
 | `recent_errors` | `hours` (default 2), `limit` | Sessions with a tool error and a record in the window. |
 
+An unknown argument name is a tool error that names it (`unknown argument: limt`). A `--hermes` db that cannot be read fails every tool with `isError: true` and one line `hermes source: <reason>`.
+
 Real reply to `health` on `--demo`:
 
 ```

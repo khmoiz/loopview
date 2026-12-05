@@ -209,7 +209,7 @@ fn tools() -> Value {
 }
 
 /// Dispatches tools/call. Unknown tool name is a protocol error (-32602). A bad argument or a failed lookup is a
-/// tool result with `isError: true`.
+/// tool result with `isError: true`. An unreadable source fails every tool, so no answer looks like all healthy.
 fn tools_call(
     params: &Value,
     load: &mut impl FnMut() -> Loaded,
@@ -219,11 +219,21 @@ fn tools_call(
         .get("name")
         .and_then(Value::as_str)
         .ok_or((INVALID_PARAMS, "tools/call needs a tool name".to_string()))?;
+    let schema = tools().as_array().and_then(|ts| ts.iter().find(|t| t["name"] == name)).cloned();
+    let Some(schema) = schema else {
+        return Err((INVALID_PARAMS, format!("Unknown tool: {name}")));
+    };
     let empty = json!({});
     let args = params.get("arguments").unwrap_or(&empty);
+    if let Some(message) = unknown_args(args, &schema["inputSchema"]["properties"]) {
+        return Ok(tool_result(&json!(message), true));
+    }
+    let (sessions, ids, rates, unreadable) = load();
+    if !unreadable.is_empty() {
+        return Ok(tool_result(&json!(unreadable.join("\n")), true));
+    }
     let outcome = match name {
         "list_sessions" => {
-            let (sessions, ids, rates) = load();
             let at = now();
             list_sessions(args, &sessions, &ids).map(|mut v| {
                 v["rate_limits"] = crate::plain::rates_json(&rates, at);
@@ -231,21 +241,21 @@ fn tools_call(
                 v
             })
         }
-        "get_session" => {
-            let (sessions, ids, _) = load();
-            get_session(args, &sessions, &ids)
-        }
-        "health" => Ok(health(&load().0)),
-        "recent_errors" => {
-            let (sessions, ids, _) = load();
-            recent_errors(args, &sessions, now(), &ids)
-        }
-        _ => return Err((INVALID_PARAMS, format!("Unknown tool: {name}"))),
+        "get_session" => get_session(args, &sessions, &ids),
+        "health" => Ok(health(&sessions)),
+        _ => recent_errors(args, &sessions, now(), &ids),
     };
     Ok(match outcome {
         Ok(value) => tool_result(&value, false),
         Err(message) => tool_result(&json!(message), true),
     })
+}
+
+/// The argument names the tool's schema does not list, as one message. A typo such as `limt` would otherwise be ignored.
+fn unknown_args(args: &Value, props: &Value) -> Option<String> {
+    let unknown: Vec<&str> =
+        args.as_object()?.keys().filter(|k| props.get(k.as_str()).is_none()).map(String::as_str).collect();
+    (!unknown.is_empty()).then(|| format!("unknown argument: {}", unknown.join(", ")))
 }
 
 /// The MCP tool result: one text item holding the JSON. `text` is a string, so the client parses it.
@@ -275,9 +285,9 @@ fn newest_first(mut sessions: Vec<&Session>) -> Vec<&Session> {
     sessions
 }
 
-/// What one tools/call reads: the sessions, the card ids of the loaded board data (for each session's `card`), and
-/// the newest rate-limit snapshot per source.
-pub type Loaded = (Vec<Session>, Vec<String>, BTreeMap<String, crate::ratelimit::RateLimits>);
+/// What one tools/call reads: the sessions, the card ids of the loaded board data (for each session's `card`), the
+/// newest rate-limit snapshot per source, and one message per named source that could not be read.
+pub type Loaded = (Vec<Session>, Vec<String>, BTreeMap<String, crate::ratelimit::RateLimits>, Vec<String>);
 
 /// `total` = matches, `returned` = rows in the reply, `sessions` = the newest rows.
 fn bounded_reply(matches: Vec<&Session>, limit: usize, requests: bool, ids: &[String]) -> Value {
@@ -367,7 +377,8 @@ mod tests {
     fn run(line: &str, sessions: Vec<Session>) -> Value {
         let mut input = std::io::Cursor::new(format!("{line}\n").into_bytes());
         let mut out = Vec::new();
-        serve(&mut input, &mut out, || (sessions.clone(), Vec::new(), BTreeMap::new()), || 1_000_000).unwrap();
+        serve(&mut input, &mut out, || (sessions.clone(), Vec::new(), BTreeMap::new(), Vec::new()), || 1_000_000)
+            .unwrap();
         serde_json::from_slice(out.split(|b| *b == b'\n').next().unwrap()).unwrap()
     }
 
