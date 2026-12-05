@@ -15,12 +15,13 @@ use crate::procs::{RECENT_SECS, STALLED_SECS};
 use crate::ratelimit::{window_kind, RateLimits, Window};
 
 /// Every event name the schema allows.
-pub const EVENTS: [&str; 7] = [
+pub const EVENTS: [&str; 8] = [
     "session_started",
     "health_changed",
     "session_gone",
     "looping",
     "limit_stopped",
+    "blocked",
     "rate_limit_reached",
     "usage_threshold",
 ];
@@ -159,18 +160,31 @@ fn limit_event(
     e
 }
 
+/// A `blocked` event: the session's auto mode denied a tool call. `reason` is the kind `permission_denied`, never the text.
+fn blocked_event(time: i64, id: &str, src: Source, from: Option<&str>) -> Value {
+    let mut e = event(time, "blocked", id, src, from, Some("blocked"));
+    e["reason"] = json!("permission_denied");
+    e
+}
+
 /// The events that turn `old` into `new`. A new id is `session_started`. A health change to `gone`, or an id
 /// whose file is gone, is `session_gone`. A health change to `looping` is `looping`. A health change to
-/// `limit_stopped` is `limit_stopped` (once per stop: the health must leave it first). Any other is `health_changed`.
+/// `limit_stopped` is `limit_stopped` (once per stop: the health must leave it first). A health change to `blocked`
+/// is `blocked`, the same way. Any other is `health_changed`.
 pub fn diff(old: &State, new: &State, time: i64) -> Vec<Value> {
     let mut out = Vec::new();
     for (id, (src, to, reason, until)) in new {
         match old.get(id) {
             None if *to == Some("limit_stopped") => out.push(limit_event(time, id, *src, None, *reason, *until)),
+            None if *to == Some("blocked") => out.push(blocked_event(time, id, *src, None)),
             None => out.push(event(time, "session_started", id, *src, None, *to)),
             Some((_, from, _, _)) if from != to => {
                 if *to == Some("limit_stopped") {
                     out.push(limit_event(time, id, *src, *from, *reason, *until));
+                    continue;
+                }
+                if *to == Some("blocked") {
+                    out.push(blocked_event(time, id, *src, *from));
                     continue;
                 }
                 let name = match *to {

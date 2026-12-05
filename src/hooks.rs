@@ -393,9 +393,12 @@ pub fn apply(sessions: &mut [Session], events: &HashMap<String, Vec<Event>>) {
             (Some("alive" | "stalled"), "Notification") if last.kind.as_deref() == Some("permission_prompt") => {
                 Some("waiting")
             }
+            // A denied tool call (auto mode). Only a live or stalled session: looping and limit_stopped win over it.
+            (Some("alive" | "stalled"), "PermissionDenied") => Some("blocked"),
             (Some(h), "SessionEnd") if h != "looping" && h != "limit_stopped" => Some("gone"),
             (h, _) => h,
         };
+        s.blocked_reason = (s.health == Some("blocked")).then_some("permission_denied");
     }
 }
 
