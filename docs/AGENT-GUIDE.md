@@ -114,10 +114,11 @@ Fields of `usage_threshold`:
 `disk_low` fires when free space on the disk falls below the threshold. The disk holds the first watched folder: the first `--claude-code` or `--codex` folder, or the folder of the `--hermes` db when no folder is given. loopview reads free space with `df -Pk`. It adds no dependency. Windows gives no reading, so `disk_low` never fires there.
 
 - Threshold: `LOOPVIEW_DISK_LOW_GB`, a whole number of GB (2^30 bytes). Unset, zero or not a number: 10 GB. The config file `~/.config/loopview/actions.toml` is for actions only, so it has no disk setting.
-- Triggers: no timer. The disk is read on each watch read. A hook line (`WorktreeCreate`, `WorktreeRemove`, `SessionStart` and the others) is written to the sink folder, which the watch watches, so it wakes a read and reaches this check. `--hook` itself does not read the disk.
+- Triggers: no timer. The disk is read at most once each 60 seconds, and only when a watch read happens. A hook line (`WorktreeCreate`, `WorktreeRemove`, `SessionStart` and the others) is written to the sink folder, which the watch watches, so it wakes a read and reaches this check. `--hook` itself does not read the disk.
 - Once per downward crossing. After a fire, the event is armed again only when free space is at least 1 GB above the threshold. A dip inside that 1 GB band gives no second line.
-- The first reading only sets the state: a disk already below the threshold at start gives no line.
-- Fields: `free_bytes` and `threshold_bytes` are set. `session`, `source`, `from` and `to` are null. No path is printed.
+- A disk already below the threshold at start gives no event. It gives one only after free space rises to the threshold plus 1 GB and then drops below the threshold again.
+- Fields: `session` is null. `source` is the watched source, the same value other events use for it (`claude` or `codex`). `from` and `to` are null. `free_bytes` and `threshold_bytes` are set. No path is printed.
+- A watch on `--hermes` only names the source `hermes`. The events schema does not list `hermes` yet, so a schema check fails for that line.
 
 Agent hooks feed the events file that `--watch` reads. loopview never edits your agent config. See [Agent hooks](../README.md#agent-hooks-opt-in) for the hook names.
 

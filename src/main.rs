@@ -534,6 +534,14 @@ fn watch(cli: &Cli) -> ExitCode {
         eprintln!("loopview: --watch needs --claude-code, --codex or --hermes");
         return ExitCode::from(2);
     }
+    // Source of the first watched folder, the same order as `sources` (Claude, then Codex, then Hermes db). The disk_low event names it.
+    let disk_src = if claude_dir.is_some() {
+        claude::Source::Claude
+    } else if codex_dir.is_some() {
+        claude::Source::Codex
+    } else {
+        claude::Source::Hermes
+    };
     // Parse state per file lives as long as the watch: a change reads only the new bytes.
     let (mut claude_cache, mut codex_cache) = (claude::Cache::default(), codex::Cache::default());
     // The last Hermes read that worked. A read that fails (a locked db) keeps these, so a lock never ends sessions.
@@ -584,6 +592,7 @@ fn watch(cli: &Cli) -> ExitCode {
         .or_else(|| watch_db.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf())));
     let disk = watch::Disk {
         threshold: disk::threshold_bytes(std::env::var(disk::ENV_DISK_LOW_GB).ok().as_deref()),
+        source: disk_src,
         free: move || disk_path.as_deref().and_then(disk::free_bytes),
     };
     // The hook sink folder too: a SessionEnd line gives `session_gone` at once. Made here, so the first hook line

@@ -262,7 +262,6 @@ schema/events session
 schema/events source
 schema/events source=claude
 schema/events source=codex
-schema/events source=null
 schema/events threshold
 schema/events threshold_bytes
 schema/events time
