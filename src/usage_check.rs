@@ -17,6 +17,9 @@ use crate::ratelimit::{self, RateLimits, Window};
 /// A session counts as within when its total differs from `tokens_used` by at most this share of `tokens_used`.
 const TOL: f64 = 0.01;
 
+/// A session whose last record is this recent (seconds) counts as live: Codex may not have written its total yet.
+const LIVE_SECS: i64 = 600;
+
 /// Printed for Hermes: its usage comes from the same state.db that loopview reads, so it is no second count.
 pub const HERMES_LINE: &str = "hermes: same source, not independent";
 /// Printed for Claude Code: no second count of its tokens exists on disk.
@@ -42,6 +45,8 @@ pub struct Parity {
     pub db_sum: u64,
     /// Sessions with no row in the Codex db. Not compared.
     pub missing: u64,
+    /// Live sessions (last record under 10 minutes old) whose total is not in the db yet. Not compared, not a miss.
+    pub live_unwritten: u64,
 }
 
 #[derive(Deserialize)]
@@ -83,13 +88,18 @@ pub fn echo(shown: &BTreeMap<&str, RateLimits>, expected: &BTreeMap<&str, RateLi
     out
 }
 
-/// Parse accuracy: `sessions` are (loopview total, id) pairs; `db` maps id to `tokens_used`.
-pub fn parity(sessions: &[(String, u64)], db: &HashMap<String, i64>) -> Parity {
+/// Parse accuracy: `sessions` are (loopview total, id, live) and `db` maps id to `tokens_used`. A live session
+/// whose total is not in the db yet (no row, or a different total) is `live_unwritten`: Codex has not written it.
+pub fn parity(sessions: &[(String, u64, bool)], db: &HashMap<String, i64>) -> Parity {
     let mut out = Parity::default();
-    for (id, lv) in sessions {
+    for (id, lv, live) in sessions {
         match db.get(id) {
             Some(&d) if d > 0 => {
                 let d = d as u64;
+                if *live && lv.abs_diff(d) as f64 > TOL * d as f64 {
+                    out.live_unwritten += 1;
+                    continue;
+                }
                 out.compared += 1;
                 out.loopview_sum += lv;
                 out.db_sum += d;
@@ -98,6 +108,7 @@ pub fn parity(sessions: &[(String, u64)], db: &HashMap<String, i64>) -> Parity {
                 }
             }
             Some(_) => {}
+            None if *live => out.live_unwritten += 1,
             None => out.missing += 1,
         }
     }
@@ -231,26 +242,33 @@ pub fn echo_line(e: &Echo) -> String {
     )
 }
 
-/// The Codex lines: share within 1% of `tokens_used` (target 99%), the token ratio (target 1.000 within 1%), and
-/// the sessions with no db row.
+/// The Codex lines. Same source: `tokens_used` is Codex's running total, which loopview also reads, so these lines
+/// show that loopview reads that total. They are not an accuracy figure. Plus the sessions with no db row and the live
+/// sessions Codex has not written yet.
 pub fn parity_lines(p: &Parity) -> Vec<String> {
-    let share = (p.compared > 0).then_some(p.within * 100 >= p.compared * 99);
     let ratio = (p.db_sum > 0).then(|| p.loopview_sum as f64 / p.db_sum as f64);
     vec![
         format!(
-            "codex parse: {}/{} sessions within 1% of Codex tokens_used ({}), target 99%: {}, independent",
+            "codex parse: {}/{} sessions within 1% of Codex tokens_used ({}), same source, not independent",
             p.within,
             p.compared,
-            percent(p.within, p.compared),
-            verdict(share)
+            percent(p.within, p.compared)
         ),
         format!(
-            "codex token ratio (loopview / tokens_used): {}, target 1.000 within 1%: {}, independent",
-            ratio.map_or("no data".to_string(), |r| format!("{r:.3}")),
-            verdict(ratio.map(|r| (r - 1.0).abs() <= 0.01))
+            "codex token ratio (loopview / tokens_used): {}, same source, not independent",
+            ratio.map_or("no data".to_string(), |r| format!("{r:.3}"))
         ),
         format!("codex sessions with no db row: {}", p.missing),
+        format!("codex sessions live, db not written yet: {} (not counted)", p.live_unwritten),
     ]
+}
+
+/// The per-response sums over all Codex sessions, as a share of their running totals. A report: no target, never a
+/// failure. It is independent of the running total: the per-request records alone.
+pub fn records_line(records: u64, total: u64) -> String {
+    let share =
+        if total == 0 { "no data".to_string() } else { format!("{:.1}%", records as f64 * 100.0 / total as f64) };
+    format!("codex per-response sum: {share} of the running total (per-request rows explain this share; compaction removes the rest)")
 }
 
 /// `--check --usage`: prints the numbers and returns the exit code (1 only on a parse error).
@@ -284,11 +302,21 @@ pub fn run(now: i64) -> ExitCode {
                 code = ExitCode::FAILURE;
             }
             Ok(map) => {
-                let sessions: Vec<(String, u64)> =
-                    ingest.sessions.iter().map(|s| (s.id.clone(), s.tokens_in + s.tokens_out)).collect();
+                let sessions: Vec<(String, u64, bool)> = ingest
+                    .sessions
+                    .iter()
+                    .map(|s| {
+                        let live = s.last_record.is_some_and(|t| now - t < LIVE_SECS);
+                        (s.id.clone(), s.tokens_in + s.tokens_out, live)
+                    })
+                    .collect();
                 for line in parity_lines(&parity(&sessions, &map)) {
                     println!("{line}");
                 }
+                let records: u64 =
+                    ingest.sessions.iter().map(|s| s.requests.iter().map(|r| r.prompt + r.output).sum::<u64>()).sum();
+                let total: u64 = ingest.sessions.iter().map(|s| s.tokens_in + s.tokens_out).sum();
+                println!("{}", records_line(records, total));
                 println!("{TOKENS_USED_DEF}");
             }
         },
@@ -344,14 +372,37 @@ mod tests {
         let db: HashMap<String, i64> =
             [("a", 1_000), ("b", 1_000), ("c", 0)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
         let sessions = vec![
-            ("a".to_string(), 1_005), // 0.5 % off: within
-            ("b".to_string(), 1_020), // 2 % off: outside
-            ("c".to_string(), 7),     // db zero: not compared
-            ("d".to_string(), 7),     // no db row
+            ("a".to_string(), 1_005, false), // 0.5 % off: within
+            ("b".to_string(), 1_020, false), // 2 % off: outside
+            ("c".to_string(), 7, false),     // db zero: not compared
+            ("d".to_string(), 7, false),     // no db row
         ];
         let p = parity(&sessions, &db);
-        assert_eq!(p, Parity { compared: 2, within: 1, loopview_sum: 2_025, db_sum: 2_000, missing: 1 });
+        assert_eq!(
+            p,
+            Parity { compared: 2, within: 1, loopview_sum: 2_025, db_sum: 2_000, missing: 1, live_unwritten: 0 }
+        );
         assert_eq!(percent(p.within, p.compared), "50.0%");
+    }
+
+    /// A live session that Codex has not written to its db yet is named, not counted as a miss. A live session that
+    /// matches is compared like any other.
+    #[test]
+    fn live_session_not_yet_in_the_db_is_named_not_a_miss() {
+        let db: HashMap<String, i64> =
+            [("a", 1_000), ("b", 1_000)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        let sessions = vec![
+            ("a".to_string(), 400, true),   // live, db behind: not written yet
+            ("b".to_string(), 1_000, true), // live, matches: compared
+            ("c".to_string(), 90, true),    // live, no db row yet
+            ("d".to_string(), 90, false),   // ended, no db row: missing
+        ];
+        let p = parity(&sessions, &db);
+        assert_eq!(
+            p,
+            Parity { compared: 1, within: 1, loopview_sum: 1_000, db_sum: 1_000, missing: 1, live_unwritten: 2 }
+        );
+        assert!(parity_lines(&p).iter().any(|l| l == "codex sessions live, db not written yet: 2 (not counted)"));
     }
 
     #[test]
@@ -389,11 +440,13 @@ mod tests {
         assert!(echo_line(&e).contains("target 100%: on target, same source, not independent"));
         assert!(echo_line(&Echo { matched: 1, total: 2 }).contains("target 100%: below target"));
         assert!(echo_line(&Echo::default()).contains("target 100%: no data"));
-        let p = Parity { compared: 100, within: 88, loopview_sum: 1005, db_sum: 1000, missing: 0 };
+        let p = Parity { compared: 100, within: 88, loopview_sum: 1005, db_sum: 1000, missing: 0, live_unwritten: 0 };
         let lines = parity_lines(&p);
-        assert!(lines[0].contains("within 1% of Codex tokens_used (88.0%), target 99%: below target, independent"));
-        assert!(lines[1].contains("1.005, target 1.000 within 1%: on target, independent"));
-        assert!(parity_lines(&Parity::default())[0].ends_with("target 99%: no data, independent"));
+        assert!(lines[0].contains("within 1% of Codex tokens_used (88.0%), same source, not independent"));
+        assert!(lines[1].contains("1.005, same source, not independent"));
+        assert!(!lines.iter().any(|l| l.contains("target 99%") || l.contains("on target")));
+        assert_eq!(records_line(900, 1000), "codex per-response sum: 90.0% of the running total (per-request rows explain this share; compaction removes the rest)");
+        assert_eq!(records_line(0, 0), "codex per-response sum: no data of the running total (per-request rows explain this share; compaction removes the rest)");
     }
 
     #[test]

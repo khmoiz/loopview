@@ -98,3 +98,46 @@ fn codex_cached_input_is_inside_input_and_a_repeated_response_counts_once() {
     assert_eq!(s.tokens_out, 50 + 30);
     assert_eq!(s.peak_prompt_tokens, 1500);
 }
+
+/// Codex's own running total (`info.total_token_usage`, last record) is the thread total. The per-response
+/// records alone miss the history before a compaction.
+#[test]
+fn codex_compacted_history_counts_the_running_total() {
+    let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_compacted")));
+    let s = session(&i.sessions, "cmp-0001");
+    // Records sum to 200 + 20. The running total is 5400 input (4200 cached) and 540 output.
+    assert_eq!((s.tokens_in, s.tokens_out), (5400, 540));
+    assert_eq!(kinds(s), (Some(1200), Some(4200), None, Some(540)));
+    assert_eq!(input_sum(s), s.tokens_in);
+}
+
+/// A subagent's first response is in its first running total, so the total includes every response.
+#[test]
+fn subagent_total_includes_every_response() {
+    let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_subagent")));
+    let s = session(&i.sessions, "sub-0001");
+    // Responses: 300 + 30, then 1000 + 50 (500 cached). The running total is 1300 input (500 cached) and 80 output.
+    assert_eq!((s.tokens_in, s.tokens_out), (1300, 80));
+    assert_eq!(kinds(s), (Some(800), Some(500), None, Some(80)));
+    assert_eq!(input_sum(s), s.tokens_in);
+}
+
+/// A response recorded at a compaction, with no running total after it, is not in Codex's total. The total wins.
+#[test]
+fn response_at_a_compaction_is_outside_the_running_total() {
+    let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_compaction_response")));
+    let s = session(&i.sessions, "cr-0001");
+    // Responses sum to 850 (800 input, 50 output). The running total is 300 input and 30 output.
+    assert_eq!((s.tokens_in, s.tokens_out), (300, 30));
+    assert_eq!(input_sum(s), s.tokens_in);
+}
+
+/// A response after the newest running total adds on top: Codex has not written its total yet (live session).
+#[test]
+fn response_after_the_last_total_adds_on_top() {
+    let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_live_tail")));
+    let s = session(&i.sessions, "live-0001");
+    // Total 100 input and 10 output, then a response of 50 input and 5 output with no total after it.
+    assert_eq!((s.tokens_in, s.tokens_out), (150, 15));
+    assert_eq!(input_sum(s), s.tokens_in);
+}
