@@ -2,6 +2,11 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
+## Unreleased (v0.13.0)
+
+- Added: `--hermes [DB]` reads Hermes sessions read only through sqlite3. `source` gains `hermes` and sessions gain `provider`. Additive, schema_version stays 1. Issue #222.
+- Added: each rate-limit window has `provider`, `tool` and `window_kind` (`5h`, `weekly` or null) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Issue #217.
+
 ## v0.12.0
 
 - Fixed: the sweep of page, key and flag bugs. Issue #197, PR #204.

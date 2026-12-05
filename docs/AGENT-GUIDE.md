@@ -51,9 +51,23 @@ $ loopview --json --claude-code tests/fixtures/claude_code | python3 -c 'import 
 ['rate_limits', 'schema_version', 'sessions'] 1 4
 ```
 
-Each session object has these keys: `id`, `source`, `model`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `health`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time` and `requests`. Unknown values are `null`, never missing. The output holds counts and tool names only. It never holds prompt or output text.
+Each session object has these keys: `id`, `source`, `model`, `provider`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `health`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time` and `requests`. Unknown values are `null`, never missing. The output holds counts and tool names only. It never holds prompt or output text.
+
+Hermes sessions (`--hermes`) have `source` `hermes`. Each subagent keeps its own row and tokens. Its parent does not add them, and `parent_id` names the parent. Count each row once when you total tokens per `provider`.
+
+`provider` comes from Hermes's own record of the billing provider. When that is blank, a fixed table of model prefixes gives it: `claude-` is anthropic, `gpt-` and `codex` are openai. Any other model keeps `provider` null. Treat null as "unknown provider", never as a guess.
+
+Limits: Hermes is read with the `sqlite3` command, read-only, so `sqlite3` must be on PATH. `--hermes` works with `--json`, `--plain` and the TUI. `--watch` and `--mcp` do not read Hermes yet (#243).
 
 `health` is one of `looping`, `waiting`, `alive`, `stalled`, `gone`, `no data`, or `null`. `looping` wins over the other states.
+
+Each window in `rate_limits` (`primary` and `secondary`) has three fields that say which window it is:
+
+- `provider`: the LLM provider, `anthropic` or `openai`.
+- `tool`: the agent tool, `claude-code` or `codex`.
+- `window_kind`: `5h` for a 300 minute window, `weekly` for a 10080 minute window, `null` for any other length.
+
+Read `window_kind` from these fields, not from `primary` or `secondary`. The same three fields appear in the MCP `list_sessions` reply.
 
 ### Session filter
 

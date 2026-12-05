@@ -126,6 +126,28 @@ fn json_shows_claude_limits_from_the_snapshot() {
     assert_eq!(c["secondary"]["window_minutes"], 10080);
 }
 
+/// Each Claude window names its provider and tool, and its kind comes from its length.
+#[test]
+fn json_claude_windows_carry_provider_tool_and_window_kind() {
+    let d = dir("kind");
+    let events = d.join("events.jsonl");
+    statusline(&events, SNAPSHOT, None);
+    let out = Command::new(BIN)
+        .args(["--json", "--claude-code"])
+        .arg(d.join("cc"))
+        .env("LOOPVIEW_EVENTS", &events)
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let c = &v["rate_limits"]["claude"];
+    assert_eq!(c["primary"]["provider"], "anthropic");
+    assert_eq!(c["primary"]["tool"], "claude-code");
+    assert_eq!(c["primary"]["window_kind"], "5h");
+    assert_eq!(c["secondary"]["provider"], "anthropic");
+    assert_eq!(c["secondary"]["tool"], "claude-code");
+    assert_eq!(c["secondary"]["window_kind"], "weekly");
+}
+
 #[test]
 fn wrapped_command_past_the_timeout_gives_our_own_line() {
     // The wrapper's output is discarded only when it times out. A wrapper that waits instead prints "late".

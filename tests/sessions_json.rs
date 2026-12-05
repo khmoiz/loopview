@@ -222,3 +222,16 @@ fn codex_fixture_gives_both_windows_and_claude_is_null() {
     assert_eq!(c["secondary"]["resets_at"], serde_json::json!(1_894_190_400));
     assert!(doc["rate_limits"]["claude"].is_null());
 }
+
+/// Each Codex window names its provider and tool. Its kind comes from its length: 300 is `5h`, 10080 is `weekly`.
+#[test]
+fn codex_windows_carry_provider_tool_and_window_kind() {
+    let doc = json_out(&["--json", "--codex", "tests/fixtures/codex_limits"]);
+    let c = &doc["rate_limits"]["codex"];
+    assert_eq!(c["primary"]["provider"], "openai");
+    assert_eq!(c["primary"]["tool"], "codex");
+    assert_eq!(c["primary"]["window_kind"], "5h");
+    assert_eq!(c["secondary"]["provider"], "openai");
+    assert_eq!(c["secondary"]["tool"], "codex");
+    assert_eq!(c["secondary"]["window_kind"], "weekly");
+}

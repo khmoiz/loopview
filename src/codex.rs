@@ -110,7 +110,9 @@ impl Cache {
             }
         }
         if let Some(r) = newest {
-            out.rate_limits.insert(SOURCE.to_string(), r.clone());
+            let mut r = r.clone();
+            ratelimit::tag(&mut r, "openai", "codex");
+            out.rate_limits.insert(SOURCE.to_string(), r);
         }
         out.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
         out
