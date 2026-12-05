@@ -51,7 +51,7 @@ $ loopview --json --claude-code tests/fixtures/claude_code | python3 -c 'import 
 ['rate_limits', 'schema_version', 'sessions'] 1 4
 ```
 
-Each session object has these keys: `id`, `source`, `model`, `provider`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `health`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time` and `requests`. Unknown values are `null`, never missing. The output holds counts and tool names only. It never holds prompt or output text.
+Each session object has these keys: `id`, `source`, `model`, `provider`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `input_tokens`, `cache_read_tokens`, `cache_write_tokens`, `output_tokens`, `health`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time` and `requests`. Unknown values are `null`, never missing. The four token fields are the session's totals: `input_tokens` is fresh input, `cache_read_tokens` and `cache_write_tokens` are the cache kinds, and `output_tokens` is output. `null` means the source does not report that kind (Codex never reports `cache_write_tokens`). `null` is not 0. The output holds counts and tool names only. It never holds prompt or output text.
 
 Hermes sessions (`--hermes`) have `source` `hermes`. Each subagent keeps its own row and tokens. Its parent does not add them, and `parent_id` names the parent. Count each row once when you total tokens per `provider`.
 
