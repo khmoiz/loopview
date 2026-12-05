@@ -41,8 +41,17 @@ fn start(d: &Path) -> (Child, mpsc::Receiver<String>) {
             }
         }
     });
-    // Give the watch time to start before the first change.
-    sleep(Duration::from_millis(1000));
+    // The watch arms its folder watch a moment after start, and a change before that is never reported.
+    // Add probe sessions until one event line comes, then drop that line so callers see only their own events.
+    let mut n = 0;
+    loop {
+        add(d, &format!("probe{n}"));
+        n += 1;
+        if rx.recv_timeout(Duration::from_millis(500)).is_ok() {
+            break;
+        }
+        assert!(n < 60, "the watch gave no event for 60 probe sessions: it did not start");
+    }
     (child, rx)
 }
 
