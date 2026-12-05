@@ -86,7 +86,21 @@ $ loopview --json --claude-code tests/fixtures/claude_code --session d0000001 | 
 
 `--watch` keeps the process open. It reads a baseline first, then prints one line for each change. It prints no line at start.
 
-Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping` and `rate_limit_reached`. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
+Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping`, `rate_limit_reached` and `usage_threshold`. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
+
+`usage_threshold` fires when a rate-limit window's used percent crosses 80 or 95 upward. It fires once per threshold per window. It fires again only after the window resets, when its reset time changes, or when the percent falls below the threshold. A stale window never fires. Two thresholds crossed in one step give two lines, lower first.
+
+Fields of `usage_threshold`:
+
+- `session`: the newest session of that source.
+- `source`: `claude` or `codex`.
+- `provider`: `anthropic` or `openai`.
+- `tool`: `claude-code` or `codex`.
+- `window_kind`: `5h` or `weekly`. Null for another window length.
+- `threshold`: 80 or 95.
+- `percent`: the used percent. It may be over 100.
+
+`from` and `to` are null. The other events have the five new fields as null. loopview gives no account id, so a line cannot name an account.
 
 Agent hooks feed the events file that `--watch` reads. loopview never edits your agent config. See [Agent hooks](../README.md#agent-hooks-opt-in) for the hook names.
 

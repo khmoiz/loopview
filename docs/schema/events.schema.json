@@ -5,17 +5,22 @@
   "description": "One object per line (NDJSON). loopview writes a line only when a session changes. No line at start.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "time", "event", "session", "source", "from", "to"],
+  "required": ["schema_version", "time", "event", "session", "source", "from", "to", "provider", "tool", "window_kind", "threshold", "percent"],
   "properties": {
     "schema_version": { "const": 1 },
     "time": { "type": "integer", "description": "Unix time in seconds when loopview saw the change." },
     "event": {
-      "enum": ["session_started", "health_changed", "session_gone", "looping", "rate_limit_reached"],
-      "description": "session_started: a new session id. health_changed: health moved, not to gone. session_gone: health moved to gone, or the transcript file is gone (to is null). looping: health moved to looping (one tool keeps failing). rate_limit_reached: a source's newest limit snapshot now names a reached limit; session is the newest session of that source, from is null, to is the limit type. It fires again only after the limit clears or its type changes."
+      "enum": ["session_started", "health_changed", "session_gone", "looping", "rate_limit_reached", "usage_threshold"],
+      "description": "session_started: a new session id. health_changed: health moved, not to gone. session_gone: health moved to gone, or the transcript file is gone (to is null). looping: health moved to looping (one tool keeps failing). rate_limit_reached: a source's newest limit snapshot now names a reached limit; session is the newest session of that source, from is null, to is the limit type. It fires again only after the limit clears or its type changes. usage_threshold: a rate-limit window's used percent crossed 80 or 95 upward; session is the newest session of that source, from and to are null, and provider, tool, window_kind, threshold and percent are set. It fires once per threshold per window, and again only after the window resets (its reset time changes) or the percent falls below the threshold. A stale window never fires."
     },
     "session": { "type": "string", "description": "Session id." },
     "source": { "enum": ["claude", "codex"] },
     "from": { "type": ["string", "null"], "description": "Health before the change (a sessions.schema.json health value, or a limit type). Null for a new session or no health (finished)." },
-    "to": { "type": ["string", "null"], "description": "Health after the change: looping, waiting, alive, stalled, gone or no data; a limit type for rate_limit_reached. Null when the file is gone or the session has no health (finished). waiting comes from the hook sink (loopview --hook). A SessionEnd hook line gives session_gone at once." }
+    "to": { "type": ["string", "null"], "description": "Health after the change: looping, waiting, alive, stalled, gone or no data; a limit type for rate_limit_reached. Null when the file is gone or the session has no health (finished). waiting comes from the hook sink (loopview --hook). A SessionEnd hook line gives session_gone at once." },
+    "provider": { "type": ["string", "null"], "description": "usage_threshold: LLM provider of the window (anthropic, openai). Null for other events, or when the window has no provider." },
+    "tool": { "type": ["string", "null"], "description": "usage_threshold: agent tool that reported the window (claude-code, codex). Null for other events." },
+    "window_kind": { "type": ["string", "null"], "description": "usage_threshold: window length, 5h or weekly. Null for other events, or for a window of another length." },
+    "threshold": { "type": ["integer", "null"], "description": "usage_threshold: the percent crossed, 80 or 95. Null for other events. shortcut: fixed thresholds, no rules config yet; upgrade to config when #236 lands." },
+    "percent": { "type": ["number", "null"], "description": "usage_threshold: the window's used percent at the crossing. May be over 100. Null for other events." }
   }
 }
