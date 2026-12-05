@@ -35,6 +35,8 @@ json rate_limits.{}
 json rate_limits.{}.plan_type
 json rate_limits.{}.primary
 json rate_limits.{}.primary.burn_percent_per_hour
+json rate_limits.{}.primary.exhausts_at
+json rate_limits.{}.primary.forecast_end_percent
 json rate_limits.{}.primary.observed_at
 json rate_limits.{}.primary.plan
 json rate_limits.{}.primary.provider
@@ -47,6 +49,8 @@ json rate_limits.{}.primary.window_minutes
 json rate_limits.{}.rate_limit_reached_type
 json rate_limits.{}.secondary
 json rate_limits.{}.secondary.burn_percent_per_hour
+json rate_limits.{}.secondary.exhausts_at
+json rate_limits.{}.secondary.forecast_end_percent
 json rate_limits.{}.secondary.observed_at
 json rate_limits.{}.secondary.plan
 json rate_limits.{}.secondary.provider
@@ -142,6 +146,8 @@ mcp/list_sessions rate_limits.{}
 mcp/list_sessions rate_limits.{}.plan_type
 mcp/list_sessions rate_limits.{}.primary
 mcp/list_sessions rate_limits.{}.primary.burn_percent_per_hour
+mcp/list_sessions rate_limits.{}.primary.exhausts_at
+mcp/list_sessions rate_limits.{}.primary.forecast_end_percent
 mcp/list_sessions rate_limits.{}.primary.observed_at
 mcp/list_sessions rate_limits.{}.primary.plan
 mcp/list_sessions rate_limits.{}.primary.provider
@@ -154,6 +160,8 @@ mcp/list_sessions rate_limits.{}.primary.window_minutes
 mcp/list_sessions rate_limits.{}.rate_limit_reached_type
 mcp/list_sessions rate_limits.{}.secondary
 mcp/list_sessions rate_limits.{}.secondary.burn_percent_per_hour
+mcp/list_sessions rate_limits.{}.secondary.exhausts_at
+mcp/list_sessions rate_limits.{}.secondary.forecast_end_percent
 mcp/list_sessions rate_limits.{}.secondary.observed_at
 mcp/list_sessions rate_limits.{}.secondary.plan
 mcp/list_sessions rate_limits.{}.secondary.provider
@@ -262,6 +270,8 @@ schema/sessions rate_limits.claude
 schema/sessions rate_limits.claude.plan_type
 schema/sessions rate_limits.claude.primary
 schema/sessions rate_limits.claude.primary.burn_percent_per_hour
+schema/sessions rate_limits.claude.primary.exhausts_at
+schema/sessions rate_limits.claude.primary.forecast_end_percent
 schema/sessions rate_limits.claude.primary.observed_at
 schema/sessions rate_limits.claude.primary.plan
 schema/sessions rate_limits.claude.primary.provider
@@ -277,6 +287,8 @@ schema/sessions rate_limits.claude.primary.window_minutes
 schema/sessions rate_limits.claude.rate_limit_reached_type
 schema/sessions rate_limits.claude.secondary
 schema/sessions rate_limits.claude.secondary.burn_percent_per_hour
+schema/sessions rate_limits.claude.secondary.exhausts_at
+schema/sessions rate_limits.claude.secondary.forecast_end_percent
 schema/sessions rate_limits.claude.secondary.observed_at
 schema/sessions rate_limits.claude.secondary.plan
 schema/sessions rate_limits.claude.secondary.provider
@@ -294,6 +306,8 @@ schema/sessions rate_limits.codex
 schema/sessions rate_limits.codex.plan_type
 schema/sessions rate_limits.codex.primary
 schema/sessions rate_limits.codex.primary.burn_percent_per_hour
+schema/sessions rate_limits.codex.primary.exhausts_at
+schema/sessions rate_limits.codex.primary.forecast_end_percent
 schema/sessions rate_limits.codex.primary.observed_at
 schema/sessions rate_limits.codex.primary.plan
 schema/sessions rate_limits.codex.primary.provider
@@ -309,6 +323,8 @@ schema/sessions rate_limits.codex.primary.window_minutes
 schema/sessions rate_limits.codex.rate_limit_reached_type
 schema/sessions rate_limits.codex.secondary
 schema/sessions rate_limits.codex.secondary.burn_percent_per_hour
+schema/sessions rate_limits.codex.secondary.exhausts_at
+schema/sessions rate_limits.codex.secondary.forecast_end_percent
 schema/sessions rate_limits.codex.secondary.observed_at
 schema/sessions rate_limits.codex.secondary.plan
 schema/sessions rate_limits.codex.secondary.provider

@@ -115,6 +115,7 @@ impl Cache {
         }
         if let Some(mut r) = newest {
             ratelimit::with_prior(&mut r, &history);
+            ratelimit::with_gate(&mut r, &history);
             ratelimit::tag(&mut r, "openai", "codex");
             out.rate_limits.insert(SOURCE.to_string(), r);
         }
