@@ -316,6 +316,22 @@ fn table_right(
     t: &Theme,
     right: &[usize],
 ) {
+    table_right_gap(f, area, header, rows, widths, selected, t, right, 1);
+}
+
+/// `table_right` with `gap` spaces between the columns.
+#[allow(clippy::too_many_arguments)]
+fn table_right_gap(
+    f: &mut Frame,
+    area: Rect,
+    header: &[&str],
+    rows: Vec<Row<'static>>,
+    widths: Vec<Constraint>,
+    selected: Option<usize>,
+    t: &Theme,
+    right: &[usize],
+    gap: usize,
+) {
     let head = Row::new(
         header
             .iter()
@@ -330,7 +346,11 @@ fn table_right(
             .collect::<Vec<_>>(),
     )
     .style(t.dim());
-    let tbl = Table::new(rows, widths).header(head).style(t.text()).row_highlight_style(t.selected());
+    let tbl = Table::new(rows, widths)
+        .column_spacing(gap as u16)
+        .header(head)
+        .style(t.text())
+        .row_highlight_style(t.selected());
     let mut state = TableState::default().with_selected(selected);
     f.render_stateful_widget(tbl, area, &mut state);
 }
@@ -424,6 +444,32 @@ fn clip(s: &str, max: usize) -> String {
     } else {
         format!("{}…", s.chars().take(max - 1).collect::<String>())
     }
+}
+
+/// The Top tools cell of a Sessions row, most used first: whole `name count` entries while they fit in `w` columns,
+/// with `…` after the last one shown. A later tool is dropped before an earlier one is cut. A name is cut (its
+/// count kept, no `…` after) only when the first tool alone, with its `…`, does not fit.
+fn top_tools(tools: &[(&String, &u64)], w: usize) -> String {
+    let Some(&(name, count)) = tools.first() else { return String::new() };
+    let entry = |n: &str, c: &u64| format!("{n} {c}");
+    let first = entry(name, count);
+    if first.chars().count() + usize::from(tools.len() > 1) > w {
+        let count = count.to_string();
+        let room = w.saturating_sub(count.len() + 1);
+        return if room == 0 { clip(&first, w) } else { format!("{} {count}", clip(name, room)) };
+    }
+    let mut shown = first;
+    for (i, (n, c)) in tools.iter().enumerate().skip(1) {
+        let e = entry(n, c);
+        let more = usize::from(i + 1 < tools.len());
+        if shown.chars().count() + 2 + e.chars().count() + more > w {
+            shown.push('…');
+            break;
+        }
+        shown += ", ";
+        shown += &e;
+    }
+    shown
 }
 
 /// Like `clip`, but a cut text ends after a whole word, so a reason never breaks mid-word. One long word is cut hard.
@@ -1667,24 +1713,31 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         return no_data(f, area, "No data. Run with --claude-code [DIR].", t);
     }
     // The headers name the columns, so the title shows only the active sort.
-    let body = section(f, area, &format!("Agent sessions (sort: {})", app.session_sort.label()), t);
+    // The title rule and the table stop one column short: the last screen column stays blank.
+    let body = section(f, right_margin(area), &format!("Agent sessions (sort: {})", app.session_sort.label()), t);
     // Session is 11 wide from 100 columns up, else 8: narrow screens keep the 15-wide Model column for Codex names.
-    let session_w: usize = if body.width >= 100 { 11 } else { 8 };
+    let session_w: usize = if area.width >= 100 { 11 } else { 8 };
     // Below 100 columns the Peak column is 7 wide and its header reads `Peak`: the Provider column takes the room.
-    let peak_w: usize = if body.width >= 100 { 11 } else { 7 };
+    let peak_w: usize = if area.width >= 100 { 11 } else { 7 };
     // The Branch column shows from 120 columns up. Its 20 columns and gap come out of the tools column.
-    let wide = body.width as usize >= BRANCH_MIN_WIDTH;
-    let branch_w = if wide { 21 } else { 0 };
-    // The Card column shows from 140 columns up (its 12 columns and gap come out of the tools column too).
-    let card_on = body.width as usize >= CARD_MIN_WIDTH;
-    let card_w = if card_on { 13 } else { 0 };
-    // The seven fixed columns (49 plus Session) and their seven gaps take the rest; the tools column gets what is left.
-    // The Ctx column (statusline context percent) shows with Branch: its 4 columns and gap come out of tools too.
-    let ctx_w = if wide { 5 } else { 0 };
-    // The Provider column (9 wide, after Model) always shows: its 9 columns and gap come out of the tools column too.
-    let tools_w = (body.width as usize)
-        .saturating_sub(23 + 15 + peak_w + PROVIDER_W + session_w + 8 + branch_w + card_w + ctx_w)
-        .max(8);
+    let wide = area.width as usize >= BRANCH_MIN_WIDTH;
+    let branch_w = if wide { 20 } else { 0 };
+    // The Card column shows from 140 columns up.
+    let card_on = area.width as usize >= CARD_MIN_WIDTH;
+    let card_w = if card_on { 12 } else { 0 };
+    // The Ctx column (statusline context percent) shows with Branch.
+    let ctx_w = if wide { 4 } else { 0 };
+    // Nine columns always (Session, Model, Provider, Turns, Tools, Errors, Peak, Health, Top tools), plus Branch and
+    // Ctx when wide and Card. The body is already one column narrower (right margin).
+    let cols = 9 + 2 * usize::from(wide) + usize::from(card_on);
+    let gaps = cols - 1;
+    let free = |gap: usize| {
+        (body.width as usize)
+            .saturating_sub(23 + 15 + peak_w + PROVIDER_W + session_w + branch_w + card_w + ctx_w + gaps * gap)
+    };
+    // Two spaces between columns where the Top tools column still fits its first entry; one space otherwise.
+    let gap = if free(2) >= TOP_TOOLS_FIRST_W { 2 } else { 1 };
+    let tools_w = free(gap).max(8);
     // Numeric columns align right: Turns, Tools, Errors, Peak prompt. The base indexes are the Standard layout; the
     // Branch and Card columns each move them one step right, and Provider moves Turns onward one more.
     let shift = usize::from(wide) + usize::from(card_on);
@@ -1705,18 +1758,14 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let last = !tree.rows[i + 1..].iter().take_while(|n| n.1).any(|n| n.0.parent_id == s.parent_id);
             let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-            let tools = tools
-                .iter()
-                .map(|(n, c)| format!("{} {c}", clip(n, tools_w.saturating_sub(c.to_string().len() + 2))))
-                .collect::<Vec<_>>();
-            let shown = whole_entries(&tools, tools_w);
+            let shown = top_tools(&tools, tools_w);
             let mut cells: Vec<String> =
                 vec![session_cell(s, child.then_some(last), tree.depth[i], &tree.counts, session_w)];
             if wide {
                 cells.push(clip(s.branch.as_deref().unwrap_or("-"), 20));
             }
             if card_on {
-                cells.push(crate::cardlink::card_of(s, &ids).map_or("-".to_string(), |c| clip(&c, card_w - 1)));
+                cells.push(crate::cardlink::card_of(s, &ids).map_or("-".to_string(), |c| clip(&c, card_w)));
             }
             cells.extend([
                 clip(short_claude(s.model.as_deref()), 15),
@@ -1758,7 +1807,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         names.push("Branch");
     }
     if card_on {
-        widths.push(Constraint::Length(card_w as u16 - 1));
+        widths.push(Constraint::Length(card_w as u16));
         names.push("Card");
     }
     widths.extend([
@@ -1777,8 +1826,11 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     widths.extend([Constraint::Length(7), Constraint::Min(8)]);
     names.extend(["Health", "Top tools"]);
-    table_right(f, body, &names, rows, widths, Some(app.selected()), t, right);
+    table_right_gap(f, body, &names, rows, widths, Some(app.selected()), t, right, gap);
 }
+
+/// Top tools needs this many columns for its first entry (`apply_patch 40`) and the `…` after it.
+const TOP_TOOLS_FIRST_W: usize = 15;
 
 /// Seconds after which a context percent is old: the screen marks it.
 pub const CTX_OLD_SECS: i64 = 10 * 60;
@@ -3863,6 +3915,25 @@ mod render_tests {
         assert!(wide.iter().any(|r| r.contains("Branch")), "Branch missing at 160 columns");
         assert!(wide.iter().any(|r| r.contains("feat/rate-headroom")), "demo branch missing");
         assert!(wide.iter().any(|r| r.contains("4e1c9a2")), "detached sha missing");
+    }
+
+    /// Top tools: at 120 columns the first tool is whole (demo Codex row: `apply_patch 40`). At 80 it does not fit the
+    /// 9 free columns, so the name is cut and its count kept, with no stray `…` after it. The last screen column is
+    /// blank on every row at both widths.
+    #[test]
+    fn sessions_top_tools_keep_the_first_name_whole_and_leave_a_right_margin() {
+        for cols in [80u16, 120] {
+            let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, cols, 34, false);
+            let row = rows.iter().find(|r| r.contains("c2e8d104")).expect("codex demo row");
+            if cols == 120 {
+                assert!(row.contains("apply_patch 40"), "120 columns: first tool cut or missing: {row:?}");
+            } else {
+                assert!(row.trim_end().ends_with("apply… 40"), "80 columns: cut shape wrong: {row:?}");
+            }
+            for r in &rows {
+                assert!(r.ends_with(' '), "{cols} columns: last column not blank: {r:?}");
+            }
+        }
     }
 
     #[test]
