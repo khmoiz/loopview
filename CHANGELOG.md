@@ -5,6 +5,7 @@ One line per change. Issue and PR numbers are in brackets.
 ## Unreleased (v0.13.0)
 
 - Added: `--watch --json` event `usage_threshold` when a rate-limit window's used percent crosses 80 or 95 upward. Once per threshold per window, again after the window resets. Fields `provider`, `tool`, `window_kind`, `threshold`, `percent` and `resets_at` (null on other events). A reset time within 60 s is one window. Additive, schema_version stays 1. Issue #220.
+- Added: `--check --usage` prints coverage per provider and window kind: tokens per percent (k), R^2 of the fit, the closed window count, and the share of the percent change that local tokens explain. Target 95%, goal 99%. Below 95% it names the likely gap. Fewer than 3 closed windows print `not enough windows`. Issue #249.
 - Fixed: a Codex session's token total is Codex's own running total (the last `token_count` total), not a sum of per-response records. It keeps history that compaction removes from the file, and adds responses after the newest total. Issue #252.
 - Added: `--check --usage` names live Codex sessions whose total Codex has not written yet, on their own line. Also `codex per-response sum`, a report with no target. Issue #252.
 
