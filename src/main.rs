@@ -446,7 +446,12 @@ fn join_statusline(cli: &Cli, sessions: &mut [loopview::claude::Session], rates:
 fn watch(cli: &Cli) -> ExitCode {
     let claude_dir = cli.claude_code.as_ref().map(|d| d.clone().unwrap_or_else(claude::default_dir));
     let codex_dir = cli.codex.as_ref().map(|d| d.clone().unwrap_or_else(codex::default_dir));
-    let hermes_db = cli.hermes.as_ref().map(|d| d.clone().unwrap_or_else(hermes::default_db));
+    // The real path, as the OS reports it in events. A relative or symlinked path matches no event otherwise.
+    // A missing db keeps its path, so the watch prints its one clear line.
+    let hermes_db = cli.hermes.as_ref().map(|d| {
+        let p = d.clone().unwrap_or_else(hermes::default_db);
+        std::fs::canonicalize(&p).unwrap_or(p)
+    });
     let sources: Vec<(&str, PathBuf)> = claude_dir
         .iter()
         .map(|d| ("Claude Code", d.clone()))
@@ -460,6 +465,8 @@ fn watch(cli: &Cli) -> ExitCode {
     let (mut claude_cache, mut codex_cache) = (claude::Cache::default(), codex::Cache::default());
     // The last Hermes read that worked. A read that fails (a locked db) keeps these, so a lock never ends sessions.
     let mut hermes_last: Vec<loopview::claude::Session> = Vec::new();
+    // Set while the db cannot be read: its warning prints once per ok-to-fail change, not on every write.
+    let mut hermes_failing = false;
     // A file append does not start or end a process: reuse one `ps` read for PS_TTL. A new session id gets a fresh read,
     // so its process is seen at once. Cost: a process that ends without a hook line shows up to PS_TTL late.
     const PS_TTL: Duration = Duration::from_secs(5);
@@ -475,8 +482,16 @@ fn watch(cli: &Cli) -> ExitCode {
         }
         if let Some(db) = &hermes_db {
             match hermes::read_db(db) {
-                Ok(i) => hermes_last = i.sessions,
-                Err(e) => eprintln!("loopview: {e}"),
+                Ok(i) => {
+                    hermes_last = i.sessions;
+                    hermes_failing = false;
+                }
+                Err(e) => {
+                    if !hermes_failing {
+                        eprintln!("loopview: {e}");
+                    }
+                    hermes_failing = true;
+                }
             }
             all.extend(hermes_last.iter().cloned());
         }

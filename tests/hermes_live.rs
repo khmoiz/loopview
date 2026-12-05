@@ -2,11 +2,11 @@
 //! copied from the real db; the rows are invented. Unix only: the tests drive the sqlite3 command, which the Windows
 //! runners do not ship.
 #![cfg(unix)]
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -51,50 +51,119 @@ impl Drop for Kill {
     }
 }
 
-#[test]
-fn a_new_row_gives_one_session_started_event() {
-    let (home, db) = build_db("watch", "");
-    let mut child = Kill(
+/// Starts `--watch --json --hermes DB` in `cwd`. Stdout and stderr go to one file, so their order is kept.
+fn start_watch(cwd: &Path, db_arg: &Path, out: &Path) -> Kill {
+    let f = std::fs::File::create(out).unwrap();
+    Kill(
         Command::new(BIN)
             .args(["--watch", "--json", "--hermes"])
-            .arg(&db)
-            .env("HOME", &home)
-            .env("XDG_STATE_HOME", &home)
-            .stdout(Stdio::piped())
+            .arg(db_arg)
+            .current_dir(cwd)
+            .env("HOME", cwd)
+            .env("XDG_STATE_HOME", cwd)
+            .stdout(f.try_clone().unwrap())
+            .stderr(f)
             .spawn()
             .unwrap(),
-    );
-    let out = child.0.stdout.take().unwrap();
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        for l in BufReader::new(out).lines().map_while(Result::ok) {
-            if tx.send(l).is_err() {
-                break;
-            }
+    )
+}
+
+/// The output file text once `found` holds, or None at `until`. Polls the file every 20 ms.
+fn wait_text(out: &Path, until: Instant, found: impl Fn(&str) -> bool) -> Option<String> {
+    loop {
+        let text = std::fs::read_to_string(out).unwrap_or_default();
+        if found(&text) {
+            return Some(text);
         }
-    });
-    // The watch takes its baseline read after it starts. A row written before that read is baseline, not news, so
-    // write a new row each second until one event arrives, under one deadline. Each row gets its own id.
+        if Instant::now() >= until {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn started_for(text: &str, prefix: &str) -> Option<Value> {
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v["event"] == "session_started" && v["session"].as_str().is_some_and(|s| s.starts_with(prefix)))
+}
+
+/// Writes one new row per second until the watch reports a `session_started` for it, under one 20 s deadline.
+/// The watch takes its baseline read after it starts, so a row written before that read is baseline, not news.
+fn insert_until_started(db: &Path, out: &Path, prefix: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(20);
-    let mut event = None;
     let mut n = 0;
-    while event.is_none() {
-        assert!(Instant::now() < deadline, "no session_started before the deadline");
-        sqlite(&db, &format!("INSERT INTO sessions (id, source, started_at, model, billing_provider) VALUES ('s-new-{n}', 'cli', 1700000000.0, 'gpt-test-1', 'globex');"));
+    loop {
+        assert!(Instant::now() < deadline, "no session_started for {prefix} before the deadline");
+        sqlite(
+            db,
+            &format!("INSERT INTO sessions (id, source, started_at, model, billing_provider) VALUES ('{prefix}{n}', 'cli', 1700000000.0, 'gpt-test-1', 'globex');"),
+        );
         n += 1;
         let slice = (Instant::now() + Duration::from_secs(1)).min(deadline);
-        while Instant::now() < slice {
-            let Ok(line) = rx.recv_timeout(slice.saturating_duration_since(Instant::now())) else { break };
-            let v: Value = serde_json::from_str(&line).expect("json line");
-            if v["event"] == "session_started" {
-                event = Some(v);
-                break;
-            }
+        if let Some(text) = wait_text(out, slice, |t| started_for(t, prefix).is_some()) {
+            return started_for(&text, prefix).unwrap();
         }
     }
-    let event = event.expect("set by the loop");
-    assert!(event["session"].as_str().is_some_and(|s| s.starts_with("s-new-")), "{event}");
+}
+
+#[test]
+fn a_new_row_gives_one_session_started_event() {
+    let (dir, db) = build_db("watch", "");
+    let out = dir.join("out.txt");
+    let _watch = start_watch(&dir, &db, &out);
+    let event = insert_until_started(&db, &out, "s-new-");
     assert_eq!(event["source"], json!("hermes"));
+}
+
+#[test]
+fn a_relative_db_path_gives_the_same_event() {
+    let (dir, db) = build_db("relative", "");
+    let out = dir.join("out.txt");
+    // The watch runs in the db's folder and gets the bare name `state.db`.
+    let _watch = start_watch(&dir, Path::new("state.db"), &out);
+    let event = insert_until_started(&db, &out, "rel-");
+    assert_eq!(event["source"], json!("hermes"));
+}
+
+#[test]
+fn a_symlinked_db_path_gives_the_same_event() {
+    let (dir, db) = build_db("symlink", "");
+    let links = dir.join("links");
+    std::fs::create_dir_all(&links).unwrap();
+    // The link sits in another folder: the watch must follow it to the real file's folder.
+    symlink(&db, links.join("state.db")).unwrap();
+    let out = dir.join("out.txt");
+    let _watch = start_watch(&dir, &links.join("state.db"), &out);
+    let event = insert_until_started(&db, &out, "sym-");
+    assert_eq!(event["source"], json!("hermes"));
+}
+
+#[test]
+fn a_bad_db_warns_once_not_on_every_write() {
+    let (dir, db) = build_db("warn", "");
+    let out = dir.join("out.txt");
+    let _watch = start_watch(&dir, &db, &out);
+    insert_until_started(&db, &out, "w-");
+    // Three failing writes. Reads can merge, so the count of warnings is the check, not the count of reads.
+    for _ in 0..3 {
+        std::fs::write(&db, b"not a database\n").unwrap();
+    }
+    let until = Instant::now() + Duration::from_secs(20);
+    wait_text(&out, until, |t| t.contains("cannot read Hermes db")).expect("the first warning prints");
+    // Recover: a new db with one row. The watch reports it, so every failing read before it is in the file.
+    std::fs::remove_file(&db).unwrap();
+    // The WAL and shared-memory files belong to the old db: remove them too, or sqlite3 rejects the new db.
+    for side in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{side}", db.display()));
+    }
+    sqlite(
+        &db,
+        &format!("{SCHEMA}\nINSERT INTO sessions (id, source, started_at) VALUES ('w-after', 'cli', 1700000000.0);"),
+    );
+    let until = Instant::now() + Duration::from_secs(20);
+    let text = wait_text(&out, until, |t| started_for(t, "w-after").is_some()).expect("recovery event");
+    assert_eq!(text.matches("cannot read Hermes db").count(), 1, "{text}");
 }
 
 #[test]
