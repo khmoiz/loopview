@@ -31,6 +31,8 @@ pub struct Session {
     pub tools: BTreeMap<String, u64>,
     /// Max over requests of input plus cache read plus cache write.
     pub peak_prompt_tokens: u64,
+    /// Codex: responses at a compaction. They add on top of the running total. 0 for other sources.
+    pub compaction_calls: u64,
     /// Sum of `tokens_in` (fresh input, cache read, cache write). Kept for schema v1 callers.
     pub tokens_in: u64,
     pub tokens_out: u64,
@@ -200,6 +202,7 @@ pub fn demo_sessions(text: &str, now: i64) -> Vec<Session> {
             let model: Option<Arc<str>> = o.get("model").and_then(Value::as_str).map(Arc::from);
             let requests = o.get("requests").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
             Session {
+                compaction_calls: 0,
                 id: o.get("id").and_then(Value::as_str).unwrap_or("?").to_string(),
                 // The demo file has no subagents today; a `parent_id` there would nest like real data.
                 parent_id: o.get("parent_id").and_then(Value::as_str).map(str::to_string),

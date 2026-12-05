@@ -200,9 +200,9 @@ loopview: --board takes letters, digits, '-' and '_' only: a b
 | Metric | Target | Independence |
 |---|---|---|
 | `window echo` | 100% | Same source, second reader. Each shown window (percent and reset) must equal the newest snapshot in its source. The source is the statusline events file (Claude Code) or the newest Codex rollout record. |
-| `codex parse` | none (report) | Same source, not independent. `tokens_used` is the same running total loopview reads. This line shows loopview reads that total. It is not an accuracy figure. |
+| `codex parse` | none (report) | Same source, not independent. `tokens_used` is the same running total loopview reads. This line shows loopview reads that total. It is not an accuracy figure. loopview adds each compaction response once on top of that total, and `tokens_used` leaves it out. So the line names the count: `N sessions add a compaction call that tokens_used leaves out`. |
 | `codex token ratio` | none (report) | Same source, not independent. loopview total over `tokens_used`, summed. |
-| `codex per-response sum` | none (report) | Per-response records over the running total, all sessions. Per-request rows explain this share. Compaction removes the rest. Never fails. |
+| `codex per-response sum` | none (report) | Per-response records over the session total, all sessions. Below 100%: a compaction removed older rows. Above 100%: rows the running total leaves out. Never fails. |
 | `coverage` per provider and window kind (`claude-code 5h`, `codex 5h`, `codex weekly`, ...) | 95% minimum, 99% goal | Independent: the provider's own percent. Local tokens are the only side loopview counts. Below 95%: the line names the likely gap. Fewer than 3 closed windows: `not enough windows`, no number. Weighted model: at least 3 closed windows per active kind (12 for four kinds). The higher R² model gives the coverage. |
 | `hermes` | none | Same source, not independent. Hermes reads its own state.db, which loopview also reads. |
 | `claude-code` | none | No independent source. |
@@ -235,18 +235,18 @@ Limit. A gap that is the same share of every window (for example steady web-app 
 
 Each metric line prints its target and `on target`, `below target` or `no data`.
 
-Token definitions, so both sides count the same thing: `tokens_used` is the last `total_tokens` of the Codex thread (input with cache, plus output with reasoning). loopview's session total is the last running total in the rollout's `token_count` records. That total has `info.total_token_usage` with input and output both present. The per-response records are used only when a session has no running total. Responses after the newest token_count add on top of the running total, so a live session does not read low. Per-request rows can add up to less than the session total after compaction. The running total keeps the history that compaction removes from the file. It is not counted as a miss.
+Token definitions, so both sides count the same thing: `tokens_used` is the last `total_tokens` of the Codex thread (input with cache, plus output with reasoning). loopview's session total is the last running total in the rollout's `token_count` records, plus each compaction response once. A compaction response is the response before a `compacted` record. No running total includes it, in the middle or at the end of a file. That total has `info.total_token_usage` with input and output both present. The per-response records are used only when a session has no running total. Responses after the newest token_count add on top of the running total, so a live session does not read low. Per-request rows can add up to less than the session total after compaction. The running total keeps the history that compaction removes from the file. It is not counted as a miss.
 
 Reasoning tokens: reasoning is a subset of output. Hermes reads `output_tokens` as is (`agent/usage_pricing.py`, lines 642-643 and 689-696). It reads `reasoning_tokens` from `output_tokens_details` or `completion_tokens_details` (lines 703-708). Hermes's own CLI labels that count as a subset (`hermes_cli/cli_info_mixin.py`, lines 805-806, `label_reasoning_subset`). loopview does not add it: a synthetic row with output 100 and reasoning 40 gives output 100 (`tests/hermes.rs`).
 
 ```
 $ loopview --check --usage; echo $?
 window echo: 3/4 match (75.0%), target 100%: below target, same source, not independent
-codex parse: 9/10 sessions within 1% of Codex tokens_used (90.0%), same source, not independent
+codex parse: 9/10 sessions within 1% of Codex tokens_used (90.0%), 1 sessions add a compaction call that tokens_used leaves out, same source, not independent
 codex token ratio (loopview / tokens_used): 0.998, same source, not independent
 codex sessions with no db row: 1
 codex sessions live, db not written yet: 0 (not counted)
-codex per-response sum: 99.0% of the running total (per-request rows explain this share; compaction removes the rest)
+codex per-response sum: 99.0% of the running total (below 100%: a compaction removed older rows; above 100%: rows the running total leaves out)
 tokens_used = input (cached included) + output (reasoning included) of the last token_count total
 hermes: same source, not independent
 claude-code: no independent source

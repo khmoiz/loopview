@@ -4,6 +4,8 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.15.0)
 
+- Fixed: a Codex session total adds the model call at a compaction once, in the middle and at the end of a file (Codex's running total never includes it). The `codex per-response sum` line says what a share below and above 100% means. Issue #258.
+- Fixed: a run with no flags and no metrics file names the next step: `try loopview --demo`, and `found <tool> data: try loopview --<flag>` for each agent folder that exists. Issue #299.
 - Fixed: `--help` says `--filter` narrows the TUI rows only; `--plain` ignores it. The TUI Cards and Flow rows take it. Issue #304.
 - Fixed: the TUI help overlay and `--help` for `--mcp` name every session source (`--claude-code`, `--codex`, `--hermes`, `--demo`). Issue #307.
 - Fixed: Esc goes back from a detail view like Backspace and closes help first. Esc quits only on a top page with nothing open. Sort on Sessions keeps the selected session. Issues #294, #306.
@@ -13,6 +15,7 @@ One line per change. Issue and PR numbers are in brackets.
 - Fixed: `--demo` moves its times to the run's clock, so its Health data age reads 0 h (no Fix line), `--json` and `--plain` agree, `--mcp --demo` `recent_errors` lists its sessions, and a demo session's context percent and context time are set together. Issues #297, #298, #308.
 - Fixed: the footer lists only the keys that work on the current page (Sessions `f`, and `s` or `f` on Health, Fails, Tokens, CVs and the Sessions detail view, are gone). `? keys` and `q quit` stay on the footer at 60, 80 and 120 columns. Issues #296, #301, #305.
 - Fixed: Esc goes back from a card or page that a jump opened (Fails, Enter on a finding), so it no longer quits the app. Esc still quits after a Tab or a page key. Issue #294.
+- Fixed: `--demo` never reads your `actions.toml` (no actions or alerts), and its privacy test covers every source with markers. Issue #313.
 
 ## v0.14.0
 
