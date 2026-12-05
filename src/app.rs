@@ -2,12 +2,13 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::actions::{self, Decision, Job, Load, Pending};
 use crate::data::{self, Card, CardState, Flow, FlowCard, Metrics, Queue};
+use crate::session_source;
 
 /// Number of tabs. Keys 1 to 9 and 0 jump to them; S jumps to Sessions, shown only with transcript data.
 pub const PAGES: usize = 11;
@@ -17,6 +18,17 @@ pub const RELOAD_SHOWN_SECS: i64 = 3;
 
 /// The clock of a UTC epoch: the fallback when no generated time is known.
 const UTC_BASE: &str = "1970-01-01T00:00:00+00:00";
+
+/// Epoch seconds now.
+fn wall_now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
+/// `HH:MM:SS` of an epoch in the clock `offset` seconds east of UTC.
+pub fn clock_hms(epoch: i64, offset: i64) -> String {
+    let s = (epoch + offset).rem_euclid(86_400);
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -169,6 +181,12 @@ pub struct App {
     /// Where reload errors are appended, one line each (data::log_file by default).
     pub log_path: PathBuf,
     seen_queue: Option<SystemTime>,
+    /// The session sources (Claude Code, Codex, Hermes). None for demo and for a metrics file alone.
+    pub session_source: Option<session_source::Source>,
+    /// The stamp of the sources at their last read. A new stamp means `refresh_changed` reads them again.
+    pub seen_sources: u64,
+    /// Epoch seconds of the last session read: start, `r`, or a source change. The header shows its clock.
+    pub sessions_read: Option<i64>,
     /// Modification time of each file at its last read, so `refresh_changed` sees a new write.
     seen_metrics: Option<SystemTime>,
     seen_flow: Option<SystemTime>,
@@ -207,6 +225,9 @@ impl App {
         App {
             seen_metrics: data::mtime(&path),
             seen_flow: None,
+            session_source: None,
+            seen_sources: 0,
+            sessions_read: (!metrics.sessions.is_empty()).then_some(now),
             reloaded_at: None,
             metrics,
             path,
@@ -275,7 +296,6 @@ impl App {
         self.seen_metrics = data::mtime(&self.path);
         match data::load(&self.path) {
             Ok(mut m) => {
-                // shortcut: transcripts are read once at start, not on reload; re-read them on reload when asked.
                 m.sessions = std::mem::take(&mut self.metrics.sessions);
                 m.rate_limits = std::mem::take(&mut self.metrics.rate_limits);
                 self.metrics = m;
@@ -338,11 +358,14 @@ impl App {
         let metrics_changed = data::mtime(&self.path) != self.seen_metrics;
         let flow_changed = data::mtime(&self.flow_path) != self.seen_flow;
         let queue_changed = data::mtime(&self.queue_path) != self.seen_queue;
-        if !metrics_changed && !flow_changed && !queue_changed {
+        let sessions_changed = self.session_source.as_ref().is_some_and(|s| (s.stamp)() != self.seen_sources);
+        if !metrics_changed && !flow_changed && !queue_changed && !sessions_changed {
             return false;
         }
         self.reloads += 1;
-        self.runs.clear();
+        if metrics_changed || flow_changed || queue_changed {
+            self.runs.clear();
+        }
         let metrics_ok = !metrics_changed || self.read_metrics();
         if flow_changed {
             self.reload_flow();
@@ -350,10 +373,35 @@ impl App {
         if queue_changed {
             self.reload_queue();
         }
+        if sessions_changed {
+            self.reload_sessions();
+        }
         if metrics_ok {
             self.mark_reloaded();
         }
         true
+    }
+
+    /// Reads the session sources again (the `r` key and a source change). The selected session stays selected
+    /// when it is still listed. A failed read is not possible: the readers keep the last good state per file.
+    pub fn reload_sessions(&mut self) {
+        if self.session_source.is_none() {
+            return;
+        }
+        let si = Page::Sessions.index();
+        let kept =
+            if self.session.is_none() { self.visible_sessions().get(self.sel[si]).map(|s| s.id.clone()) } else { None };
+        let Some(src) = self.session_source.as_mut() else { return };
+        self.seen_sources = (src.stamp)();
+        let (sessions, rates) = (src.read)();
+        self.metrics.sessions = sessions;
+        self.metrics.rate_limits = rates;
+        self.sessions_read = Some(wall_now());
+        if let Some(id) = kept {
+            if let Some(i) = self.visible_sessions().iter().position(|s| s.id == id) {
+                self.sel[si] = i;
+            }
+        }
     }
 
     /// Sets the screen clock and clears the footer's reload time once it is RELOAD_SHOWN_SECS old.
@@ -488,13 +536,14 @@ impl App {
         self.sel[self.page.index()].min(self.selectable().len().saturating_sub(1))
     }
 
-    /// The `r` key: reads metrics, flow and queue files whether or not they changed.
+    /// The `r` key: reads metrics, flow, queue and session files whether or not they changed.
     pub fn reload(&mut self) {
         self.reloads += 1;
         self.runs.clear();
         let metrics_ok = self.read_metrics();
         self.reload_flow();
         self.reload_queue();
+        self.reload_sessions();
         if metrics_ok {
             self.mark_reloaded();
         }
@@ -726,6 +775,12 @@ impl App {
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
             KeyCode::Esc if self.show_help => self.show_help = false,
             KeyCode::Esc if !self.text.is_empty() => self.text.clear(),
+            // Only a view open on this page goes back: a detail, or a jump that started here. A Tab leaves the jump behind.
+            KeyCode::Esc
+                if self.session.is_some() || self.history.last().is_some_and(|(from, _)| *from == self.page) =>
+            {
+                self.go_back()
+            }
             KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = !self.show_help,
             _ if self.show_help => {}
@@ -763,8 +818,13 @@ impl App {
             }
             KeyCode::Char('s') if self.page == Page::Sessions && self.session.is_none() => {
                 // The sort shows in the Sessions title, not the footer: a footer status cut at 80 columns hid it.
+                // Keep the same session selected: find its row in the new order.
+                let si = Page::Sessions.index();
+                let kept = self.visible_sessions().get(self.sel[si]).map(|s| s.id.clone());
                 self.session_sort = self.session_sort.next();
-                self.sel[Page::Sessions.index()] = 0;
+                if let Some(i) = kept.and_then(|id| self.visible_sessions().iter().position(|s| s.id == id)) {
+                    self.sel[si] = i;
+                }
             }
             KeyCode::Char('f') if self.page == Page::Cards => {
                 self.filter_idx = (self.filter_idx + 1) % self.filter_options().len();
@@ -783,14 +843,17 @@ impl App {
                 Some(Target::Request(_)) | None => {}
             },
             KeyCode::Backspace if !self.text.is_empty() => self.text.clear(),
-            KeyCode::Backspace => {
-                self.session = None;
-                if let Some((page, sel)) = self.history.pop() {
-                    self.page = page;
-                    self.sel[page.index()] = sel;
-                }
-            }
+            KeyCode::Backspace => self.go_back(),
             _ => {}
+        }
+    }
+
+    /// Closes the open session detail, then returns to the page the last jump came from (Backspace and Esc).
+    fn go_back(&mut self) {
+        self.session = None;
+        if let Some((page, sel)) = self.history.pop() {
+            self.page = page;
+            self.sel[page.index()] = sel;
         }
     }
 

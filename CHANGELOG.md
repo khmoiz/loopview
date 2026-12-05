@@ -6,6 +6,8 @@ One line per change. Issue and PR numbers are in brackets.
 
 - Fixed: `--help` says `--filter` narrows the TUI rows only; `--plain` ignores it. The TUI Cards and Flow rows take it. Issue #304.
 - Fixed: the TUI help overlay and `--help` for `--mcp` name every session source (`--claude-code`, `--codex`, `--hermes`, `--demo`). Issue #307.
+- Fixed: Esc goes back from a detail view like Backspace and closes help first. Esc quits only on a top page with nothing open. Sort on Sessions keeps the selected session. Issues #294, #306.
+- Changed: the Sessions page reads the session sources again on `r` and when a source file changes (no timer), and keeps the selected session. The header shows the time of the last read. Issue #295.
 - Fixed: MCP tools return `isError: true` with one line `hermes source: <reason>` when a `--hermes` db cannot be read, so an empty answer no longer looks like all healthy. Issue #300.
 - Fixed: MCP tools refuse an unknown argument name with `isError: true` that names it (`unknown argument: limt`), not ignore it. Issue #303.
 - Fixed: `--demo` moves its times to the run's clock, so its Health data age reads 0 h (no Fix line), `--json` and `--plain` agree, `--mcp --demo` `recent_errors` lists its sessions, and a demo session's context percent and context time are set together. Issues #297, #298, #308.
