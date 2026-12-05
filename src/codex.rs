@@ -105,7 +105,8 @@ impl Cache {
                     newest = Some(r);
                 }
             }
-            if s.turns > 0 || s.tool_calls > 0 {
+            // A session that stopped at a usage limit before any token count is still a session.
+            if s.turns > 0 || s.tool_calls > 0 || s.limit_stop.is_some() {
                 out.sessions.push(s.clone());
             }
         }
@@ -158,9 +159,19 @@ struct Payload<'a> {
     item: Lax<Obj<Item<'a>>>,
     usage: Lax<Obj<Usage>>,
     info: Lax<Obj<Info>>,
+    /// `task_complete` carries the error of a turn that stopped (`codex_error_info`).
+    #[serde(borrow)]
+    error: Lax<Obj<ErrInfo<'a>>>,
     /// Kept whole (any JSON type, `null` too) for `ratelimit::from_payload`. Small, and only on `token_count`.
     #[serde(deserialize_with = "any_value")]
     rate_limits: Option<Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ErrInfo<'a> {
+    #[serde(borrow)]
+    codex_error_info: Lax<Cow<'a, str>>,
 }
 
 fn any_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
@@ -251,6 +262,16 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
             s.last_record = s.last_record.max(Some(t));
             s.first_record = Some(s.first_record.map_or(t, |f| f.min(t)));
         }
+        // A turn start or a user/assistant message is a normal turn: it ends an open limit stop.
+        let turn = match v.kind.str().unwrap_or("") {
+            "turn_context" => true,
+            "event_msg" => text!(kind) == Some("task_started"),
+            "response_item" => text!(kind) == Some("message"),
+            _ => false,
+        };
+        if let Some(t) = time.filter(|_| turn) {
+            s.last_turn = s.last_turn.max(Some(t));
+        }
         match v.kind.str().unwrap_or("") {
             // A subagent file can hold its parent's meta too; the first one is this session.
             "session_meta" if !has_id => {
@@ -293,6 +314,17 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
             "response_item" if text!(kind).is_some_and(|t| t.ends_with("_call_output")) => {
                 if let Some((_, false)) = text!(call_id).and_then(|id| open.remove(id)) {
                     streak.ok();
+                }
+            }
+            // A turn that ends with a usage limit is a limit stop. Its error text is never read: only the kind.
+            "event_msg" if text!(kind) == Some("task_complete") => {
+                let code = p.and_then(|p| p.error.get()).and_then(|e| e.codex_error_info.str());
+                match (code, time) {
+                    (Some("usage_limit_exceeded"), Some(t)) if s.limit_stop.is_none_or(|(old, _)| t >= old) => {
+                        s.limit_stop = Some((t, "usage_limit"));
+                    }
+                    (None, Some(t)) => s.last_turn = s.last_turn.max(Some(t)),
+                    _ => {}
                 }
             }
             "event_msg" if text!(kind) == Some("item_completed") => {

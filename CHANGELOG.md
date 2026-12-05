@@ -2,6 +2,10 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
+## Unreleased (v0.14.0)
+
+- Added: health `limit_stopped` for a session whose newest limit stop has no normal turn after it. A Claude API error 429 and a Codex usage limit both count. `looping` still wins. Sessions gain `limit_reason`: `usage_limit`, `rate_limit`, or null. The `--watch --json` event `limit_stopped` fires once per stop. Additive, schema_version stays 1. Issue #225.
+
 ## v0.13.0
 
 - Added: `--check --usage` weights each token kind (fresh input, cache read, cache write, output) in the coverage fit, from 3 closed windows per active kind. Both models predict the percent, and both R² values use the percent scale. Values printed before this change use the tokens scale and do not compare. A singular fit or a negative weight uses the plain sum and says why. Per-request kinds are internal: `--json` and MCP are unchanged. Issue #262, PR #266.

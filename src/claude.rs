@@ -47,10 +47,16 @@ pub struct Session {
     pub first_record: Option<i64>,
     /// Epoch seconds of the newest record timestamp.
     pub last_record: Option<i64>,
-    /// looping, waiting, alive, stalled or gone; None when there is no process data (Windows).
+    /// looping, limit_stopped, waiting, alive, stalled or gone; None when there is no process data (Windows).
     pub health: Option<&'static str>,
     /// The transcript ends with the same tool failing `LOOP_THRESHOLD` times or more in a row.
     pub looping: bool,
+    /// The newest limit stop: its record time and reason (`usage_limit` or `rate_limit`). Internal: `limit_reason` is the output.
+    pub limit_stop: Option<(i64, &'static str)>,
+    /// Epoch seconds of the newest normal turn (a user record or a normal assistant response). Internal.
+    pub last_turn: Option<i64>,
+    /// The reason of an open limit stop: set only when `health` is `limit_stopped`. None otherwise.
+    pub limit_reason: Option<&'static str>,
     /// Project cwd: the newest record `cwd`, else the decoded project dir name. Used to match processes; never shown.
     pub cwd: Option<String>,
     /// One row per request, in first-seen order.
@@ -195,7 +201,30 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     Some("stalled") => Some("stalled"),
                     Some("gone") => Some("gone"),
                     Some("looping") => Some("looping"),
+                    Some("limit_stopped") => Some("limit_stopped"),
                     Some("waiting") => Some("waiting"),
+                    _ => None,
+                },
+                // The demo file names the reason of a limit stop. Only the file's `limit_stopped` health sets it.
+                limit_stop: match (
+                    o.get("health").and_then(Value::as_str),
+                    o.get("limit_reason").and_then(Value::as_str),
+                ) {
+                    (Some("limit_stopped"), Some("usage_limit")) => {
+                        o.get("last_record").and_then(Value::as_i64).map(|t| (t, "usage_limit"))
+                    }
+                    (Some("limit_stopped"), Some("rate_limit")) => {
+                        o.get("last_record").and_then(Value::as_i64).map(|t| (t, "rate_limit"))
+                    }
+                    _ => None,
+                },
+                last_turn: None,
+                limit_reason: match (
+                    o.get("health").and_then(Value::as_str),
+                    o.get("limit_reason").and_then(Value::as_str),
+                ) {
+                    (Some("limit_stopped"), Some("usage_limit")) => Some("usage_limit"),
+                    (Some("limit_stopped"), Some("rate_limit")) => Some("rate_limit"),
                     _ => None,
                 },
                 cwd: o.get("cwd").and_then(Value::as_str).map(str::to_string),
@@ -677,6 +706,11 @@ pub(crate) struct Rec<'a> {
     timestamp: Lax<Cow<'a, str>>,
     #[serde(rename = "requestId", borrow)]
     request_id: Lax<Cow<'a, str>>,
+    /// An API error record (`true`) with `apiErrorStatus` (a 429 is a rate limit stop).
+    #[serde(rename = "isApiErrorMessage")]
+    api_error: Lax<bool>,
+    #[serde(rename = "apiErrorStatus")]
+    api_status: Lax<i64>,
 }
 
 impl Line for Rec<'_> {
@@ -777,7 +811,9 @@ fn read_record(
     }
     let msg = v.message.get();
     let model = msg.and_then(|m| m.model.str());
-    if model == Some("<synthetic>") {
+    // A 429 API error is a limit stop. Its model is `<synthetic>`, so it is read here, before that skip.
+    let stop_429 = kind == "assistant" && v.api_error.0 == Some(true) && v.api_status.0 == Some(429);
+    if model == Some("<synthetic>") && !stop_429 {
         return;
     }
     let id = match child {
@@ -796,6 +832,17 @@ fn read_record(
     if let Some(t) = time {
         a.s.last_record = a.s.last_record.max(Some(t));
         a.s.first_record = Some(a.s.first_record.map_or(t, |f| f.min(t)));
+    }
+    if stop_429 {
+        // An error record is no turn and no request: it only marks the stop.
+        if let Some(t) = time.filter(|t| a.s.limit_stop.is_none_or(|(old, _)| *t >= old)) {
+            a.s.limit_stop = Some((t, "rate_limit"));
+        }
+        return;
+    }
+    // A user record or a normal assistant response is a turn: it ends an open limit stop.
+    if let Some(t) = time.filter(|_| kind == "user" || (kind == "assistant" && v.api_error.0 != Some(true))) {
+        a.s.last_turn = a.s.last_turn.max(Some(t));
     }
     // Assistant records belong to one request; user records carry tool results only.
     let ri = (kind == "assistant").then(|| {

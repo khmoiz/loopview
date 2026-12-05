@@ -151,6 +151,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
         "cache_write_tokens": s.cache_write_tokens,
         "output_tokens": s.output_tokens,
         "health": s.health,
+        "limit_reason": s.limit_reason,
         "top_tools": top,
         "parent_id": s.parent_id,
         "repo": s.repo,

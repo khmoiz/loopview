@@ -368,7 +368,7 @@ fn mark(e: &Event) -> Option<String> {
 
 /// Applies hook events on top of the process health from `procs::set_health`. Only the newest event at or after
 /// the session's last transcript record counts: PermissionRequest or a `permission_prompt` Notification turns alive or stalled into
-/// `waiting`; SessionEnd turns any recent health into `gone`. Stop fires after every turn: it never sets `gone`, it only ends `waiting`. Looping always wins. Also fills `marks`.
+/// `waiting`; SessionEnd turns any recent health into `gone`, except looping and limit_stopped, which stay until the session resumes. Stop fires after every turn: it never sets `gone`, it only ends `waiting`. Looping always wins, then limit_stopped. Also fills `marks`.
 pub fn apply(sessions: &mut [Session], events: &HashMap<String, Vec<Event>>) {
     for s in sessions {
         let Some(list) = events.get(&s.id) else { continue };
@@ -386,7 +386,7 @@ pub fn apply(sessions: &mut [Session], events: &HashMap<String, Vec<Event>>) {
             (Some("alive" | "stalled"), "Notification") if last.kind.as_deref() == Some("permission_prompt") => {
                 Some("waiting")
             }
-            (Some(h), "SessionEnd") if h != "looping" => Some("gone"),
+            (Some(h), "SessionEnd") if h != "looping" && h != "limit_stopped" => Some("gone"),
             (h, _) => h,
         };
     }

@@ -1630,6 +1630,14 @@ fn short_claude(m: Option<&str>) -> &str {
     m.map_or("?", |m| m.strip_prefix("claude-").unwrap_or(m))
 }
 
+/// The Health column text: `limit` for a limit stop (the reason is in the detail view), else the health word or `-`.
+fn health_cell(h: Option<&str>) -> &str {
+    match h {
+        Some("limit_stopped") => "limit",
+        other => other.unwrap_or("-"),
+    }
+}
+
 /// The entries joined by `, `, cut to `w` columns by whole entries, so no shown entry is cut; `…` marks dropped ones.
 fn whole_entries(entries: &[String], w: usize) -> String {
     let mut shown = String::new();
@@ -1651,7 +1659,9 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     // An old value gets its age, as an old limit snapshot does: `ctx 74% (12m ago)`.
     let age = ctx_age(s, app).and_then(crate::ratelimit::age_label).map(|a| format!(" {a}")).unwrap_or_default();
     let ctx = s.context_pct.map(|p| format!(" · ctx {p:.0}%{age}")).unwrap_or_default();
-    let title = format!("Session {} requests{ctx} (Bksp back)", s.id.chars().take(8).collect::<String>());
+    // A limit stop names its reason here; the Health column shows only `limit`.
+    let limit = s.limit_reason.map(|r| format!(" · limit {r}")).unwrap_or_default();
+    let title = format!("Session {} requests{ctx}{limit} (Bksp back)", s.id.chars().take(8).collect::<String>());
     let mut body = section(f, area, &title, t);
     // Hook marks (failures, compaction) take the last body line, newest first so a cut drops the oldest.
     if !s.marks.is_empty() && body.height > 2 {
@@ -1792,13 +1802,13 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             } else {
                 shown
             };
-            cells.extend([s.health.unwrap_or("-").to_string(), clip(&top, tools_w)]);
+            cells.extend([health_cell(s.health).to_string(), clip(&top, tools_w)]);
             let row = row_right_with(cells, right, old_ctx);
             // A looping session is the one to stop or nudge: the whole row takes the error colour.
             // A waiting session needs a human: amber.
             match s.health {
                 Some("looping") => row.style(t.state(State::Red)),
-                Some("waiting") => row.style(t.state(State::Amber)),
+                Some("waiting" | "limit_stopped") => row.style(t.state(State::Amber)),
                 _ => row,
             }
         })
@@ -3539,7 +3549,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "Tab / Shift-Tab    next or previous page",
         "1 to 9, 0          jump to a page",
         "S                  Sessions (with --claude-code)",
-        "Health  looping · alive · stalled >10m · gone · - old",
+        "Health  looping · limit · alive · stalled >10m · gone · - old",
         "Err     err failed · rep failed in the loop",
         "Up / Down, j / k   move the selection",
         "Enter              open the selected row",
