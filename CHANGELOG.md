@@ -4,7 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.14.0)
 
-- Fixed: `--demo --check --usage` no longer reads real agent data. It prints `usage check: no demo data` and exits 0. Issue #293, PR #TBD.
+- Fixed: `--demo --check --usage` no longer reads real agent data. It prints `usage check: no demo data` and exits 0. Issue #293, PR #312.
 
 - Fixed: `--watch --json` event `waiting_on_human` now fires for a wait already past the deadline when the watch starts (on the first read), and for a hook time later than now (counted as the first read that sees it, so it is not delayed). Issue #287.
 
