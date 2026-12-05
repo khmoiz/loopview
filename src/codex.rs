@@ -369,7 +369,19 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
                 tail.0 = tail.0.saturating_add(prompt);
                 tail.1 = sum_known(tail.1, cache_read);
                 tail.2 = tail.2.saturating_add(output_n);
-                s.requests.push(Request { time, model, prompt, output: output_n, tools, error, repeat: false });
+                s.requests.push(Request {
+                    time,
+                    model,
+                    prompt,
+                    output: output_n,
+                    tools,
+                    error,
+                    repeat: false,
+                    input_tokens: fresh,
+                    cache_read_tokens: cache_read,
+                    // Codex records no cache write.
+                    cache_write_tokens: None,
+                });
                 s.turns += 1;
                 s.peak_prompt_tokens = s.peak_prompt_tokens.max(prompt);
                 s.tokens_in = s.tokens_in.saturating_add(prompt);
@@ -448,5 +460,20 @@ mod tests {
         let rate = rate.expect("a snapshot");
         assert_eq!(rate.time, crate::data::parse_iso("2026-12-04T11:00:00Z").expect("iso"));
         assert_eq!(rate.primary.map(|w| w.used_percent), Some(20.0));
+    }
+
+    /// Per-response kinds sum to the session kinds when no running total is written. The cache write is null.
+    #[test]
+    fn response_kinds_sum_to_the_session_kinds() {
+        let text = [
+            r#"{"type":"token_usage_record","payload":{"response_id":"r1","usage":{"input_tokens":9,"cached_input_tokens":4,"output_tokens":4}}}"#,
+            r#"{"type":"token_usage_record","payload":{"response_id":"r2","usage":{"input_tokens":20,"cached_input_tokens":0,"output_tokens":6}}}"#,
+        ]
+        .join("\n");
+        let (s, _) = read_file(std::io::Cursor::new(text), "demo");
+        assert_eq!(s.requests.len(), 2);
+        let r = &s.requests[0];
+        assert_eq!((r.prompt, r.input_tokens, r.cache_read_tokens, r.cache_write_tokens), (9, Some(5), Some(4), None));
+        assert_eq!((s.input_tokens, s.cache_read_tokens, s.cache_write_tokens), (Some(25), Some(4), None));
     }
 }

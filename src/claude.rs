@@ -89,6 +89,11 @@ pub struct Request {
     /// Claude: input plus cache read plus cache write. Codex: `input_tokens`, which already holds cached input.
     pub prompt: u64,
     pub output: u64,
+    /// Per-kind counts of this request, same meaning as the session fields. None when the source gives no count
+    /// (Codex has no cache write). Internal: `--json` and MCP keep `prompt` and `output` only.
+    pub input_tokens: Option<u64>,
+    pub cache_read_tokens: Option<u64>,
+    pub cache_write_tokens: Option<u64>,
     /// Tool names in call order, each once.
     pub tools: Vec<Arc<str>>,
     /// A tool result of this request was an error.
@@ -223,6 +228,8 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                             .unwrap_or_default(),
                         error: r.get("error").and_then(Value::as_bool).unwrap_or(false),
                         repeat: r.get("repeat").and_then(Value::as_bool).unwrap_or(false),
+                        // The demo file holds only prompt and output: the kinds are unknown there.
+                        ..Default::default()
                     })
                     .collect(),
             }
@@ -915,10 +922,12 @@ fn finish(a: Acc) -> Session {
     let mut kinds: [Option<u64>; 4] = [None; 4];
     for (key, [i, cr, cw, o]) in a.usage {
         kinds = [sum_known(kinds[0], i), sum_known(kinds[1], cr), sum_known(kinds[2], cw), sum_known(kinds[3], o)];
+        let (i_req, cr_req, cw_req) = (i, cr, cw);
         let (i, cr, cw, o) = (i.unwrap_or(0), cr.unwrap_or(0), cw.unwrap_or(0), o.unwrap_or(0));
         let prompt = i.saturating_add(cr).saturating_add(cw);
         if let Some(r) = a.req.get(&key).and_then(|&n| s.requests.get_mut(n)) {
             (r.prompt, r.output) = (prompt, o);
+            (r.input_tokens, r.cache_read_tokens, r.cache_write_tokens) = (i_req, cr_req, cw_req);
         }
         s.peak_prompt_tokens = s.peak_prompt_tokens.max(prompt);
         s.tokens_in = s.tokens_in.saturating_add(prompt);
@@ -1016,5 +1025,32 @@ mod tests {
         let bad = read_lines(std::io::BufReader::new(Broken(&data)), "s1", None, None, &mut acc);
         assert_eq!(bad, 1);
         assert_eq!(acc["s1"].usage.len(), 1);
+    }
+
+    /// Per-request kinds sum to the session kinds (Claude records have no running total to replace them).
+    #[test]
+    fn request_kinds_sum_to_the_session_kinds() {
+        let rec = |req: &str, input: u64, cr: u64, cw: u64, out: u64| {
+            format!(
+                r#"{{"type":"assistant","sessionId":"s1","requestId":"{req}","message":{{"model":"m","usage":{{"input_tokens":{input},"cache_read_input_tokens":{cr},"cache_creation_input_tokens":{cw},"output_tokens":{out}}}}}}}"#
+            )
+        };
+        let text = [rec("r1", 100, 50, 10, 5), rec("r2", 200, 0, 0, 7)].join("\n");
+        let mut acc = BTreeMap::new();
+        read_lines(std::io::Cursor::new(text), "s1", None, None, &mut acc);
+        let s = finish(acc.remove("s1").expect("session"));
+        assert_eq!(s.requests.len(), 2);
+        assert_eq!(s.requests[0].prompt, 160);
+        let sum = |f: fn(&Request) -> Option<u64>| Some(s.requests.iter().map(|r| f(r).unwrap_or(0)).sum::<u64>());
+        assert_eq!(
+            (
+                sum(|r| r.input_tokens),
+                sum(|r| r.cache_read_tokens),
+                sum(|r| r.cache_write_tokens),
+                sum(|r| Some(r.output))
+            ),
+            (s.input_tokens, s.cache_read_tokens, s.cache_write_tokens, s.output_tokens),
+        );
+        assert_eq!(s.output_tokens, Some(12));
     }
 }

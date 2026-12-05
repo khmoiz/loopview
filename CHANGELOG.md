@@ -4,6 +4,8 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.13.0)
 
+- Added: `--check --usage` weights each token kind (fresh input, cache read, cache write, output) in the coverage fit, from 8 closed windows. Both R² values print; the better model gives the coverage. A singular fit, a negative weight or fewer windows uses the plain sum and says why. Per-request kinds are internal: `--json` and MCP are unchanged. Issue #262.
+
 - Added: `--check --usage` prints coverage per provider and window kind: tokens per percent (k), R^2 of the fit, the closed window count, and the share of the percent change that local tokens explain. Target 95%, goal 99%. Below 95% it names the likely gap. Fewer than 3 closed windows print `not enough windows`. Issue #249.
 - Fixed: a Codex session's token total is Codex's own running total (the last `token_count` total), not a sum of per-response records. It keeps history that compaction removes from the file, and adds responses after the newest total. Issue #252.
 - Added: `--check --usage` names live Codex sessions whose total Codex has not written yet, on their own line. Also `codex per-response sum`, a report with no target. Issue #252.
