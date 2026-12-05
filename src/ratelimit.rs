@@ -31,6 +31,11 @@ pub struct Window {
 /// to a config key when #236 (rules config) lands.
 pub const MAX_AGE_S: i64 = 15 * 60;
 
+/// Seconds a value observed at `observed` is old at `now`. A negative age (clock skew, a record from the future) counts as 0.
+pub fn window_age(observed: i64, now: i64) -> i64 {
+    (now - observed).max(0)
+}
+
 /// One snapshot of a source's limits. `time` is the epoch of the record that held it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RateLimits {
@@ -104,7 +109,7 @@ impl RateLimits {
                 if reset(w) {
                     Window { used_percent: 0.0, stale: true, age_s: None, ..w.clone() }
                 } else {
-                    let age_s = w.observed_at.map(|o| now - o).filter(|a| *a > MAX_AGE_S);
+                    let age_s = w.observed_at.map(|o| window_age(o, now)).filter(|a| *a > MAX_AGE_S);
                     Window { stale: age_s.is_some(), age_s, ..w.clone() }
                 }
             })
@@ -424,6 +429,16 @@ mod tests {
         assert!(segs[0].0.starts_with("5h 42% (20m ago) resets "), "{:?}", segs[0].0);
         let short = segments(&r, "2026-12-04T14:00:00Z", false);
         assert_eq!(short[0].0, "5h 42% (20m ago)");
+    }
+
+    #[test]
+    fn future_observed_at_counts_as_zero_age() {
+        let now = 1_000_000 - 3600;
+        assert_eq!(window_age(now + 500, now), 0);
+        let r = timed(Some(now + 500)).at(now);
+        let json = json_value(&r);
+        assert_eq!(json["primary"]["stale"], json!(false));
+        assert_eq!(r.primary.as_ref().and_then(|w| w.age_s), None);
     }
 
     #[test]

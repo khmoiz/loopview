@@ -25,6 +25,7 @@ json cards[].wire_stage
 json counts
 json counts.{}
 json data_age_s
+json generated_at
 json lanes
 json lanes.{}
 json rate_limits
@@ -115,6 +116,7 @@ mcp/health counts.{}
 mcp/health looping
 mcp/health schema_version
 mcp/health stalled
+mcp/list_sessions generated_at
 mcp/list_sessions rate_limits
 mcp/list_sessions rate_limits.{}
 mcp/list_sessions rate_limits.{}.plan_type
@@ -204,6 +206,7 @@ schema/events source=claude
 schema/events source=codex
 schema/events time
 schema/events to
+schema/sessions generated_at
 schema/sessions rate_limits
 schema/sessions rate_limits.claude
 schema/sessions rate_limits.claude.plan_type

@@ -3608,6 +3608,24 @@ mod render_tests {
         }
     }
 
+    /// Demo data at 120 columns, Codex 20 min old: the header keeps both sources, and the age sits after the Codex
+    /// windows and before Claude. Fails when a source is dropped (remove `claude` from the data to see it).
+    #[test]
+    fn header_keeps_both_sources_and_the_codex_age_at_120_columns() {
+        let mut app = demo_with_limits(false);
+        let now = app.metrics.generated_epoch.unwrap_or(app.now);
+        let r = app.metrics.rate_limits.get_mut("codex").expect("codex");
+        r.time = now - 1200;
+        for w in [r.primary.as_mut(), r.secondary.as_mut()].into_iter().flatten() {
+            w.observed_at = Some(now - 1200);
+        }
+        let (rows, _) = rows_of(app, Page::Cards, 120, 24, false);
+        let head = rows[0].trim_end();
+        let (codex, age, claude) = (head.find("codex"), head.find("(20m ago)"), head.find("claude"));
+        assert!(codex.is_some() && claude.is_some(), "both sources must show at 120 columns: {head:?}");
+        assert!(codex < age && age < claude, "codex age must follow the codex windows: {head:?}");
+    }
+
     /// Only one fits: the older snapshot (demo Codex, 20 min old) goes, the newer Claude one stays.
     #[test]
     fn header_drops_the_older_source_when_both_do_not_fit() {

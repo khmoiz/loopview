@@ -16,6 +16,10 @@
         "$ref": "#/$defs/session"
       }
     },
+    "generated_at": {
+      "type": "integer",
+      "description": "Epoch seconds of the view. rate_limits are read at this time: a window age is generated_at minus observed_at (a negative age counts as 0)."
+    },
     "rate_limits": {
       "type": "object",
       "required": [
