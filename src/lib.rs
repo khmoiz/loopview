@@ -17,6 +17,7 @@ mod par;
 pub mod plain;
 pub mod procs;
 pub mod ratelimit;
+pub mod session_source;
 pub mod theme;
 pub mod ui;
 pub mod usage_check;
