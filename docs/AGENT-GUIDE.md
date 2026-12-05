@@ -51,7 +51,13 @@ $ loopview --json --claude-code tests/fixtures/claude_code | python3 -c 'import 
 ['rate_limits', 'schema_version', 'sessions'] 1 4
 ```
 
-Each session object has these keys: `id`, `source`, `model`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `health`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time` and `requests`. Unknown values are `null`, never missing. The output holds counts and tool names only. It never holds prompt or output text.
+Each session object has these keys: `id`, `source`, `model`, `provider`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `health`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time` and `requests`. Unknown values are `null`, never missing. The output holds counts and tool names only. It never holds prompt or output text.
+
+Hermes sessions (`--hermes`) have `source` `hermes`. Each subagent keeps its own row and tokens. Its parent does not add them, and `parent_id` names the parent. Count each row once when you total tokens per `provider`.
+
+`provider` comes from Hermes's own record of the billing provider. When that is blank, a fixed table of model prefixes gives it: `claude-` is anthropic, `gpt-` and `codex` are openai. Any other model keeps `provider` null. Treat null as "unknown provider", never as a guess.
+
+Limits: Hermes is read with the `sqlite3` command, read-only, so `sqlite3` must be on PATH. `--hermes` works with `--json`, `--plain` and the TUI. `--watch` and `--mcp` do not read Hermes yet (#243).
 
 `health` is one of `looping`, `waiting`, `alive`, `stalled`, `gone`, `no data`, or `null`. `looping` wins over the other states.
 

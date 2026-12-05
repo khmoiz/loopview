@@ -21,6 +21,8 @@ pub struct Session {
     pub source: Source,
     /// The last model seen in the session.
     pub model: Option<String>,
+    /// The LLM provider. Hermes only (`billing_provider`, else the model prefix); None for the other sources.
+    pub provider: Option<String>,
     /// Model responses: one per requestId (else message.id), so a response split over records counts once.
     pub turns: u64,
     pub tool_calls: u64,
@@ -64,6 +66,7 @@ pub enum Source {
     #[default]
     Claude,
     Codex,
+    Hermes,
 }
 
 /// One model request. Names and numbers only.
@@ -154,6 +157,7 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     Source::Claude
                 },
                 model: model.as_deref().map(str::to_string),
+                provider: None,
                 turns: n(o, "turns"),
                 tool_calls: n(o, "tool_calls"),
                 tool_errors: n(o, "tool_errors"),
