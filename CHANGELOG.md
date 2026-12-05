@@ -2,6 +2,10 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
+## Unreleased (v0.14.0)
+
+- Added: each rate-limit window has `burn_percent_per_hour`, the window rate. It is null with one snapshot, across a reset, or with zero elapsed time. Each session has `window_share`, its share of its tool's tokens in the primary window. Both fields are in `--json` and MCP. The TUI shows the rate in the header and the share in the session detail. A missing value shows `no data`. Additive, schema_version stays 1. Issue #230.
+
 ## v0.13.0
 
 - Added: `--check --usage` weights each token kind (fresh input, cache read, cache write, output) in the coverage fit, from 3 closed windows per active kind. Both models predict the percent, and both R² values use the percent scale. Values printed before this change use the tokens scale and do not compare. A singular fit or a negative weight uses the plain sum and says why. Per-request kinds are internal: `--json` and MCP are unchanged. Issue #262, PR #266.

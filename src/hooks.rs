@@ -263,6 +263,8 @@ fn no_inherit_std_handles() {}
 pub struct Statusline {
     pub rate_limits: Option<crate::ratelimit::RateLimits>,
     pub context: HashMap<String, (f64, i64)>,
+    /// Every Claude limit snapshot in the sink, for the burn rate. Not kept by the viewer's join.
+    pub history: Vec<crate::ratelimit::RateLimits>,
 }
 
 /// Reads the statusline lines of the sink. The newest `time` wins, not the file order (on equal times the later
@@ -287,10 +289,14 @@ pub fn read_statusline(path: &Path) -> Statusline {
             }
             if let Some(r) = v.get("rate_limits").and_then(|r| crate::ratelimit::from_payload(r, time)) {
                 if out.rate_limits.as_ref().is_none_or(|old| time >= old.time) {
-                    out.rate_limits = Some(r);
+                    out.rate_limits = Some(r.clone());
                 }
+                out.history.push(r);
             }
         }
+    }
+    if let Some(r) = out.rate_limits.as_mut() {
+        crate::ratelimit::with_prior(r, &out.history);
     }
     out
 }
