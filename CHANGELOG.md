@@ -2,24 +2,25 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
-## Unreleased (v0.13.0)
+## v0.13.0
 
-- Added: `--check --usage` weights each token kind (fresh input, cache read, cache write, output) in the coverage fit, from 3 closed windows per active kind. Both models predict the percent, and both R² values use the percent scale. Values printed before this change use the tokens scale and do not compare. A singular fit or a negative weight uses the plain sum and says why. Per-request kinds are internal: `--json` and MCP are unchanged. Issue #262.
-
-- Added: `--watch --json` event `usage_threshold` when a rate-limit window's used percent crosses 80 or 95 upward. Once per threshold per window, again after the window resets. Fields `provider`, `tool`, `window_kind`, `threshold`, `percent` and `resets_at` (null on other events). A reset time within 60 s is one window. Additive, schema_version stays 1. Issue #220.
-- Added: `--check --usage` prints coverage per provider and window kind: tokens per percent (k), R^2 of the fit, the closed window count, and the share of the percent change that local tokens explain. Target 95%, goal 99%. Below 95% it names the likely gap. Fewer than 3 closed windows print `not enough windows`. Issue #249.
-- Fixed: a Codex session's token total is Codex's own running total (the last `token_count` total), not a sum of per-response records. It keeps history that compaction removes from the file, and adds responses after the newest total. Issue #252.
-- Added: `--check --usage` names live Codex sessions whose total Codex has not written yet, on their own line. Also `codex per-response sum`, a report with no target. Issue #252.
-
-- Added: `--check --usage` prints window echo (shown windows against the newest source snapshot) and Codex parse against `tokens_used` (same source, not an accuracy figure). Plain text, numbers only, read only. Exit 1 only on a parse error. Issue #223.
-
-- Added: each rate-limit window has `plan` (Codex `plan_type`, null for Claude) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Part of issue #219.
-- Added: each session has `input_tokens`, `cache_read_tokens`, `cache_write_tokens` and `output_tokens` in `--json` and MCP. A source that does not report a kind gives null. Additive, schema_version stays 1. Issue #238.
-- Added: `--hermes [DB]` reads Hermes sessions read only through sqlite3. `source` gains `hermes` and sessions gain `provider`. Additive, schema_version stays 1. Issue #222.
-- Added: `--watch --json --hermes` and `--mcp --hermes` read Hermes sessions too; `list_sessions` takes `source` `hermes`. The watch reads on each write to the db and its `-wal` file, with no timer. Issue #243.
-- Added: a 2 s busy timeout on the Hermes read, and a non-UTF-8 db path is refused with one line. Issue #243.
-- Added: each rate-limit window has `provider`, `tool` and `window_kind` (`5h`, `weekly` or null) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Issue #217.
+- Added: `--check --usage` weights each token kind (fresh input, cache read, cache write, output) in the coverage fit, from 3 closed windows per active kind. Both models predict the percent, and both R² values use the percent scale. Values printed before this change use the tokens scale and do not compare. A singular fit or a negative weight uses the plain sum and says why. Per-request kinds are internal: `--json` and MCP are unchanged. Issue #262, PR #266.
+- Added: `--watch --json` event `usage_threshold` when a rate-limit window's used percent crosses 80 or 95 upward. Once per threshold per window, again after the window resets. Fields `provider`, `tool`, `window_kind`, `threshold`, `percent` and `resets_at` (null on other events). A reset time within 60 s is one window. Additive, schema_version stays 1. Issue #220, PR #254.
+- Added: `--check --usage` prints coverage per provider and window kind: tokens per percent (k), R^2 of the fit, the closed window count, and the share of the percent change that local tokens explain. The share shows only when R^2 is 0.8 or more; otherwise it prints `fit too weak to judge`. Fewer than 3 closed windows print `not enough windows`. Issue #249, PR #261.
+- Fixed: a Codex session's token total is Codex's own running total (the last `token_count` total), not a sum of per-response records. It keeps history that compaction removes from the file, and adds responses after the newest total. Issue #252, PR #257.
+- Added: `--check --usage` names live Codex sessions whose total Codex has not written yet, on their own line. Also `codex per-response sum`, a report with no target. Issue #252, PR #257.
+- Added: `--check --usage` prints window echo (shown windows against the newest source snapshot) and Codex parse against `tokens_used` (same source, not an accuracy figure). Plain text, numbers only, read only. Exit 1 only on a parse error. Issue #223, PR #251.
+- Added: each rate-limit window has `plan` (Codex `plan_type`, null for Claude) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Part of issue #219, PR #253.
+- Added: each session has `input_tokens`, `cache_read_tokens`, `cache_write_tokens` and `output_tokens` in `--json` and MCP. A source that does not report a kind gives null. Additive, schema_version stays 1. Issue #238, PR #248.
+- Added: `--hermes [DB]` reads Hermes sessions read only through sqlite3. `source` gains `hermes` and sessions gain `provider`. Additive, schema_version stays 1. Issue #222, PR #240.
+- Added: `--watch --json --hermes` and `--mcp --hermes` read Hermes sessions too; `list_sessions` takes `source` `hermes`. The watch reads on each write to the db and its `-wal` file, with no timer. Issue #243, PR #250.
+- Added: a 2 s busy timeout on the Hermes read, and a non-UTF-8 db path is refused with one line. Issue #243, PR #250.
+- Added: each rate-limit window has `provider`, `tool` and `window_kind` (`5h`, `weekly` or null) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Issue #217, PR #239.
 - Added: each rate-limit window has `observed_at`, and `stale` is also true past 15 minutes, with the age shown in the header. Additive, schema_version stays 1. Issue #218, PR #244.
+- Added: the TUI shows each session's provider, and source age by the source name. Issue #246, PR #255.
+- Added: the TUI shows `+N` for more tools, apart from the count. Issue #260, PR #263.
+- Fixed: `demo` deletes leftover demo folders of dead runs. Issue #245, PR #247.
+- Fixed: the TUI Sessions table shows whole tool names and a right margin. Issue #256, PR #259.
 
 ## v0.12.0
 
