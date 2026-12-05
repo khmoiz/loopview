@@ -130,6 +130,14 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// The config for this run. With `demo` the file is never opened: a demo shows no action or alert of the user's.
+pub fn load_config(path: &Path, demo: bool) -> Load {
+    if demo {
+        return Load::Off;
+    }
+    load(path)
+}
+
 /// Reads and parses the config. A missing file is `Off`, not an error.
 pub fn load(path: &Path) -> Load {
     match std::fs::read_to_string(path) {
