@@ -334,6 +334,27 @@
             "stale": {
               "type": "boolean",
               "description": "True when resets_at is at or before the time of the view. The window has reset: used_percent is 0."
+            },
+            "provider": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The LLM provider that sent the window: anthropic (claude) or openai (codex). Null when unknown."
+            },
+            "tool": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The agent tool that reported the window: claude-code or codex. Null when unknown."
+            },
+            "window_kind": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "5h for a 300 minute window, weekly for a 10080 minute window. Null for any other length or when window_minutes is null. Derived from window_minutes, never from the slot."
             }
           }
         }

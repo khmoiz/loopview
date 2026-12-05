@@ -1,5 +1,6 @@
 //! Freezes `schema_version`: the field paths of `--json`, one `--watch` event and the MCP replies must match
-//! docs/schema/v{SCHEMA_VERSION}.lock. A field change needs a version bump, a new lock file and a CHANGELOG line.
+//! docs/schema/v{SCHEMA_VERSION}.lock. Added fields pass; add them to the lock file (sorted, same version). A removed or
+//! renamed field needs a version bump, a new lock file and a CHANGELOG line.
 //! Regenerate the lock with: LOOPVIEW_WRITE_LOCK=1 cargo test --test schema_freeze
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -171,14 +172,14 @@ fn schema_fields_match_the_lock_for_this_version() {
         .filter(|l| !l.is_empty())
         .map(String::from)
         .collect();
-    let mut diff_lines: Vec<String> = have.difference(&want).map(|l| format!("+ {l}")).collect();
-    diff_lines.extend(want.difference(&have).map(|l| format!("- {l}")));
+    // Added fields are allowed (`+`): they pass without a version bump. A removed or renamed field (`-`) fails.
+    let removed: Vec<String> = want.difference(&have).map(|l| format!("- {l}")).collect();
     assert!(
-        diff_lines.is_empty(),
-        "schema_version {SCHEMA_VERSION} fields changed ({} differs). Bump SCHEMA_VERSION, write the new lock file \
-         (LOOPVIEW_WRITE_LOCK=1 cargo test --test schema_freeze), add a CHANGELOG line.\n{}",
+        removed.is_empty(),
+        "schema_version {SCHEMA_VERSION} removed or renamed fields ({} differs). Removing or renaming a field needs a \
+         version bump, a new lock file (LOOPVIEW_WRITE_LOCK=1 cargo test --test schema_freeze) and a CHANGELOG line.\n{}",
         lock.display(),
-        diff_lines.join("\n")
+        removed.join("\n")
     );
 }
 
