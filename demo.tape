@@ -44,6 +44,15 @@ Type "6"
 Sleep 3s
 Screenshot docs/screens/tokens.png
 
+# Sessions: one row per agent session, with its health. Enter opens one session's requests.
+Type "S"
+Sleep 3s
+Screenshot docs/screens/sessions.png
+Enter
+Sleep 2s
+Screenshot docs/screens/session-detail.png
+Backspace
+
 # Back to Flow
 Type "1"
 Sleep 2500ms

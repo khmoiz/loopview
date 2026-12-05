@@ -1,0 +1,173 @@
+# Use loopview from an orchestrator agent
+
+This guide is for an agent that runs other agents and reads loopview to decide what to do next.
+loopview is read only. Your agent reads its output. It never writes loopview's files.
+
+Every output example below comes from a real run of the built binary. The flow examples use `--demo`. The session examples use the synthetic transcripts in `tests/fixtures/claude_code`, because `--demo` does not combine with a session source.
+
+## Choose a surface
+
+| Need | Use | Output |
+|---|---|---|
+| One snapshot of the flow and the sessions | `loopview --json` | One JSON object. Schema below. |
+| A text summary in a log | `loopview --demo --plain` | Text lines. Not a stable format. |
+| A stream of session changes | `loopview --watch --json` | NDJSON, one line per change. |
+| Tool calls over MCP | `loopview --mcp` | JSON-RPC over stdio, four tools. |
+| Check the three data files | `loopview --check` | Findings and a summary. |
+
+Pick `--json` for scripts. Pick `--mcp` when your agent host calls tools.
+
+## Commands
+
+```sh
+loopview --json                                  # flow, queue and metrics as JSON
+loopview --json --claude-code                    # add Claude Code sessions
+loopview --json --codex                          # add Codex sessions
+loopview --json --claude-code --session 7f3a     # add the requests of one session
+loopview --watch --json --claude-code --codex    # stream session changes
+loopview --mcp --claude-code                     # serve the MCP tools
+loopview --check                                 # check the data files
+```
+
+`--demo` replaces the data files with an invented board. Add `--demo` to a `--json` command to try it without data. `--demo` does not combine with `--claude-code` or `--codex`.
+
+### Flow output
+
+`loopview --demo --json` prints the flow data, the queue, the metrics and the demo sessions:
+
+```
+$ loopview --demo --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(sorted(d))'
+['alarms', 'board', 'cards', 'counts', 'data_age_s', 'lanes', 'rate_limits', 'schema_version', 'sessions']
+```
+
+The shape matches the demo files in [`demo/`](../demo). The schemas are [`docs/schema/flow.schema.json`](schema/flow.schema.json) and [`docs/schema/metrics.schema.json`](schema/metrics.schema.json). Read them from the repository. Do not copy them into your code.
+
+### Session output
+
+With a session source, the output gains `schema_version` and a `sessions` array. The full shape is in [`docs/schema/sessions.schema.json`](schema/sessions.schema.json).
+
+```
+$ loopview --json --claude-code tests/fixtures/claude_code | python3 -c 'import json,sys; d=json.load(sys.stdin); print(sorted(d), d["schema_version"], len(d["sessions"]))'
+['rate_limits', 'schema_version', 'sessions'] 1 4
+```
+
+Each session object has these keys: `id`, `source`, `model`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `health`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time` and `requests`. Unknown values are `null`, never missing. The output holds counts and tool names only. It never holds prompt or output text.
+
+`health` is one of `looping`, `waiting`, `alive`, `stalled`, `gone`, `no data`, or `null`. `looping` wins over the other states.
+
+### Session filter
+
+`--session <ID_PREFIX>` sets `requests` on each matching session. It exits 1 when no session matches.
+
+```
+$ loopview --json --claude-code tests/fixtures/claude_code --session d0000001 | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d["sessions"][0]["requests"]), "requests")'
+2 requests
+```
+
+## Watch events
+
+`--watch` keeps the process open. It reads a baseline first, then prints one line for each change. It prints no line at start.
+
+Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping` and `rate_limit_reached`. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
+
+Agent hooks feed the events file that `--watch` reads. loopview never edits your agent config. See [Agent hooks](../README.md#agent-hooks-opt-in) for the hook names.
+
+The line below comes from a real `--hook` run with an invented session id. It is the input line, not a `--watch` output line. `--watch` printed no event for it, because the fixture has no live process and health changes only for a live session.
+
+```
+{"cwd":"/work/demo","event":"Notification","notification_type":"permission_prompt","session":"d0000001-0000-4000-8000-000000000001","time":1796451802}
+```
+
+A loop that waits for `looping` events reads the stream as it arrives:
+
+```sh
+loopview --watch --json --claude-code --codex | while read -r line; do
+  case "$line" in *'"event":"looping"'*) echo "$line" ;; esac
+done
+```
+
+## MCP tools
+
+Start the server with `loopview --mcp --claude-code` (or `--codex`, or `--demo`). The server answers `initialize`, `tools/list` and `tools/call`. All four tools are read only.
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `list_sessions` | `source` (optional), `limit` (1 to 200, default 20) | Sessions, newest first, in the `--json` schema, with `total` and `returned`. |
+| `get_session` | `id` (prefix, required) | Up to 5 matching sessions with their requests. |
+| `health` | none | Count per health state, and the ids of looping and stalled sessions. |
+| `recent_errors` | `hours` (default 2), `limit` | Sessions with a tool error and a record in the window. |
+
+Real reply to `health` on `--demo`:
+
+```
+{"counts":{"alive":2,"gone":2,"looping":1,"none":1,"stalled":2,"waiting":1},"looping":["5e2d7a90-3c61-4f0b-8d47-a19e6b3c2f05"],"schema_version":1,"stalled":["4d91b6e7-2c05-4f8a-a3e9-71b0d4c6e852","e1b7c4a9-0f52-4e83-b6d1-9a2c75f08e3d"]}
+```
+
+Client setup:
+
+```sh
+claude mcp add loopview -- loopview --mcp --claude-code
+```
+
+For Codex, add this to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.loopview]
+command = "loopview"
+args = ["--mcp", "--codex"]
+```
+
+Each tool call rescans the source folders. Input lines over 1 MiB get an error reply.
+
+## Exit codes
+
+From `src/main.rs`:
+
+| Code | Meaning | Example |
+|---|---|---|
+| `0` | Success. | `loopview --demo --check` |
+| `1` | A run-time failure, a check error, or no match. | `--session` matches no session. `--check` finds an error. |
+| `2` | A usage error. Bad flags, a bad `--board` name, or `--watch` or `--mcp` without a session source. | `loopview --watch --json --demo` |
+
+`--check` exits 1 on an error and 0 when there are only warnings. `--hook` and `--statusline` always exit 0.
+
+```
+$ loopview --board 'a b' --plain; echo $?
+loopview: --board takes letters, digits, '-' and '_' only: a b
+2
+```
+
+## Snippets
+
+Count looping sessions, and fail the step when there is one:
+
+```sh
+loopview --json --claude-code | python3 -c '
+import json, sys
+sessions = json.load(sys.stdin)["sessions"]
+looping = [s["id"] for s in sessions if s["health"] == "looping"]
+print("looping:", len(looping))
+sys.exit(1 if looping else 0)
+'
+```
+
+Read the newest session that has an error:
+
+```sh
+loopview --json --claude-code | python3 -c '
+import json, sys
+s = [x for x in json.load(sys.stdin)["sessions"] if x["errors"]]
+print(max(s, key=lambda x: x["last_record"] or "")["id"] if s else "none")
+'
+```
+
+Both snippets read `--json` only. They need no write access and no config.
+
+## Rules for your agent
+
+- Read `schema_version`. Stop when it is not `1`.
+- Treat `null` as unknown, not as zero.
+- Treat `no data` as a platform gap. It is not a healthy state.
+- Do not parse the `--plain` text. Use `--json` or `--mcp`.
+- Do not expect prompt or output text. loopview keeps none.
+- Actions are off by default. Only a user config file turns them on. Do not add one from an agent.
