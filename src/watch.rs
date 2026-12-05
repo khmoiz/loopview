@@ -62,7 +62,8 @@ pub fn diff_reached(old: &Reached, new: &Reached, sessions: &[Session], time: i6
 /// The `usage_threshold` events for the windows that newly reached a threshold, and the state to remember.
 /// A threshold fires once per window. It is armed again only when the window's reset time moves by more than
 /// `RESET_JITTER_S`. A drop below the threshold in the same window does not re-arm it. A stale window fires nothing
-/// and keeps its state. A window of a source with no session is skipped, so the first session of that source gets
+/// and keeps its state. Each poll compares the reset time with the previous poll's, so drift cannot add up.
+/// A window of a source with no session is skipped, so the first session of that source gets
 /// its event. Lower thresholds come first.
 pub fn usage_crossings(
     old: &Usage,
@@ -83,8 +84,9 @@ pub fn usage_crossings(
                 (a, b) => a == b,
             };
             if !same {
-                (reset, fired) = (w.resets_at, Vec::new());
+                fired = Vec::new();
             }
+            reset = w.resets_at;
             for t in THRESHOLDS {
                 if !fired.contains(&t) && w.used_percent >= f64::from(t) {
                     fired.push(t);
@@ -470,6 +472,19 @@ mod tests {
         // 61 s apart is a different window: armed again.
         let (ev, _) = usage_crossings(&s, &snap(86.0, 9_061, now + 3), &sessions, now + 3);
         assert_eq!(ev.len(), 1);
+    }
+
+    #[test]
+    fn usage_threshold_drifting_reset_in_steps_under_a_minute_fires_once() {
+        let (sessions, now) = ([claude("a", 1)], 5_000);
+        let (_, s) = usage_crossings(&Usage::new(), &snap(70.0, 9_000, now), &sessions, now);
+        // Each poll moves the reset 30 s: 60 s from the first poll, 90 s by the fourth.
+        let (ev, s) = usage_crossings(&s, &snap(85.0, 9_030, now + 1), &sessions, now + 1);
+        assert_eq!(ev.len(), 1);
+        let (ev, s) = usage_crossings(&s, &snap(86.0, 9_060, now + 2), &sessions, now + 2);
+        assert!(ev.is_empty());
+        let (ev, _) = usage_crossings(&s, &snap(87.0, 9_090, now + 3), &sessions, now + 3);
+        assert!(ev.is_empty());
     }
 
     #[test]
