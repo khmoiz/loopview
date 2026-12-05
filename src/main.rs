@@ -607,8 +607,10 @@ fn watch(cli: &Cli) -> ExitCode {
         .filter(|d| !d.as_os_str().is_empty())
         .map(PathBuf::from)
         .filter(|d| std::fs::create_dir_all(d).is_ok());
+    let deadline = watch::waiting_deadline(std::env::var("LOOPVIEW_WAITING_MINUTES").ok().as_deref());
     // Alert commands come from `[alerts]` in the actions config. None unless the user wrote that table.
     let alerts = actions::alerts_from(&actions::config_path());
+
     match watch::run(
         &sources,
         events_dir.as_deref(),
@@ -617,6 +619,7 @@ fn watch(cli: &Cli) -> ExitCode {
         read,
         now_epoch,
         disk,
+        deadline,
         &mut std::io::stdout().lock(),
     ) {
         Ok(()) => ExitCode::SUCCESS,

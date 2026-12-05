@@ -4,6 +4,8 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.14.0)
 
+- Added: `--watch --json` event `waiting_on_human` fires once when a session has been in health `waiting` (a permission prompt from the hook sink) for longer than `LOOPVIEW_WAITING_MINUTES` (default 10; a bad value is refused with one line). Fields `waiting_since` (hook event time) and `deadline_s`. The existing watch timer wakes at the deadline. Additive, schema_version stays 1. Issue #227.
+
 - Fixed: the events schema allows source hermes (sent since #250). Issue #228, PR #282.
 - Added: `--watch --json` event `disk_low` when free space on the disk that holds the agent data falls below the threshold: `LOOPVIEW_DISK_LOW_GB` (GB, default 10). Read at most once a minute, on a watch read, with no timer; hook lines reach it through the sink folder. `session` is null and `source` names the watched source. Once per downward crossing, re-armed 1 GB above the threshold. Fields `free_bytes` and `threshold_bytes`. Windows gives no reading. Additive, schema_version stays 1. Issue #228.
 - Added: an `[alerts]` table in the actions config runs one user command per `--watch` event name. Argv only, no shell, no placeholders, the event line on stdin, output discarded, 30 s timeout, one log line per run. Off unless the table exists. Issue #229.
