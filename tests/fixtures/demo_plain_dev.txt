@@ -2,7 +2,7 @@ Overall health: red.
 done_without_ack: 2 (red; threshold green 0)
 escalation_rate: 0.2 (amber; threshold green 0.1 or less; amber 0.25 or less)
 schema_fault_rate: 0.08 (amber; threshold green 0.05 or less; amber 0.15 or less)
-pass_at_1: 0.72 (green; threshold green 0.6 or more; amber 0.4 or more)
+pass_at_1: 0.692 (green; threshold green 0.6 or more; amber 0.4 or more)
 unhooked_actions: 0 (green; threshold green 0; amber 5 or less)
 Data age: <masked>
 Agent sessions: 10 (Claude Code 7, Codex 3)
@@ -16,7 +16,7 @@ a58e0f3c-6d27-4b91-8c40-e2f7193b5d06 claude-haiku-4-5 turns 17 tools 39 errors 2
 e1b7c4a9-0f52-4e83-b6d1-9a2c75f08e3d gpt-5-codex turns 26 tools 61 errors 1 peak 88100
 98c06d2b-e4a1-47f5-9b38-3d6e0a1c7f29 claude-sonnet-4-5 turns 73 tools 205 errors 4 peak 163500
 3b5f82e6-a9d0-4c17-8e24-6f1b09d3a7c5 gpt-5-codex turns 12 tools 28 errors 1 peak 41700
-Requests of the newest 5 sessions: session time model prompt output error tools
+Requests of the newest 5 sessions, times in UTC: session time model prompt output error tools
 7f3a9c21 11:54:51 sonnet-4-5 81425 1181 - Read,Grep
 7f3a9c21 11:56:27 sonnet-4-5 103595 1106 - Edit
 7f3a9c21 11:57:19 sonnet-4-5 125954 367 err Bash
@@ -35,19 +35,19 @@ c2e8d104 11:51:31 gpt-5-codex 52240 702 - shell
 c2e8d104 11:52:42 gpt-5-codex 74125 748 - apply_patch
 c2e8d104 11:53:20 gpt-5-codex 96400 1856 err shell,update_plan
 Owner queue (waits on you): 1
-  API-20                   orchestrator     owner     5d  [dev] webhook signing key rotation
+  API-20                   orchestrator     owner   4d 14h  [dev] webhook signing key rotation
 Role queues
   Role               Ready Oldest In flight
-  orchestrator           3     2h         0
+  orchestrator           3 1h 30m         0
   reviewer-fable         0     0m         0
   reviewer-sonnet        0     0m         1
   worker-haiku           2    21m         1
   worker-sonnet          0     0m         0
 Dead-letter ladder: base 5, higher 2, top 0, advisor 1
 Open cards: 7 = owner 1 + in flight 2 + ready 1 + other 3
-  API-12                   worker-haiku     run      70m  [dev] rate limit the search endpoint
-  WEB-8                    reviewer-sonnet  run       6m  [dev] keyboard focus in the date picker
-  OPS-7                    worker-haiku     queued    6m  [ops] trim the build cache
-  WEB-9                    worker-haiku     deps     21m  [dev] focus ring on the tabs
-  OPS-8                    orchestrator     parked    2h  [ops] rotate the staging certificates
-  API-22                   orchestrator     queued   24m  [dev] migrate the search index
+  API-12                   worker-haiku     run     1h 10m  [dev] rate limit the search endpoint
+  WEB-8                    reviewer-sonnet  run         6m  [dev] keyboard focus in the date picker
+  OPS-7                    worker-haiku     queued      6m  [ops] trim the build cache
+  WEB-9                    worker-haiku     deps       21m  [dev] focus ring on the tabs
+  OPS-8                    orchestrator     parked  1h 30m  [ops] rotate the staging certificates
+  API-22                   orchestrator     queued     24m  [dev] migrate the search index

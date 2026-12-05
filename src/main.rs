@@ -465,7 +465,12 @@ fn view(cli: &Cli) -> ExitCode {
     if cli.plain || !std::io::stdout().is_terminal() {
         // write_all, not print!: a closed pipe (`loopview --plain | head`) must end quietly, and print! panics on it.
         let queue_path = cli.queue.clone().unwrap_or_else(data::queue_file);
-        let requests = match plain::requests(&metrics.sessions, claude::local_offset(), cli.session.as_deref()) {
+        let requests = match plain::requests(
+            &metrics.sessions,
+            claude::local_offset(),
+            &claude::local_zone(),
+            cli.session.as_deref(),
+        ) {
             Ok(text) => text,
             Err(why) => {
                 let _ = std::io::Write::write_all(&mut std::io::stdout(), why.as_bytes());
@@ -483,6 +488,7 @@ fn view(cli: &Cli) -> ExitCode {
     let mut app = App::new(metrics, file, cli.board.clone(), now);
     app.text = cli.filter.clone().unwrap_or_default();
     app.utc_offset = claude::local_offset();
+    app.zone = claude::local_zone();
     if ingest_only && !app.metrics.sessions.is_empty() {
         app.page = app::Page::Sessions;
     }

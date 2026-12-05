@@ -771,14 +771,16 @@ pub fn parse_iso(s: &str) -> Option<i64> {
     Some(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se - offset)
 }
 
-/// The local clock `HH:MM:SS` at epoch `t`, in the wall-clock offset of the ISO time `base` (the flow file's
-/// generated time). None when `base` is not an ISO time.
-pub fn clock_at(base: &str, t: i64) -> Option<String> {
-    let base_epoch = parse_iso(base)?;
-    let num = |a: usize, z: usize| base.get(a..z)?.parse::<i64>().ok();
-    let wall = num(11, 13)? * 3600 + num(14, 16)? * 60 + num(17, 19)?;
-    let secs = (wall + t - base_epoch).rem_euclid(86_400);
-    Some(format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60))
+/// The local clock `HH:MM:SS` of ISO time `s` at UTC offset `offset` seconds. None when `s` is not an ISO time.
+/// Every human-facing clock goes through this and `claude::hms`, so the screen and `--plain` agree.
+pub fn clock_of(s: &str, offset: i64) -> Option<String> {
+    parse_iso(s).map(|t| crate::claude::hms(Some(t), offset))
+}
+
+/// `YYYY-MM-DD HH:MM` of epoch `t` in the local clock at UTC offset `offset` seconds.
+pub fn local_stamp(t: i64, offset: i64) -> String {
+    let iso = iso_utc(t + offset);
+    format!("{} {}", &iso[..10], &iso[11..16])
 }
 
 /// The UTC time of epoch `t` as `YYYY-MM-DDTHH:MM:SSZ`, the form `parse_iso` reads (demo mode writes it).

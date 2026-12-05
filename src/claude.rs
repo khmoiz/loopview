@@ -973,6 +973,17 @@ pub fn local_offset() -> i64 {
     }
 }
 
+/// The local zone's short name from `date +%Z` (`EST`). `UTC` when `date` is missing.
+pub fn local_zone() -> String {
+    let out = std::process::Command::new("date").arg("+%Z").output().ok();
+    let z = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    if z.is_empty() {
+        "UTC".to_string()
+    } else {
+        z
+    }
+}
+
 /// `HH:MM:SS` of epoch `t` at UTC offset `offset` seconds; `--:--:--` when unknown.
 pub fn hms(t: Option<i64>, offset: i64) -> String {
     t.map_or_else(
