@@ -1853,8 +1853,9 @@ fn failures_chart_labels_are_whole_or_short_at_80_columns() {
     let mut app = flow_app();
     app.handle_key(key('5'));
     let rows = page(&app, 80, 24);
+    // Three causes have a value here (spec has none), so the bars are wide enough for `executor` whole.
     let r = &rows[row_with(&rows, &["exec", "orch", "unknown"])];
-    assert!(!r.contains("execut") && !r.contains("orches"), "{r}");
+    assert!(!r.contains('…') && !r.contains("orches"), "{r}");
 }
 
 #[test]
@@ -2404,6 +2405,101 @@ fn cut_detector_finds_cut_numbers_and_passes_whole_ones() {
     assert!(cut_numbers(&full, &rows(&["head", "tabs", "Job  150.0 k"])).is_empty());
 }
 
+/// More detector cases: k and M units, a duration, a percentage, a date, `3 of 38`, and a wrapped line.
+#[test]
+fn cut_detector_handles_units_times_dates_and_wraps() {
+    let rows = |a: &[&str]| -> Vec<String> { a.iter().map(|s| s.to_string()).collect() };
+    let full = rows(&[
+        "head",
+        "tabs",
+        "Tokens  12.5k  3.4M  x",
+        "Age  1h 30m  y",
+        "Rate  48.5%  z",
+        "Date  2026-12-02  w",
+        "Card  3 of 38  v",
+        "Open cards: 7 = owner 1 + in flight 2 + ready 1",
+    ]);
+    let check = |narrow: &[&str]| {
+        let mut n = rows(&["head", "tabs"]);
+        n.extend(rows(narrow));
+        cut_numbers(&full, &n)
+    };
+    // Whole values pass.
+    assert!(check(&["Tokens  12.5k  3.4M"]).is_empty());
+    assert!(check(&["Age  1h 30m"]).is_empty());
+    assert!(check(&["Rate  48.5%"]).is_empty());
+    assert!(check(&["Date  2026-12-02"]).is_empty());
+    assert!(check(&["Card  3 of 38"]).is_empty());
+    // Cut values fail.
+    assert!(!check(&["Tokens  2.5k"]).is_empty(), "left cut of 12.5k");
+    assert!(!check(&["Tokens  3.…"]).is_empty(), "right cut of 3.4M");
+    assert!(!check(&["Rate  8.5%"]).is_empty(), "left cut of 48.5%");
+    assert!(!check(&["Card  3 of"]).is_empty(), "dropped 38");
+    // A line wrapped onto two rows shows each number whole: it passes.
+    assert!(check(&["Open cards: 7 = owner 1 +", "in flight 2 + ready 1"]).is_empty());
+    // A line cut with `…` that hides numbers fails.
+    assert!(!check(&["Open cards: 7 = owner 1 + in…"]).is_empty());
+}
+
+/// The Fails chart rows from the rendered buffer: the label row (the row above the Findings rule) and the row above it
+/// (the bars' bottom row), cut to the left half (the chart panel).
+fn fails_chart_rows(w: u16) -> (String, String) {
+    let rows = page(&demo_app(Page::Failures, false), w, 40);
+    let rule = rows.iter().position(|r| r.contains("Findings")).unwrap();
+    let half = |r: &String| -> String { r.chars().take(w as usize / 2).collect() };
+    (half(&rows[rule - 1]), half(&rows[rule - 2]))
+}
+
+/// Fails at 40 columns: the chart label row holds four distinct labels: `exec`, `orch`, `spec`, `unk`.
+#[test]
+fn fails_bar_labels_are_distinct_at_40_columns() {
+    let (labels, _) = fails_chart_rows(40);
+    assert_eq!(labels.split_whitespace().collect::<Vec<_>>(), ["exec", "orch", "spec", "unk"], "{labels:?}");
+}
+
+/// Fails: each label starts in its bar's start column, and the zero cause (`unk`) shows `0`.
+#[test]
+fn fails_bar_labels_line_up_with_their_bars() {
+    for w in [40, 60, 80, 120] {
+        let (labels, bars) = fails_chart_rows(w);
+        let starts = |r: &str, word: bool| -> Vec<usize> {
+            let c: Vec<char> = r.chars().collect();
+            (0..c.len())
+                .filter(|&i| {
+                    let on = |ch: char| if word { ch.is_alphanumeric() } else { ch != ' ' };
+                    on(c[i]) && (i == 0 || !on(c[i - 1]))
+                })
+                .collect()
+        };
+        let (l, b) = (starts(&labels, true), starts(&bars, false));
+        assert_eq!(l.len(), 4, "{w}: {labels:?}");
+        assert_eq!(l, b, "{w} columns:\n{bars}\n{labels}");
+        let unk = l[3];
+        assert_eq!(bars.chars().nth(unk), Some('0'), "{w}: unk shows no 0:\n{bars}");
+    }
+}
+
+/// Fails at 60 columns: a Worker cell that leaves out the model ends in `…`.
+#[test]
+fn fails_worker_cell_has_ellipsis_at_60_columns() {
+    let rows = page(&demo_app(Page::Failures, false), 60, 40);
+    let workers: Vec<&String> = rows.iter().filter(|r| r.contains("worker-haiku")).collect();
+    assert!(!workers.is_empty(), "{}", rows.join("\n"));
+    for r in workers {
+        assert!(r.contains("claude") || r.contains('…'), "Worker cell is cut with no `…`: {r}");
+    }
+}
+
+/// A table that cannot show its first Number column shows one summary line: Applications Fill errors at 40.
+#[test]
+fn table_without_room_for_numbers_shows_one_summary_line() {
+    let text = page_text(&demo_app(Page::Applications, false), 40, 40);
+    assert!(text.contains("2 platforms (widen") && text.contains("to see)"), "{text}");
+    assert!(!text.contains("Platform    Records"), "{text}");
+    let wide = page_text(&demo_app(Page::Applications, false), 120, 40);
+    assert!(!wide.contains("widen to see"), "{wide}");
+}
+
 #[test]
 fn no_number_is_cut_on_any_page_at_any_width() {
     // Every page and detail of `--demo` at 30 to 120 columns, 24 and 40 rows. A narrow screen may drop a whole line
@@ -2411,12 +2507,6 @@ fn no_number_is_cut_on_any_page_at_any_width() {
     let mut shown = 0;
     let mut bad = Vec::new();
     for p in demo_app(Page::Flow, false).pages() {
-        // shortcut: Roles (tall tables) and Models (detail and cards) still use table_right and cut numbers; the
-        // next PR of #328 moves them to table_fit, with the Fails follow-ups.
-        const PENDING: [Page; 2] = [Page::Roles, Page::Models];
-        if PENDING.contains(&p) {
-            continue;
-        }
         for open in [false, true] {
             for h in [24, 40] {
                 // The reference is the 120 and 200 column screens together: a page may show a column only from
