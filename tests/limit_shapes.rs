@@ -1,9 +1,9 @@
 //! Synthetic Codex usage-limit stop and Claude Code 429 records (key shapes from local transcripts, fake values).
 //! Sources: Codex CLI 0.167.0 (cli_version), Claude Code 2.1.323 (version). Health and reason follow #225.
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use loopview::{claude, codex, procs};
+use loopview::{claude, codex, procs, watch};
 
 /// The one session of a fixture dir, with health set as `loopview` sets it when the agent process is gone.
 fn health_of(
@@ -14,7 +14,7 @@ fn health_of(
     let mut s = if codex_src { codex::read_dir(dir).sessions } else { claude::read_dir(dir).sessions };
     assert_eq!(s.len(), 1, "one session in {}", dir.display());
     let now = s[0].last_record.expect("a record time") + now_after;
-    procs::set_health(&mut s, Some(&[]), &HashMap::new(), now);
+    procs::set_health(&mut s, Some(&[]), &HashMap::new(), None, now);
     (s[0].health, s[0].limit_reason, s[0].clone())
 }
 
@@ -92,4 +92,77 @@ fn codex_later_turn_ends_the_limit_stop() {
 fn limit_stop_does_not_count_as_a_request_or_turn() {
     let (_, _, s) = health_of(Path::new("tests/fixtures/limit_shapes/claude"), false, 60);
     assert_eq!((s.turns, s.requests.len()), (0, 0));
+}
+
+/// A session whose newest record is `t` and whose limit stop is at `t`: a Codex usage limit, or a Claude 429.
+fn stop(source: claude::Source, reason: &'static str, t: i64) -> claude::Session {
+    claude::Session {
+        id: "s1".into(),
+        source,
+        last_record: Some(t),
+        limit_stop: Some((t, reason)),
+        ..Default::default()
+    }
+}
+
+/// Codex rate limits: the primary window at `pct`, resetting at `resets`, observed at `time`.
+fn codex_rates(pct: f64, resets: i64, time: i64) -> BTreeMap<String, loopview::ratelimit::RateLimits> {
+    let v = serde_json::json!({"primary": {"used_percent": pct, "window_minutes": 300, "resets_at": resets}});
+    BTreeMap::from([("codex".to_string(), loopview::ratelimit::from_payload(&v, time).unwrap())])
+}
+
+/// Health of one session with the Codex hold from `rates` at `now`, no agent process running.
+fn health_held(
+    s: claude::Session,
+    rates: &BTreeMap<String, loopview::ratelimit::RateLimits>,
+    now: i64,
+) -> claude::Session {
+    let mut v = vec![s];
+    let hold = loopview::ratelimit::codex_hold(rates, now);
+    procs::set_health(&mut v, Some(&[]), &HashMap::new(), hold, now);
+    v.remove(0)
+}
+
+const NOW: i64 = 2_000_000;
+
+#[test]
+fn codex_usage_stop_3h_old_is_held_until_its_fresh_window_resets() {
+    let rates = codex_rates(100.0, NOW + 3600, NOW - 60);
+    let s = health_held(stop(claude::Source::Codex, "usage_limit", NOW - 3 * 3600), &rates, NOW);
+    assert_eq!((s.health, s.limit_reason), (Some("limit_stopped"), Some("usage_limit")));
+    assert_eq!(s.limit_until, Some(NOW + 3600));
+}
+
+#[test]
+fn codex_usage_stop_is_not_held_after_its_window_resets() {
+    let rates = codex_rates(100.0, NOW + 3600, NOW - 60);
+    let s = health_held(stop(claude::Source::Codex, "usage_limit", NOW - 3 * 3600), &rates, NOW + 3600);
+    assert_eq!((s.health, s.limit_until), (None, None));
+}
+
+#[test]
+fn codex_usage_stop_with_a_stale_window_keeps_the_2h_rule() {
+    // Observed 1 h before now: stale (older than 15 min), so it does not hold.
+    let rates = codex_rates(100.0, NOW + 3600, NOW - 3600);
+    let s = health_held(stop(claude::Source::Codex, "usage_limit", NOW - 3 * 3600), &rates, NOW);
+    assert_eq!((s.health, s.limit_until), (None, None));
+}
+
+#[test]
+fn claude_429_3h_old_is_not_held() {
+    let rates = codex_rates(100.0, NOW + 3600, NOW - 60);
+    let s = health_held(stop(claude::Source::Claude, "rate_limit", NOW - 3 * 3600), &rates, NOW);
+    assert_eq!((s.health, s.limit_until), (None, None));
+}
+
+#[test]
+fn limit_stopped_event_carries_resets_at() {
+    let rates = codex_rates(100.0, NOW + 3600, NOW - 60);
+    let held = health_held(stop(claude::Source::Codex, "usage_limit", NOW - 3 * 3600), &rates, NOW);
+    let ev = watch::diff(&watch::State::new(), &watch::state(&[held]), NOW);
+    assert_eq!(ev[0]["event"], "limit_stopped");
+    assert_eq!(ev[0]["resets_at"], NOW + 3600);
+    let plain = health_held(stop(claude::Source::Claude, "rate_limit", NOW - 60), &rates, NOW);
+    let ev = watch::diff(&watch::State::new(), &watch::state(&[plain]), NOW);
+    assert_eq!(ev[0]["resets_at"], serde_json::Value::Null);
 }

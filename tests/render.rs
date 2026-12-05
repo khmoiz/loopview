@@ -2033,6 +2033,7 @@ fn sessions_page_puts_the_live_session_first_at_80_columns() {
         &mut app.metrics.sessions,
         Some(&claude),
         &loopview::procs::parse_lsof("p1\nn/work/demo"),
+        None,
         NOW,
     );
     app.page = Page::Sessions;

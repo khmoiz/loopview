@@ -315,7 +315,7 @@ fn view(cli: &Cli) -> ExitCode {
                 );
             }
             let mut sessions = i.sessions.clone();
-            set_health(&mut sessions, now_epoch());
+            set_health(&mut sessions, loopview::ratelimit::codex_hold(&i.rate_limits, now_epoch()), now_epoch());
             for s in &sessions {
                 if let Some(h) = s.health {
                     println!("session {}: {h}", s.id);
@@ -363,7 +363,7 @@ fn view(cli: &Cli) -> ExitCode {
         metrics.rate_limits = ingest.as_ref().map(|i| i.rate_limits.clone()).unwrap_or_default();
         metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
         gitinfo::fill(&mut metrics.sessions);
-        set_health(&mut metrics.sessions, now);
+        set_health(&mut metrics.sessions, loopview::ratelimit::codex_hold(&metrics.rate_limits, now), now);
         join_statusline(cli, &mut metrics.sessions, &mut metrics.rate_limits);
     }
     if cli.json {
@@ -499,7 +499,7 @@ fn mcp_sessions(cli: &Cli, caches: &mut (claude::Cache, codex::Cache)) -> (Vec<l
         rates.extend(i.rate_limits);
     }
     all.sort_by_key(|s| std::cmp::Reverse(s.last_record));
-    set_health(&mut all, now_epoch());
+    set_health(&mut all, loopview::ratelimit::codex_hold(&rates, now_epoch()), now_epoch());
     join_statusline(cli, &mut all, &mut rates);
     (all, rates)
 }
@@ -573,7 +573,12 @@ fn watch(cli: &Cli) -> ExitCode {
         if !fresh {
             snap = Some((ProcSnap::take(), all.iter().map(|x| x.id.clone()).collect()));
         }
-        apply_health(&mut all, &snap.as_ref().expect("set above").0, now_epoch());
+        apply_health(
+            &mut all,
+            &snap.as_ref().expect("set above").0,
+            loopview::ratelimit::codex_hold(&rates, now_epoch()),
+            now_epoch(),
+        );
         join_statusline(cli, &mut all, &mut rates);
         (all, rates)
     };
@@ -600,9 +605,9 @@ fn watch(cli: &Cli) -> ExitCode {
     }
 }
 
-/// Sets session health from the live process list and the agent cwds.
-fn set_health(sessions: &mut [loopview::claude::Session], now: i64) {
-    apply_health(sessions, &ProcSnap::take(), now);
+/// Sets session health from the live process list and the agent cwds. `codex_hold` is `ratelimit::codex_hold`.
+fn set_health(sessions: &mut [loopview::claude::Session], codex_hold: Option<i64>, now: i64) {
+    apply_health(sessions, &ProcSnap::take(), codex_hold, now);
 }
 
 /// One `ps` (and agent cwd) read, with the time it was taken.
@@ -620,8 +625,8 @@ impl ProcSnap {
     }
 }
 
-fn apply_health(sessions: &mut [loopview::claude::Session], snap: &ProcSnap, now: i64) {
-    procs::set_health(sessions, snap.list.as_deref(), &snap.cwds, now);
+fn apply_health(sessions: &mut [loopview::claude::Session], snap: &ProcSnap, codex_hold: Option<i64>, now: i64) {
+    procs::set_health(sessions, snap.list.as_deref(), &snap.cwds, codex_hold, now);
     hooks::apply(sessions, &hooks::read(&hooks::events_path()));
 }
 

@@ -125,7 +125,7 @@ fn frozen() -> BTreeSet<String> {
     walk("json", "", &all, &mut out);
     walk("json", "", &with_requests, &mut out);
 
-    let new: State = [("x".to_string(), (Source::Codex, Some("alive"), None))].into();
+    let new: State = [("x".to_string(), (Source::Codex, Some("alive"), None, None))].into();
     walk("watch", "", &diff(&State::new(), &new, 1)[0], &mut out);
     // The event names the code emits, so a rename in src/watch.rs fails the lock too.
     for name in loopview::watch::EVENTS {
