@@ -1,3 +1,4 @@
+code/watch event=disk_low
 code/watch event=health_changed
 code/watch event=limit_stopped
 code/watch event=looping
@@ -239,6 +240,7 @@ mcp/recent_errors sessions[].window_share
 mcp/recent_errors total
 mcp/recent_errors window_s
 schema/events event
+schema/events event=disk_low
 schema/events event=health_changed
 schema/events event=limit_stopped
 schema/events event=looping
@@ -246,6 +248,7 @@ schema/events event=rate_limit_reached
 schema/events event=session_gone
 schema/events event=session_started
 schema/events event=usage_threshold
+schema/events free_bytes
 schema/events from
 schema/events percent
 schema/events provider
@@ -259,7 +262,9 @@ schema/events session
 schema/events source
 schema/events source=claude
 schema/events source=codex
+schema/events source=hermes
 schema/events threshold
+schema/events threshold_bytes
 schema/events time
 schema/events to
 schema/events tool
@@ -389,6 +394,7 @@ schema/sessions sessions[].top_tools[].name
 schema/sessions sessions[].turns
 schema/sessions sessions[].window_share
 watch event
+watch free_bytes
 watch from
 watch percent
 watch provider
@@ -398,6 +404,7 @@ watch schema_version
 watch session
 watch source
 watch threshold
+watch threshold_bytes
 watch time
 watch to
 watch tool
