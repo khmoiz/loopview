@@ -24,9 +24,7 @@ pub const THRESHOLDS: [u32; 2] = [80, 95];
 /// What a watch remembers per window (`source/slot`): its reset time and the thresholds already reported in it.
 pub type Usage = BTreeMap<String, (Option<i64>, Vec<u32>)>;
 
-/// Codex sends `resets_at` as record time plus seconds left, so one window can show reset times a second apart.
-/// Reset times within this many seconds are the same window.
-const RESET_JITTER_S: i64 = 60;
+use crate::ratelimit::RESET_JITTER_S;
 
 /// What a watch remembers per session id: source and health.
 pub type State = BTreeMap<String, (Source, Option<&'static str>)>;

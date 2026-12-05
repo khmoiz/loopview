@@ -50,8 +50,11 @@ pub fn burn_rate(w: &Window) -> Option<f64> {
     (rate >= 0.0).then_some(rate)
 }
 
+/// Reset times at most this far apart (seconds) are one window (decision loopview.threshold-rearm).
+pub const RESET_JITTER_S: i64 = 60;
+
 /// Sets `prior` on the windows of `newest`: the oldest snapshot in `history` with the same window kind and reset
-/// time. A window with no kind or no reset time gets no prior. Ties on the oldest time keep the first seen.
+/// time (within `RESET_JITTER_S`). A window with no kind or no reset time gets no prior. Ties on the oldest time keep the first seen.
 pub fn with_prior(newest: &mut RateLimits, history: &[RateLimits]) {
     for slot in [&mut newest.primary, &mut newest.secondary] {
         let Some(w) = slot.as_mut() else { continue };
@@ -59,7 +62,10 @@ pub fn with_prior(newest: &mut RateLimits, history: &[RateLimits]) {
         let mut points = Vec::new();
         for h in history {
             for hw in [&h.primary, &h.secondary].into_iter().flatten() {
-                let same = window_kind(hw.window_minutes) == Some(kind) && hw.resets_at == Some(resets);
+                // Codex sends reset times as record time plus seconds left: they jitter, so a window is a reset time
+                // within `RESET_JITTER_S` of this one.
+                let same = window_kind(hw.window_minutes) == Some(kind)
+                    && hw.resets_at.is_some_and(|r| (r - resets).abs() <= RESET_JITTER_S);
                 if let (true, Some(t)) = (same, hw.observed_at) {
                     points.push((t, hw.used_percent));
                 }
@@ -204,12 +210,15 @@ pub fn set_shares(sessions: &mut [Session], rates: &BTreeMap<String, RateLimits>
     for (key, tool) in [("claude", Source::Claude), ("codex", Source::Codex)] {
         let Some(r) = rates.get(key) else { continue };
         let Some(w) = r.primary.as_ref() else { continue };
-        let (Some(resets), Some(len)) = (w.resets_at, w.window_minutes) else { continue };
+        let (Some(resets), Some(len), Some(provider)) = (w.resets_at, w.window_minutes, w.provider) else { continue };
         if resets <= r.time || len == 0 {
             continue;
         }
         let start = resets - len as i64 * 60;
-        let idx: Vec<usize> = (0..sessions.len()).filter(|&i| sessions[i].source == tool).collect();
+        // Group by provider and tool: the sessions of this window's provider (from the model prefix) and tool.
+        let idx: Vec<usize> = (0..sessions.len())
+            .filter(|&i| sessions[i].source == tool && sessions[i].provider.as_deref() == Some(provider))
+            .collect();
         let counts: Vec<u64> = idx
             .iter()
             .map(|&i| {
@@ -592,7 +601,32 @@ mod tests {
     /// Invented window at one snapshot: `observed` is the record time, `pct` the used share, same reset in all.
     fn snap_at(observed: i64, pct: f64, resets: i64) -> RateLimits {
         let v = json!({"primary": {"used_percent": pct, "window_minutes": 300, "resets_at": resets}});
-        build(&v, observed, Some(observed)).expect("snapshot")
+        let mut r = build(&v, observed, Some(observed)).expect("snapshot");
+        tag(&mut r, "anthropic", "claude-code");
+        r
+    }
+
+    /// Two snapshots whose reset times differ by 1 s (Codex jitter) form one run: 10% at 1000 s, 25% at 4600 s, the
+    /// newer one's reset 1 s later. Rate = 15.0 as in `burn_rate_from_two_snapshots`.
+    #[test]
+    fn jittered_reset_times_form_one_window() {
+        let mut newest = snap_at(4600, 25.0, 20_001);
+        let hist = [snap_at(1000, 10.0, 20_000), newest.clone()];
+        with_prior(&mut newest, &hist);
+        assert_eq!(burn_rate(newest.primary.as_ref().expect("window")), Some(15.0));
+    }
+
+    /// Reset times more than 60 s apart are two windows: no prior, null rate.
+    #[test]
+    fn reset_times_over_the_jitter_are_separate_windows() {
+        let mut newest = snap_at(4600, 25.0, 20_000);
+        let hist = [snap_at(1000, 10.0, 20_000 - RESET_JITTER_S - 1), newest.clone()];
+        with_prior(&mut newest, &hist);
+        assert_eq!(burn_rate(newest.primary.as_ref().expect("window")), None);
+        let mut edge = snap_at(4600, 25.0, 20_000);
+        let hist = [snap_at(1000, 10.0, 20_000 - RESET_JITTER_S), edge.clone()];
+        with_prior(&mut edge, &hist);
+        assert_eq!(burn_rate(edge.primary.as_ref().expect("window")), Some(15.0), "exactly 60 s is one window");
     }
 
     /// Hand-worked: 10% at t=1000 s and 25% at t=4600 s, one reset at t=20000 s. Rate = (25 - 10) / ((4600 - 1000) / 3600 h)
@@ -668,6 +702,7 @@ mod tests {
         let sess = |id: &str, requests: Vec<crate::claude::Request>| Session {
             id: id.to_string(),
             source: Source::Claude,
+            provider: Some("anthropic".to_string()),
             requests,
             ..Default::default()
         };

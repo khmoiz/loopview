@@ -1653,7 +1653,7 @@ fn whole_entries(entries: &[String], w: usize) -> String {
     shown
 }
 
-/// The primary window of the session's tool, as `(provider, label, rate text)`. None for a tool with no window (Hermes),
+/// The primary window of the session's tool, as `(source key, label, rate text)`. None for a tool with no window (Hermes),
 /// a stale window, or a source with no snapshot. The rate text is `+4.1%/h`, or `no data`.
 fn session_window_rate(s: &crate::claude::Session, app: &App) -> Option<(&'static str, String, String)> {
     let key = match s.source {
@@ -1664,11 +1664,8 @@ fn session_window_rate(s: &crate::claude::Session, app: &App) -> Option<(&'stati
     let now = app.metrics.generated_epoch.unwrap_or(app.now);
     let r = app.metrics.rate_limits.get(key)?.at(now);
     let w = r.primary.as_ref().filter(|w| !w.stale)?;
-    Some((
-        w.provider.unwrap_or("?"),
-        crate::ratelimit::label(w.window_minutes, "primary"),
-        rate_text(crate::ratelimit::burn_rate(w)),
-    ))
+    // The source key names the window, as the header and the Sessions title do: `claude 5h`.
+    Some((key, crate::ratelimit::label(w.window_minutes, "primary"), rate_text(crate::ratelimit::burn_rate(w))))
 }
 
 /// A burn rate for the screen: `+4.1%/h`, or `no data` when there is none.
@@ -1702,7 +1699,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     // The share of the window's tokens this session used. `no data` when it has no value.
     let share = s.window_share.map_or("no data".to_string(), |p| format!("{:.0}%", p * 100.0));
     let id: String = s.id.chars().take(8).collect();
-    // The sub-header adds the window rate of the session's tool: `· anthropic 5h +4.1%/h`. It is dropped when the
+    // The sub-header adds the window rate of the session's tool: `· claude 5h +4.1%/h`. It is dropped when the
     // title would not fit, so no word is cut.
     let rate = session_window_rate(s, app).map(|(provider, label, burn)| format!(" · {provider} {label} {burn}"));
     let width = (area.width as usize).saturating_sub(2);
