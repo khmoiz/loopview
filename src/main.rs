@@ -141,8 +141,12 @@ const SWEEP_AGE: Duration = Duration::from_secs(24 * 3600);
 // shortcut: cleanup happens at the next demo run, not at the signal. Upgrade to a signal handler only if a user
 // needs the folder gone at once.
 fn sweep_dead_demo_dirs(tmp: &Path) {
-    // An empty list is no list: a working `ps` always lists at least one process.
-    let live: Option<Vec<u32>> = procs::list().filter(|p| !p.is_empty()).map(|p| p.iter().map(|x| x.pid).collect());
+    // An empty list is no list: a working `ps` always lists at least one process. Windows uses no list: its `ps` is MSYS (#268).
+    let live: Option<Vec<u32>> = if cfg!(unix) {
+        procs::list().filter(|p| !p.is_empty()).map(|p| p.iter().map(|x| x.pid).collect())
+    } else {
+        None
+    };
     let me = std::process::id();
     let Ok(entries) = std::fs::read_dir(tmp) else { return };
     for entry in entries.flatten() {

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_loopview");
 const DEADLINE: Duration = Duration::from_secs(15);
+#[cfg(unix)]
 const PREFIX: &str = "loopview-demo-";
 
 /// A fresh temp folder for one test. Names carry this test process id, so runs do not collide.
@@ -54,6 +55,7 @@ fn entries(tmp: &Path) -> Vec<String> {
 }
 
 /// The pid of a process that has exited and been reaped, so no live process has it.
+#[cfg(unix)]
 fn dead_pid() -> u32 {
     let mut child = Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
     let pid = child.id();
@@ -71,6 +73,7 @@ fn mcp_removes_its_temp_folder_when_stdin_closes() {
     assert_eq!(entries(&tmp), Vec::<String>::new());
 }
 
+#[cfg(unix)]
 #[test]
 fn sweep_removes_the_folder_of_a_dead_run_and_keeps_a_live_one() {
     let tmp = temp_for("sweep");

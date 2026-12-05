@@ -21,6 +21,7 @@ One line per change. Issue and PR numbers are in brackets.
 - Added: the TUI shows `+N` for more tools, apart from the count. Issue #260, PR #263.
 - Fixed: `demo` deletes leftover demo folders of dead runs. Issue #245, PR #247.
 - Fixed: the TUI Sessions table shows whole tool names and a right margin. Issue #256, PR #259.
+- Fixed: on Windows, the demo sweep decides by folder age only. It does not read the MSYS ps list. Issue #268, PR #<n>.
 
 ## v0.12.0
 
