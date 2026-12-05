@@ -47,6 +47,26 @@ fn help_lines_fit_130_columns() {
 }
 
 #[test]
+fn filter_help_says_tui_only_because_plain_ignores_it() {
+    // #304: --plain prints every session, so the help must not say --filter narrows the --plain rows.
+    let out = bin().arg("--help").output().unwrap();
+    let text: String = String::from_utf8(out.stdout).unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(text.contains("TUI only, not --plain"), "{text}");
+}
+
+#[test]
+fn mcp_help_names_every_session_source_flag() {
+    let out = bin().arg("--help").output().unwrap();
+    // Clap wraps the help text; collapse the whitespace so the sentence reads whole.
+    let text: String = String::from_utf8(out.stdout).unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+    let at = text.find("Needs ").expect("--mcp help has a Needs sentence");
+    let sentence = &text[at..text[at..].find('.').map_or(text.len(), |i| at + i)];
+    for flag in ["--claude-code", "--codex", "--hermes", "--demo"] {
+        assert!(sentence.contains(flag), "--mcp help lacks {flag}: {sentence}");
+    }
+}
+
+#[test]
 fn help_and_version_exit_zero() {
     let help = bin().arg("--help").output().unwrap();
     assert_eq!(help.status.code(), Some(0));

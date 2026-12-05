@@ -45,7 +45,7 @@ struct Cli {
     /// One JSON object: Flow data, and `sessions` with --claude-code or --codex. Has `schema_version`.
     #[arg(long)]
     json: bool,
-    /// Start with the rows narrowed to these terms (any term matches; Backspace or Esc clears).
+    /// TUI only, not --plain: narrow Cards and Flow rows to these terms (any term matches; Esc clears).
     #[arg(long, value_name = "TEXT")]
     filter: Option<String>,
     /// Session id prefix: request rows (--plain) or `requests` (--json). Exit 1 if none match.
@@ -78,7 +78,7 @@ struct Cli {
     /// Claude Code statusline: JSON on stdin, prints context and limit use, saves it. Always exits 0.
     #[arg(long)]
     statusline: bool,
-    /// Serve four session tools over MCP (stdio JSON-RPC). Needs --claude-code, --codex or --demo.
+    /// Serve four session tools over MCP (stdio JSON-RPC). Needs --claude-code, --codex, --hermes or --demo.
     #[arg(
         long,
         conflicts_with_all = ["check", "plain", "json", "session", "file", "flow", "queue", "watch", "filter"]

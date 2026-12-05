@@ -3670,7 +3670,8 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
     let mut lines: Vec<String> = [
         "Tab / Shift-Tab    next or previous page",
         "1 to 9, 0          jump to a page",
-        "S                  Sessions (with --claude-code)",
+        "S                  Sessions. Needs a source flag:",
+        "     --claude-code, --codex, --hermes, --demo",
         "Health  looping · limit · alive · stalled >10m · gone · - old",
         "Err     err failed · rep failed in the loop",
         "Up / Down, j / k   move the selection",
@@ -3716,6 +3717,23 @@ mod render_tests {
         term.draw(|f| draw(f, &app, &theme)).expect("draw");
         let buf = term.backend().buffer().clone();
         (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect()
+    }
+
+    #[test]
+    fn help_overlay_names_every_session_source_flag() {
+        let metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
+        app.show_help = true;
+        let mut term = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+        term.draw(|f| draw(f, &app, &Theme::new(false, false))).expect("draw");
+        let buf = term.backend().buffer().clone();
+        let text: String = (0..40)
+            .map(|y| (0..120).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for flag in ["--claude-code", "--codex", "--hermes", "--demo"] {
+            assert!(text.contains(flag), "help overlay lacks {flag}");
+        }
     }
 
     #[test]

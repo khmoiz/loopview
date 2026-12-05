@@ -4,6 +4,8 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.15.0)
 
+- Fixed: `--help` says `--filter` narrows the TUI rows only; `--plain` ignores it. The TUI Cards and Flow rows take it. Issue #304.
+- Fixed: the TUI help overlay and `--help` for `--mcp` name every session source (`--claude-code`, `--codex`, `--hermes`, `--demo`). Issue #307.
 - Fixed: Esc goes back from a detail view like Backspace and closes help first. Esc quits only on a top page with nothing open. Sort on Sessions keeps the selected session. Issues #294, #306.
 - Changed: the Sessions page reads the session sources again on `r` and when a source file changes (no timer), and keeps the selected session. The header shows the time of the last read. Issue #295.
 - Fixed: MCP tools return `isError: true` with one line `hermes source: <reason>` when a `--hermes` db cannot be read, so an empty answer no longer looks like all healthy. Issue #300.
