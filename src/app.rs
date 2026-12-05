@@ -775,6 +775,7 @@ impl App {
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
             KeyCode::Esc if self.show_help => self.show_help = false,
             KeyCode::Esc if !self.text.is_empty() => self.text.clear(),
+            KeyCode::Esc if self.session.is_some() || !self.history.is_empty() => self.go_back(),
             KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = !self.show_help,
             _ if self.show_help => {}
@@ -812,8 +813,13 @@ impl App {
             }
             KeyCode::Char('s') if self.page == Page::Sessions && self.session.is_none() => {
                 // The sort shows in the Sessions title, not the footer: a footer status cut at 80 columns hid it.
+                // Keep the same session selected: find its row in the new order.
+                let si = Page::Sessions.index();
+                let kept = self.visible_sessions().get(self.sel[si]).map(|s| s.id.clone());
                 self.session_sort = self.session_sort.next();
-                self.sel[Page::Sessions.index()] = 0;
+                if let Some(i) = kept.and_then(|id| self.visible_sessions().iter().position(|s| s.id == id)) {
+                    self.sel[si] = i;
+                }
             }
             KeyCode::Char('f') if self.page == Page::Cards => {
                 self.filter_idx = (self.filter_idx + 1) % self.filter_options().len();
@@ -832,14 +838,17 @@ impl App {
                 Some(Target::Request(_)) | None => {}
             },
             KeyCode::Backspace if !self.text.is_empty() => self.text.clear(),
-            KeyCode::Backspace => {
-                self.session = None;
-                if let Some((page, sel)) = self.history.pop() {
-                    self.page = page;
-                    self.sel[page.index()] = sel;
-                }
-            }
+            KeyCode::Backspace => self.go_back(),
             _ => {}
+        }
+    }
+
+    /// Closes the open session detail, then returns to the page the last jump came from (Backspace and Esc).
+    fn go_back(&mut self) {
+        self.session = None;
+        if let Some((page, sel)) = self.history.pop() {
+            self.page = page;
+            self.sel[page.index()] = sel;
         }
     }
 
