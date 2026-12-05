@@ -4,6 +4,8 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.13.0)
 
+- Added: `--check --usage` prints window echo (shown windows against the newest source snapshot) and Codex parse accuracy (session totals against Codex's `tokens_used`). Plain text, numbers only, read only. Exit 1 only on a parse error. Issue #223.
+
 - Added: each rate-limit window has `plan` (Codex `plan_type`, null for Claude) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Part of issue #219.
 - Added: each session has `input_tokens`, `cache_read_tokens`, `cache_write_tokens` and `output_tokens` in `--json` and MCP. A source that does not report a kind gives null. Additive, schema_version stays 1. Issue #238.
 - Added: `--hermes [DB]` reads Hermes sessions read only through sqlite3. `source` gains `hermes` and sessions gain `provider`. Additive, schema_version stays 1. Issue #222.
