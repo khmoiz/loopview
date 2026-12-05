@@ -21,6 +21,8 @@ pub struct Session {
     pub source: Source,
     /// The last model seen in the session.
     pub model: Option<String>,
+    /// The LLM provider. Hermes only (`billing_provider`, else the model prefix); None for the other sources.
+    pub provider: Option<String>,
     /// Model responses: one per requestId (else message.id), so a response split over records counts once.
     pub turns: u64,
     pub tool_calls: u64,
@@ -29,8 +31,18 @@ pub struct Session {
     pub tools: BTreeMap<String, u64>,
     /// Max over requests of input plus cache read plus cache write.
     pub peak_prompt_tokens: u64,
+    /// Sum of `tokens_in` (fresh input, cache read, cache write). Kept for schema v1 callers.
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// Fresh input (not from cache), summed over requests. None when the source reports no input count.
+    pub input_tokens: Option<u64>,
+    /// Cache read. Claude `cache_read_input_tokens`, Codex `cached_input_tokens`, Hermes `cache_read_tokens`.
+    /// None when the source does not report it.
+    pub cache_read_tokens: Option<u64>,
+    /// Cache write. Claude `cache_creation_input_tokens`, Hermes `cache_write_tokens`. Codex has none: None.
+    pub cache_write_tokens: Option<u64>,
+    /// Output tokens, the same count as `tokens_out`. None when the source reports no output count.
+    pub output_tokens: Option<u64>,
     /// Epoch seconds of the oldest record timestamp.
     pub first_record: Option<i64>,
     /// Epoch seconds of the newest record timestamp.
@@ -64,6 +76,7 @@ pub enum Source {
     #[default]
     Claude,
     Codex,
+    Hermes,
 }
 
 /// One model request. Names and numbers only.
@@ -154,6 +167,7 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     Source::Claude
                 },
                 model: model.as_deref().map(str::to_string),
+                provider: None,
                 turns: n(o, "turns"),
                 tool_calls: n(o, "tool_calls"),
                 tool_errors: n(o, "tool_errors"),
@@ -163,6 +177,11 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                 peak_prompt_tokens: n(o, "peak_prompt_tokens"),
                 tokens_in: n(o, "tokens_in"),
                 tokens_out: n(o, "tokens_out"),
+                // The demo file holds only the totals: the four kinds are unknown there, so they are null.
+                input_tokens: None,
+                cache_read_tokens: None,
+                cache_write_tokens: None,
+                output_tokens: None,
                 last_record: o.get("last_record").and_then(Value::as_i64),
                 // No first-record field in the demo file: the oldest request time stands in for it.
                 first_record: requests.iter().filter_map(|r| r.get("time").and_then(Value::as_i64)).min(),
@@ -219,7 +238,7 @@ pub fn default_dir() -> PathBuf {
 #[derive(Clone, Default)]
 struct Acc {
     s: Session,
-    usage: HashMap<String, [u64; 4]>,
+    usage: HashMap<String, [Option<u64>; 4]>,
     /// Request key to its index in `s.requests`.
     req: HashMap<String, usize>,
     /// tool_use id to its request index and tool name, so a later result flags the request and feeds the streak.
@@ -825,7 +844,8 @@ fn read_record(
         a.s.model = Some(m.to_string());
     }
     let u = msg.and_then(|m| m.usage.get());
-    let get = |k: fn(&Usage) -> &Lax<u64>| u.and_then(|u| k(u).0).unwrap_or(0);
+    // A field the record lacks stays unknown (None), so a source without it reads as null, not 0.
+    let get = |k: fn(&Usage) -> &Lax<u64>| u.and_then(|u| k(u).0);
     let now = [
         get(|u| &u.input_tokens),
         get(|u| &u.cache_read_input_tokens),
@@ -834,7 +854,11 @@ fn read_record(
     ];
     let seen = a.usage.entry(key).or_default();
     for (s, n) in seen.iter_mut().zip(now) {
-        *s = (*s).max(n);
+        // Max over the request's records; a field known in one record is known.
+        *s = match (*s, n) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
     }
 }
 
@@ -886,7 +910,10 @@ fn finish(a: Acc) -> Session {
     a.streak.apply(&mut s);
     s.requests.shrink_to_fit();
     s.turns = a.usage.len() as u64;
+    let mut kinds: [Option<u64>; 4] = [None; 4];
     for (key, [i, cr, cw, o]) in a.usage {
+        kinds = [sum_known(kinds[0], i), sum_known(kinds[1], cr), sum_known(kinds[2], cw), sum_known(kinds[3], o)];
+        let (i, cr, cw, o) = (i.unwrap_or(0), cr.unwrap_or(0), cw.unwrap_or(0), o.unwrap_or(0));
         let prompt = i.saturating_add(cr).saturating_add(cw);
         if let Some(r) = a.req.get(&key).and_then(|&n| s.requests.get_mut(n)) {
             (r.prompt, r.output) = (prompt, o);
@@ -895,7 +922,16 @@ fn finish(a: Acc) -> Session {
         s.tokens_in = s.tokens_in.saturating_add(prompt);
         s.tokens_out = s.tokens_out.saturating_add(o);
     }
+    [s.input_tokens, s.cache_read_tokens, s.cache_write_tokens, s.output_tokens] = kinds;
     s
+}
+
+/// Sum of two counts where either may be unknown: None only when both are.
+pub(crate) fn sum_known(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.saturating_add(y)),
+        (x, y) => x.or(y),
+    }
 }
 
 #[cfg(test)]

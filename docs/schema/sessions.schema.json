@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "loopview --json output (sessions)",
-  "description": "The sessions part of `loopview --json`. schema_version is 1 and is bumped only when a field is removed or changes meaning. `sessions` is present only when --claude-code, --codex or --demo is on. Flow fields are not described here. Unknown values are null, never missing. Counts and names only: no prompt, code or tool text. cwd is the project folder from the transcript. rate_limits is the newest limit snapshot per source: codex from the transcripts, claude from `loopview --statusline` lines (null when the source has none).",
+  "description": "The sessions part of `loopview --json`. schema_version is 1 and is bumped only when a field is removed or changes meaning. `sessions` is present only when --claude-code, --codex, --hermes or --demo is on. Flow fields are not described here. Unknown values are null, never missing. Counts and names only: no prompt, code or tool text. cwd is the project folder from the transcript. rate_limits is the newest limit snapshot per source: codex from the transcripts, claude from `loopview --statusline` lines (null when the source has none).",
   "type": "object",
   "required": [
     "schema_version"
@@ -43,6 +43,7 @@
         "id",
         "source",
         "model",
+        "provider",
         "cwd",
         "started",
         "last_record",
@@ -50,6 +51,10 @@
         "tool_calls",
         "errors",
         "peak_prompt_tokens",
+        "input_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "output_tokens",
         "health",
         "top_tools",
         "parent_id",
@@ -68,7 +73,8 @@
         "source": {
           "enum": [
             "claude_code",
-            "codex"
+            "codex",
+            "hermes"
           ],
           "description": "The agent that wrote the transcript."
         },
@@ -78,6 +84,13 @@
             "null"
           ],
           "description": "Last model seen in the session."
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LLM provider. Hermes only: billing_provider, else from the model prefix (claude- is anthropic, gpt- and codex are openai). Null otherwise."
         },
         "cwd": {
           "type": [
@@ -120,6 +133,38 @@
           "type": "integer",
           "minimum": 0,
           "description": "Largest prompt of one model call: uncached input plus cache read plus cache write. Output tokens do not count."
+        },
+        "input_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Fresh input tokens (not from cache), summed over the session's model calls. null when the source does not report it."
+        },
+        "cache_read_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Tokens read from the prompt cache, summed over the session's model calls. Claude cache_read_input_tokens, Codex cached_input_tokens (inside input_tokens, not added to it), Hermes cache_read_tokens. null when the source does not report it."
+        },
+        "cache_write_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Tokens written to the prompt cache, summed over the session's model calls. Claude cache_creation_input_tokens, Hermes cache_write_tokens. Codex has no cache write: null."
+        },
+        "output_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Output tokens, summed over the session's model calls. Same count as the usage tokens_out. null when the source does not report it."
         },
         "health": {
           "type": [

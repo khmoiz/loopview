@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::claude::{for_each_object, Ingest, Line, Request, Session, Source};
+use crate::claude::{for_each_object, sum_known, Ingest, Line, Request, Session, Source};
 use crate::lax::{Lax, Obj};
 use crate::ratelimit::{self, RateLimits};
 
@@ -201,6 +201,8 @@ struct Item<'a> {
 #[serde(default)]
 struct Usage {
     input_tokens: Lax<u64>,
+    /// Part of `input_tokens` (the cache read). Not added to the total again.
+    cached_input_tokens: Lax<u64>,
     output_tokens: Lax<u64>,
 }
 
@@ -327,19 +329,32 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
                     return;
                 }
                 let u = p.and_then(|p| p.usage.get());
-                // input_tokens already holds cached input; adding cached_input_tokens would count it twice.
-                let n = |k: fn(&Usage) -> &Lax<u64>| u.and_then(|u| k(u).0).unwrap_or(0);
-                let (prompt, output) = (n(|u| &u.input_tokens), n(|u| &u.output_tokens));
+                let n = |k: fn(&Usage) -> &Lax<u64>| u.and_then(|u| k(u).0);
+                let (input, output) = (n(|u| &u.input_tokens), n(|u| &u.output_tokens));
+                // input_tokens already holds cached input. The cache read is split out of it, so the parts sum to
+                // input_tokens and tokens_in stays the same count. Without an input count, no split is made.
+                let (fresh, cache_read) = match input {
+                    Some(i) => {
+                        let c = n(|u| &u.cached_input_tokens).map(|c| c.min(i));
+                        (Some(i - c.unwrap_or(0)), c)
+                    }
+                    None => (None, None),
+                };
+                let prompt = input.unwrap_or(0);
+                let output_n = output.unwrap_or(0);
                 let model = s.model.as_deref().map(|m| match s.requests.last().and_then(|r| r.model.clone()) {
                     Some(last) if &*last == m => last,
                     _ => Arc::from(m),
                 });
                 let (tools, error) = std::mem::take(&mut pending);
-                s.requests.push(Request { time, model, prompt, output, tools, error, repeat: false });
+                s.requests.push(Request { time, model, prompt, output: output_n, tools, error, repeat: false });
                 s.turns += 1;
                 s.peak_prompt_tokens = s.peak_prompt_tokens.max(prompt);
                 s.tokens_in = s.tokens_in.saturating_add(prompt);
-                s.tokens_out = s.tokens_out.saturating_add(output);
+                s.tokens_out = s.tokens_out.saturating_add(output_n);
+                s.input_tokens = sum_known(s.input_tokens, fresh);
+                s.cache_read_tokens = sum_known(s.cache_read_tokens, cache_read);
+                s.output_tokens = sum_known(s.output_tokens, output);
             }
             _ => {}
         }

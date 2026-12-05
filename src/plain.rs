@@ -118,6 +118,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
     let source = match s.source {
         crate::claude::Source::Claude => "claude_code",
         crate::claude::Source::Codex => "codex",
+        crate::claude::Source::Hermes => "hermes",
     };
     let requests = requests.map(|rs| {
         rs.iter()
@@ -137,6 +138,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
         "id": s.id,
         "source": source,
         "model": s.model,
+        "provider": s.provider,
         "cwd": s.cwd,
         "started": s.first_record.map(data::iso_utc),
         "last_record": s.last_record.map(data::iso_utc),
@@ -144,6 +146,10 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
         "tool_calls": s.tool_calls,
         "errors": s.tool_errors,
         "peak_prompt_tokens": s.peak_prompt_tokens,
+        "input_tokens": s.input_tokens,
+        "cache_read_tokens": s.cache_read_tokens,
+        "cache_write_tokens": s.cache_write_tokens,
+        "output_tokens": s.output_tokens,
         "health": s.health,
         "top_tools": top,
         "parent_id": s.parent_id,

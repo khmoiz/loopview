@@ -57,6 +57,8 @@ Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` an
 
 Codex CLI transcripts: `loopview --codex [DIR]` reads JSONL files under `DIR` (default `~/.codex/sessions`), through at most four subdirectory levels. It skips symlinks. Prompt tokens are `input_tokens`, which already holds cached input. Give both flags to read both sources. A process named `codex` counts as an agent for session health.
 
+Hermes sessions: `loopview --hermes [DB]` reads the Hermes state database (default `~/.hermes/state.db`) through the `sqlite3` command, read only (`mode=ro`), and selects ids, numbers, timestamps, provider and model only, never text columns. Tokens are input plus cache read plus cache write. The provider is `billing_provider`. When that is blank, the model prefix sets it (`claude-` is anthropic, `gpt-` and `codex` are openai), else it is null. A missing `sqlite3`, a missing db or a locked db prints one `loopview:` line and no session source. It needs no crate.
+
 Subagent sessions show under the session that started them. The parent row shows `+N`, where N counts all its descendants (children, grandchildren, and so on). Each child row starts with `├` or `└`. Each level below the first indents 2 columns more. `--plain` adds `children N` (all descendants, the same count as `+N`) to a parent line and `parent <id>` to a child line. `--json` gives each child its `parent_id`. Each session keeps its own usage and health. A request id in both a parent and a child file counts once, with the parent. Symlinked `subagents` folders and files are skipped.
 
 ```sh
@@ -94,7 +96,7 @@ args = ["--mcp", "--codex"]
 |---|---|---|
 | `schema_version` | integer | `1`. Bumped only when a field is dropped or changes meaning. |
 | `sessions[].id` | string | Session id from the transcript. |
-| `sessions[].source` | `claude_code` or `codex` | The agent that wrote it. |
+| `sessions[].source` | `claude_code`, `codex` or `hermes` | The agent that wrote it. |
 | `sessions[].model` | string or null | Last model seen. |
 | `sessions[].cwd` | string or null | Project folder from the transcript. |
 | `sessions[].started`, `last_record` | UTC time or null | Oldest and newest record. |

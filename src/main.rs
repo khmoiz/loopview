@@ -12,7 +12,7 @@ use loopview::check;
 use loopview::hooks;
 use loopview::procs;
 use loopview::theme::Theme;
-use loopview::{claude, codex, gitinfo, ratelimit};
+use loopview::{claude, codex, gitinfo, hermes, ratelimit};
 use loopview::{data, mcp, plain, ui, watch};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
@@ -62,6 +62,9 @@ struct Cli {
     /// Read Codex CLI transcripts in DIR (default ~/.codex/sessions). Alone: no metrics file. --file wins.
     #[arg(long, value_name = "DIR", num_args = 0..=1, conflicts_with = "demo")]
     codex: Option<Option<PathBuf>>,
+    /// Hermes state DB (default ~/.hermes/state.db), read only via sqlite3. Alone: no metrics file.
+    #[arg(long, value_name = "DB", num_args = 0..=1, conflicts_with = "demo")]
+    hermes: Option<Option<PathBuf>>,
     /// With --json and a source: stay open, print one JSON line per session change.
     #[arg(long, requires = "json", conflicts_with_all = ["check", "plain", "session", "file"])]
     watch: bool,
@@ -197,6 +200,14 @@ fn main() -> ExitCode {
     view(&cli)
 }
 
+/// The `--hermes` source: the db's sessions. A db that cannot be read gives one stderr line and an empty source, like a missing codex dir.
+fn hermes_ingest(db: &std::path::Path) -> Option<claude::Ingest> {
+    Some(hermes::read_db(db).unwrap_or_else(|e| {
+        eprintln!("loopview: {e}");
+        claude::Ingest::default()
+    }))
+}
+
 fn view(cli: &Cli) -> ExitCode {
     if !data::valid_board(&cli.board) {
         eprintln!("loopview: --board takes letters, digits, '-' and '_' only: {}", cli.board);
@@ -214,6 +225,7 @@ fn view(cli: &Cli) -> ExitCode {
             cli.claude_code.as_ref().map(|d| claude::read_dir(&d.clone().unwrap_or_else(claude::default_dir))),
         ),
         ("codex", cli.codex.as_ref().map(|d| codex::read_dir(&d.clone().unwrap_or_else(codex::default_dir)))),
+        ("hermes", cli.hermes.as_ref().and_then(|d| hermes_ingest(&d.clone().unwrap_or_else(hermes::default_db)))),
     ];
     let ingest = sources.iter().any(|(_, i)| i.is_some()).then(|| {
         let mut all: Vec<_> = sources.iter().flat_map(|(_, i)| i.iter().flat_map(|i| i.sessions.clone())).collect();
