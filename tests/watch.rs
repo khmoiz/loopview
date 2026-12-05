@@ -41,8 +41,17 @@ fn start(d: &Path) -> (Child, mpsc::Receiver<String>) {
             }
         }
     });
-    // Give the watch time to start before the first change.
-    sleep(Duration::from_millis(1000));
+    // The watch arms its folder watch a moment after start, and a change before that is never reported.
+    // Add probe sessions until one event line comes, then drop that line so callers see only their own events.
+    let mut n = 0;
+    loop {
+        add(d, &format!("probe{n}"));
+        n += 1;
+        if rx.recv_timeout(Duration::from_millis(500)).is_ok() {
+            break;
+        }
+        assert!(n < 60, "the watch gave no event for 60 probe sessions: it did not start");
+    }
     (child, rx)
 }
 
@@ -89,13 +98,27 @@ fn closed_reader_ends_the_watch_with_exit_0() {
     let d = dir("pipe");
     let mut child =
         Command::new(BIN).args(["--watch", "--json", "--claude-code"]).arg(&d).stdout(Stdio::piped()).spawn().unwrap();
-    sleep(Duration::from_millis(1000));
-    add(&d, "s1");
-    // Like `| head -1`: read one line, then close the pipe.
-    let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    // Like `| head -1`: one thread reads one line, then drops the pipe.
+    let out = child.stdout.take().unwrap();
+    let (tx, rx_line) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(out).read_line(&mut line);
+        let _ = tx.send(line);
+    });
+    // The watch arms its folder watch a moment after start. A session written before that is never reported,
+    // so add a new session until one event line arrives.
+    let mut n = 0;
+    let line = loop {
+        add(&d, &format!("s{n}"));
+        n += 1;
+        if let Ok(line) = rx_line.recv_timeout(Duration::from_millis(500)) {
+            break line;
+        }
+        assert!(n < 60, "no event line after 60 sessions");
+    };
     assert!(line.contains("session_started"), "{line}");
-    add(&d, "s2");
+    add(&d, "s-last");
     for _ in 0..100 {
         if let Some(status) = child.try_wait().unwrap() {
             assert!(status.success(), "{status}");
