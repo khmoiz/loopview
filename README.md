@@ -16,6 +16,12 @@ what is stuck and why, what waits on you, and what the run costs in tokens.
 
 The recording uses the built-in demo board. Every name and number in it is made up.
 
+## Three uses
+
+- **Dashboard.** `loopview` draws the board in a terminal. Read only.
+- **Scripts.** `loopview --json` prints the flow and session data as one JSON object. `loopview --watch --json` prints one line per session change.
+- **Agents.** `loopview --mcp` serves four read-only MCP tools to an agent. The `--mcp` paragraph below lists them.
+
 ## Try it
 
 Download a prebuilt binary (macOS arm64 and x86_64, Linux x86_64, Windows x86_64) from the [release page](https://github.com/khmoiz/loopview/releases). To build it yourself, use a recent stable Rust toolchain from [rustup.rs](https://rustup.rs). I build with Rust 1.100.
@@ -274,7 +280,7 @@ Design choices:
 - **Read only by default, no network.** Without an actions config, the viewer changes nothing in the loop. Reload errors go to `runs/loop/flow/loopview.log`, including with custom `--flow`. Demo writes temporary files. Watch creates the events directory. Explicit hook and statusline modes append events. Configured actions run user commands and attempt to log each run.
 - **Files, not a socket.** The loop already kept its state on disk. Reading files lets the viewer work on a finished run as well as a live one, and the tests need no server.
 - **Colour never carries meaning alone.** Each state is a symbol, a word and a colour: `● green`, `▲ amber`, `✕ red`. Missing data is `· unknown` in dim text, never a warning.
-- **Pinned dependencies.** See `Cargo.toml`. notify gives `--watch` operating system file events (FSEvents, inotify, ReadDirectoryChangesW). Watch also schedules session-age checks. The TUI separately polls exporter files.
+- **Pinned dependencies.** Eight direct dependencies: seven in `[dependencies]` and `windows-sys`, which builds on Windows only. See `Cargo.toml`. notify gives `--watch` operating system file events (FSEvents, inotify, ReadDirectoryChangesW). Watch also schedules session-age checks. The TUI separately polls exporter files.
 
 ## Use it on your own loop
 
@@ -414,11 +420,14 @@ What it does not do:
 
 ## Related tools
 
-I ran the first three on the machine where my loop runs, and read the source of the fourth. [Use cases](docs/USE-CASES.md) has the detail.
+I ran the first three on the machine where my loop runs, and read the source of the fourth. [Use cases](docs/USE-CASES.md) has the detail. The last three I read on their GitHub pages and did not run.
 
 - [agent-top](https://github.com/kannandreams/agent-top) and [agtop](https://github.com/ldegio/agtop) watch agent sessions. They need no setup, read the transcripts Claude Code and Codex already write, price the tokens, and show process and context data. They are the better choice when you run those tools by hand and want to see what each session is doing and spending.
 - [agent-deck](https://github.com/asheshgoplani/agent-deck) starts and manages agent sessions, lists the ones waiting for you, and can run a conductor session that supervises the rest.
 - [AgentBoard](https://github.com/ayandexyz/agent-board) is a Kanban board that runs an agent per ticket in its own git worktree.
+- [ccusage](https://github.com/ccusage/ccusage) reports token use and cost from the local data of coding agent CLIs. It is an npm package under MIT. It prices the tokens, which loopview does not.
+- [Langfuse](https://github.com/langfuse/langfuse) is an open source platform for traces, evals and prompts, built on OpenTelemetry. You run its server, or use its cloud. It suits many apps, where loopview suits one loop on one machine.
+- [OpenTelemetry](https://github.com/open-telemetry/opentelemetry-specification) is the Apache-2.0 specification for traces, metrics and logs. An OpenTelemetry stack needs a collector and a backend before any agent data shows up. loopview reads files on the same machine and needs none of that.
 
 loopview covers a different question. It shows work items as they go through a review pipeline. The view covers first-pass rate, rework and its cost, rejection causes, stuck cards with a reason, and what waits on you.
 
