@@ -73,7 +73,7 @@ Each window also has `plan`, the plan the source reports: Codex `plan_type`. Cla
 
 Each window also has `observed_at`: epoch seconds of the source record (the statusline snapshot time for Claude, the Codex transcript record time for Codex). `null` when the source has no time. Top-level `generated_at` is the view time (epoch seconds). The age of a window is `generated_at - observed_at`. A negative age (clock skew) counts as 0.
 
-Each window also has `burn_percent_per_hour`: the window rate. It is (newest `used_percent` minus the oldest `used_percent` of the same window) divided by the hours between their `observed_at`. A window is the same window when its kind and `resets_at` match. It is `null` with one snapshot only, across a reset, or with zero elapsed time. `null` means no data. It is never 0.
+Each window also has `burn_percent_per_hour`: the window rate. It is (newest `used_percent` minus the oldest `used_percent` of the same window) divided by the hours between their `observed_at`. A window is the same window when its kind and `resets_at` match. It is `null` with one snapshot only, across a reset, or with zero elapsed time. A drop in `used_percent` starts a new run: only the snapshots after the last drop count, and `null` when fewer than two remain. `null` means no data. It is never 0.
 
 `stale: true` means: do not act on this percent as current. Either the window reset (`used_percent` is 0 and `resets_at` is in the past), or the value is older than 15 minutes (`used_percent` is kept). For the second case, the age is now minus `observed_at`.
 

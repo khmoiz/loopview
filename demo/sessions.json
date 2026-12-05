@@ -1,11 +1,11 @@
 {
   "rate_limits": {
     "claude": {"age_s": 30, "plan_type": null, "rate_limit_reached_type": null,
-      "primary": {"used_percent": 30.0, "window_minutes": 300, "resets_in_seconds": 7200, "prior_used_percent": 20.0, "prior_age_s": 1830},
-      "secondary": {"used_percent": 12.0, "window_minutes": 10080, "resets_in_seconds": 259200}},
-    "codex": {"age_s": 1200, "plan_type": "plus", "rate_limit_reached_type": null,
-      "primary": {"used_percent": 42.0, "window_minutes": 300, "resets_in_seconds": 10800},
-      "secondary": {"used_percent": 13.0, "window_minutes": 10080, "resets_in_seconds": 345600}}
+      "primary": {"used_percent": 30.0, "window_minutes": 300, "resets_in_seconds": 7200, "history": [[5400, 12.0], [1830, 20.0], [30, 30.0]]},
+      "secondary": {"used_percent": 12.0, "window_minutes": 10080, "resets_in_seconds": 259200, "history": [[3600, 11.0], [30, 12.0]]}},
+    "codex": {"age_s": 600, "plan_type": "plus", "rate_limit_reached_type": null,
+      "primary": {"used_percent": 42.0, "window_minutes": 300, "resets_in_seconds": 10800, "history": [[7200, 30.0], [3600, 36.0], [600, 42.0]]},
+      "secondary": {"used_percent": 13.0, "window_minutes": 10080, "resets_in_seconds": 345600, "history": [[7200, 11.0], [600, 13.0]]}}
   },
   "sessions": [
     {"id": "7f3a9c21-4b8e-4d2a-9e61-0c5d8b2f1a47", "cwd": "~/work/t_api12", "repo": "demo-api", "branch": "feat/t_api12-rate-headroom", "source": "claude", "model": "claude-sonnet-4-5", "health": "alive", "last_record": 1764849510, "context_pct": 74.0, "turns": 42, "tool_calls": 118, "tool_errors": 3, "tools": {"Bash": 49, "Edit": 35, "Grep": 23, "Read": 11}, "peak_prompt_tokens": 148200, "tokens_in": 2074800, "tokens_out": 26880, "requests": [{"time": 1764849291, "prompt": 81425, "output": 1181, "tools": ["Read", "Grep"], "error": false}, {"time": 1764849387, "prompt": 103595, "output": 1106, "tools": ["Edit"], "error": false}, {"time": 1764849439, "prompt": 125954, "output": 367, "tools": ["Bash"], "error": true}, {"time": 1764849510, "prompt": 148200, "output": 933, "tools": ["Edit", "Bash"], "error": false}]},

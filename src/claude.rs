@@ -156,6 +156,10 @@ pub struct Ingest {
     pub rate_limits: BTreeMap<String, crate::ratelimit::RateLimits>,
 }
 
+/// The clock of `--demo`: one minute after the newest demo request. The demo windows reset relative to this time, and
+/// the demo requests fall inside their spans, so the demo shows real shares. Fixed, so the demo screens stay the same.
+pub const DEMO_NOW: i64 = 1_764_849_570;
+
 /// The invented sessions of `--demo` (see demo/sessions.json). Health comes from the file, never from `ps`.
 pub fn demo_sessions(text: &str) -> Vec<Session> {
     let v: Value = serde_json::from_str(text).unwrap_or_default();

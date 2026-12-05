@@ -45,7 +45,9 @@ pub fn burn_rate(w: &Window) -> Option<f64> {
     if w.resets_at.is_some_and(|r| r <= t1) {
         return None;
     }
-    Some((w.used_percent - p0) / ((t1 - t0) as f64 / 3600.0))
+    // A rate is never negative: a drop inside the run is cut off by `run_start`, so this is a guard only.
+    let rate = (w.used_percent - p0) / ((t1 - t0) as f64 / 3600.0);
+    (rate >= 0.0).then_some(rate)
 }
 
 /// Sets `prior` on the windows of `newest`: the oldest snapshot in `history` with the same window kind and reset
@@ -54,18 +56,43 @@ pub fn with_prior(newest: &mut RateLimits, history: &[RateLimits]) {
     for slot in [&mut newest.primary, &mut newest.secondary] {
         let Some(w) = slot.as_mut() else { continue };
         let (Some(kind), Some(resets)) = (window_kind(w.window_minutes), w.resets_at) else { continue };
-        let mut oldest: Option<(i64, f64)> = None;
+        let mut points = Vec::new();
         for h in history {
             for hw in [&h.primary, &h.secondary].into_iter().flatten() {
                 let same = window_kind(hw.window_minutes) == Some(kind) && hw.resets_at == Some(resets);
                 if let (true, Some(t)) = (same, hw.observed_at) {
-                    if oldest.is_none_or(|(o, _)| t < o) {
-                        oldest = Some((t, hw.used_percent));
-                    }
+                    points.push((t, hw.used_percent));
                 }
             }
         }
-        w.prior = oldest;
+        w.prior = run_start(points);
+    }
+}
+
+/// The first snapshot of the run that ends the newest snapshot, or None when the run has fewer than 2 snapshots.
+/// Snapshots are sorted by time. A used percent that goes down starts a new run: a reset, or a second account
+/// (the source has no account id, #219). So a burn rate never spans a drop.
+pub fn run_start(mut points: Vec<(i64, f64)>) -> Option<(i64, f64)> {
+    points.sort_by_key(|p| p.0);
+    let mut start: Option<(i64, f64)> = None;
+    let mut count = 0usize;
+    let mut prev: Option<f64> = None;
+    for (t, p) in points {
+        if prev.is_some_and(|q| p < q) {
+            start = Some((t, p));
+            count = 1;
+        } else {
+            if start.is_none() {
+                start = Some((t, p));
+            }
+            count += 1;
+        }
+        prev = Some(p);
+    }
+    if count >= 2 {
+        start
+    } else {
+        None
     }
 }
 
@@ -213,13 +240,17 @@ pub fn demo(root: &Value, now: i64) -> BTreeMap<String, RateLimits> {
         .filter_map(|(k, v)| {
             let age = v.get("age_s").and_then(Value::as_i64)?;
             let mut r = from_payload(v, now - age)?;
-            // Optional earlier snapshot of the primary window: `prior_used_percent` and `prior_age_s`.
-            if let (Some(p), Some(pa), Some(w)) = (
-                v.get("prior_used_percent").and_then(Value::as_f64),
-                v.get("prior_age_s").and_then(Value::as_i64),
-                r.primary.as_mut(),
-            ) {
-                w.prior = Some((now - pa, p));
+            // Optional snapshots of each window: `history` is [[age_s, used_percent], ...], oldest first, the last one
+            // the window itself. The prior is the run start, as for real snapshots.
+            for (slot, w) in [("primary", r.primary.as_mut()), ("secondary", r.secondary.as_mut())] {
+                let Some(w) = w else { continue };
+                let pts: Vec<(i64, f64)> = v[slot]["history"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| Some((now - p.get(0)?.as_i64()?, p.get(1)?.as_f64()?)))
+                    .collect();
+                w.prior = run_start(pts);
             }
             match k.as_str() {
                 "claude" => tag(&mut r, "anthropic", "claude-code"),
@@ -593,6 +624,27 @@ mod tests {
         let hist = [snap_at(1000, 90.0, 3_000), newest.clone()];
         with_prior(&mut newest, &hist);
         assert_eq!(burn_rate(newest.primary.as_ref().expect("window")), None);
+    }
+
+    /// A drop (used percent goes down, same reset time) starts a new run. Hand-worked: snapshots 10% at 0 s, 40% at
+    /// 3600 s, 5% at 7200 s (drop), 20% at 10800 s. The run after the drop is 5% and 20%: rate = (20 - 5) / 1 = 15.0.
+    /// The run before the drop is never used, so no negative value appears.
+    #[test]
+    fn a_drop_gives_no_negative_rate() {
+        let hist: Vec<RateLimits> = [(0, 10.0), (3600, 40.0), (7200, 5.0), (10_800, 20.0)]
+            .iter()
+            .map(|(t, p)| snap_at(*t, *p, 99_000))
+            .collect();
+        let mut newest = hist[3].clone();
+        with_prior(&mut newest, &hist);
+        let w = newest.primary.as_ref().expect("window");
+        assert_eq!(w.prior, Some((7200, 5.0)));
+        assert_eq!(burn_rate(w), Some(15.0));
+        // A drop at the newest snapshot leaves a run of 1: null, not negative.
+        let hist2: Vec<RateLimits> = [(0, 30.0), (3600, 10.0)].iter().map(|(t, p)| snap_at(*t, *p, 99_000)).collect();
+        let mut n2 = hist2[1].clone();
+        with_prior(&mut n2, &hist2);
+        assert_eq!(burn_rate(n2.primary.as_ref().expect("window")), None);
     }
 
     #[test]

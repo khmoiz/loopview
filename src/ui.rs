@@ -1653,6 +1653,47 @@ fn whole_entries(entries: &[String], w: usize) -> String {
     shown
 }
 
+/// The primary window of the session's tool, as `(provider, label, rate text)`. None for a tool with no window (Hermes),
+/// a stale window, or a source with no snapshot. The rate text is `+4.1%/h`, or `no data`.
+fn session_window_rate(s: &crate::claude::Session, app: &App) -> Option<(&'static str, String, String)> {
+    let key = match s.source {
+        crate::claude::Source::Claude => "claude",
+        crate::claude::Source::Codex => "codex",
+        crate::claude::Source::Hermes => return None,
+    };
+    let now = app.metrics.generated_epoch.unwrap_or(app.now);
+    let r = app.metrics.rate_limits.get(key)?.at(now);
+    let w = r.primary.as_ref().filter(|w| !w.stale)?;
+    Some((
+        w.provider.unwrap_or("?"),
+        crate::ratelimit::label(w.window_minutes, "primary"),
+        rate_text(crate::ratelimit::burn_rate(w)),
+    ))
+}
+
+/// A burn rate for the screen: `+4.1%/h`, or `no data` when there is none.
+fn rate_text(burn: Option<f64>) -> String {
+    burn.map_or("no data".to_string(), |b| format!("{b:+.1}%/h"))
+}
+
+/// The Sessions title's rate parts, one per live window: `codex 5h +4.1%/h`. Codex first, then Claude, each 5h then wk.
+fn session_title_rates(app: &App) -> Vec<String> {
+    let now = app.metrics.generated_epoch.unwrap_or(app.now);
+    let mut out = Vec::new();
+    for key in ["codex", "claude"] {
+        let Some(r) = app.metrics.rate_limits.get(key).map(|r| r.at(now)) else { continue };
+        for (slot, w) in [("primary", &r.primary), ("secondary", &r.secondary)] {
+            let Some(w) = w.as_ref().filter(|w| !w.stale) else { continue };
+            out.push(format!(
+                "{key} {} {}",
+                crate::ratelimit::label(w.window_minutes, slot),
+                rate_text(crate::ratelimit::burn_rate(w))
+            ));
+        }
+    }
+    out
+}
+
 /// One session's requests: time, model, prompt and output tokens, tool names, error flag. Bksp goes back.
 fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Session, t: &Theme) {
     // An old value gets its age, as an old limit snapshot does: `ctx 74% (12m ago)`.
@@ -1660,10 +1701,14 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     let ctx = s.context_pct.map(|p| format!(" · ctx {p:.0}%{age}")).unwrap_or_default();
     // The share of the window's tokens this session used. `no data` when it has no value.
     let share = s.window_share.map_or("no data".to_string(), |p| format!("{:.0}%", p * 100.0));
-    let title = format!(
-        "Session {} requests · window share {share}{ctx} (Bksp back)",
-        s.id.chars().take(8).collect::<String>()
-    );
+    let id: String = s.id.chars().take(8).collect();
+    // The sub-header adds the window rate of the session's tool: `· anthropic 5h +4.1%/h`. It is dropped when the
+    // title would not fit, so no word is cut.
+    let rate = session_window_rate(s, app).map(|(provider, label, burn)| format!(" · {provider} {label} {burn}"));
+    let width = (area.width as usize).saturating_sub(2);
+    let with = |rate: &str| format!("Session {id} requests · window share {share}{rate}{ctx} (Bksp back)");
+    let full = with(rate.as_deref().unwrap_or(""));
+    let title = if full.chars().count() <= width { full } else { with("") };
     let mut body = section(f, area, &title, t);
     // Hook marks (failures, compaction) take the last body line, newest first so a cut drops the oldest.
     if !s.marks.is_empty() && body.height > 2 {
@@ -1729,7 +1774,17 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     // The headers name the columns, so the title shows only the active sort.
     // The title rule and the table stop one column short: the last screen column stays blank.
-    let body = section(f, right_margin(area), &format!("Agent sessions (sort: {})", app.session_sort.label()), t);
+    // The window rates follow the sort label, one part each, in order. A part that does not fit is dropped whole.
+    let mut title = format!("Agent sessions (sort: {})", app.session_sort.label());
+    let room = (right_margin(area).width as usize).saturating_sub(2);
+    for part in session_title_rates(app) {
+        let next = format!("{title} · {part}");
+        if next.chars().count() > room {
+            break;
+        }
+        title = next;
+    }
+    let body = section(f, right_margin(area), &title, t);
     // Session is 11 wide from 100 columns up, else 8: narrow screens keep the 15-wide Model column for Codex names.
     let session_w: usize = if area.width >= 100 { 11 } else { 8 };
     // Below 100 columns the Peak column is 7 wide and its header reads `Peak`: the Provider column takes the room.

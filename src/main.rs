@@ -351,9 +351,10 @@ fn view(cli: &Cli) -> ExitCode {
             }
         }
     };
-    let now = now_epoch();
+    let now = if cli.demo { claude::DEMO_NOW } else { now_epoch() };
     if cli.demo {
-        // Fixed times and health from the file, so the demo screens stay the same.
+        // Fixed times and health from the file, so the demo screens stay the same. The demo clock is `DEMO_NOW`.
+        metrics.generated_epoch = Some(now);
         metrics.sessions = claude::demo_sessions(DEMO_SESSIONS);
         metrics.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
         metrics.rate_limits = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v, now)).unwrap_or_default();
@@ -480,9 +481,11 @@ fn mcp_card_ids(cli: &Cli) -> Vec<String> {
 /// The caches keep each file's parse state, so a call reads only what changed since the last one.
 fn mcp_sessions(cli: &Cli, caches: &mut (claude::Cache, codex::Cache)) -> (Vec<loopview::claude::Session>, Rates) {
     if cli.demo {
+        let now = claude::DEMO_NOW;
         let mut sessions = claude::demo_sessions(DEMO_SESSIONS);
         sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
-        let rates = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v, now_epoch())).unwrap_or_default();
+        let rates = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v, now)).unwrap_or_default();
+        ratelimit::set_shares(&mut sessions, &rates);
         return (sessions, rates);
     }
     let mut all = Vec::new();
