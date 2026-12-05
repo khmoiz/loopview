@@ -402,6 +402,8 @@ pub fn apply(sessions: &mut [Session], events: &HashMap<String, Vec<Event>>) {
             (h, _) => h,
         };
         s.blocked_reason = (s.health == Some("blocked")).then_some("permission_denied");
+        // Only a waiting health comes from the newest event here, so that event's time is when the wait began.
+        s.waiting_since = (s.health == Some("waiting")).then_some(last.time);
     }
 }
 
@@ -518,6 +520,15 @@ mod tests {
         let want =
             ["waiting", "alive", "looping", "gone", "alive", "gone", "alive", "stalled", "alive", "waiting"].map(Some);
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn waiting_since_is_the_hook_event_time() {
+        let mut list =
+            vec![Session { id: "w".into(), last_record: Some(100), health: Some("alive"), ..Default::default() }];
+        let events = HashMap::from([("w".to_string(), vec![ev(150, "PermissionRequest")])]);
+        apply(&mut list, &events);
+        assert_eq!((list[0].health, list[0].waiting_since), (Some("waiting"), Some(150)));
     }
 
     #[test]

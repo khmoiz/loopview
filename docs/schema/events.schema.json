@@ -5,16 +5,23 @@
   "description": "One object per line (NDJSON). loopview writes a line only when a session changes. No line at start.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "time", "event", "session", "source", "from", "to", "provider", "tool", "window_kind", "threshold", "percent", "resets_at", "reason"],
+  "allOf": [
+    {
+      "if": { "properties": { "event": { "const": "disk_low" } }, "required": ["event"] },
+      "then": { "properties": { "session": { "type": "null" } } },
+      "else": { "properties": { "session": { "type": "string" } } }
+    }
+  ],
+  "required": ["schema_version", "time", "event", "session", "source", "from", "to", "provider", "tool", "window_kind", "threshold", "percent", "resets_at", "reason", "free_bytes", "threshold_bytes", "waiting_since", "deadline_s"],
   "properties": {
     "schema_version": { "const": 1 },
     "time": { "type": "integer", "description": "Unix time in seconds when loopview saw the change." },
     "event": {
-      "enum": ["session_started", "health_changed", "session_gone", "looping", "limit_stopped", "permission_denied", "rate_limit_reached", "usage_threshold"],
-      "description": "session_started: a new session id. health_changed: health moved, not to gone (also to blocked). session_gone: health moved to gone, or the transcript file is gone (to is null). looping: health moved to looping (one tool keeps failing). limit_stopped: health moved to limit_stopped (the agent stopped at a limit; once per stop, again only after the session resumed and stopped again); provider, tool and reason are set. permission_denied: one event per PermissionDenied hook line the session gained (auto mode denied a tool call), whatever the health; reason is permission_denied. rate_limit_reached: a source's newest limit snapshot now names a reached limit; session is the newest session of that source, from is null, to is the limit type. It fires again only after the limit clears or its type changes. usage_threshold: a rate-limit window's used percent crossed 80 or 95 upward; session is the newest session of that source, from and to are null, and provider, tool, window_kind, threshold, percent and resets_at are set. It fires once per threshold per window, and again only after the window resets (its reset time moves by more than 60 seconds). A drop below the threshold in the same window does not re-arm it. A stale window never fires."
+      "enum": ["session_started", "health_changed", "session_gone", "looping", "limit_stopped", "rate_limit_reached", "usage_threshold", "disk_low", "waiting_on_human", "permission_denied"],
+      "description": "session_started: a new session id. health_changed: health moved, not to gone (also to blocked). session_gone: health moved to gone, or the transcript file is gone (to is null). looping: health moved to looping (one tool keeps failing). limit_stopped: health moved to limit_stopped (the agent stopped at a limit; once per stop, again only after the session resumed and stopped again); provider, tool and reason are set. permission_denied: one event per PermissionDenied hook line the session gained (auto mode denied a tool call), whatever the health; reason is permission_denied. rate_limit_reached: a source's newest limit snapshot now names a reached limit; session is the newest session of that source, from is null, to is the limit type. It fires again only after the limit clears or its type changes. usage_threshold: a rate-limit window's used percent crossed 80 or 95 upward; session is the newest session of that source, from and to are null, and provider, tool, window_kind, threshold, percent and resets_at are set. It fires once per threshold per window, and again only after the window resets (its reset time moves by more than 60 seconds). A drop below the threshold in the same window does not re-arm it. A stale window never fires. disk_low: free space of the disk that holds the agent data fell below the threshold (LOOPVIEW_DISK_LOW_GB, default 10 GB). It fires once per downward crossing, and again only after free space is at least 1 GB above the threshold. session is null, source is the watched source (the same value other events use), from and to are null, and free_bytes and threshold_bytes are set. The disk is read on each watch read, with no timer. There is no reading on Windows, so no event there. waiting_on_human: the session has been in health waiting for longer than the deadline (LOOPVIEW_WAITING_MINUTES, default 10 minutes); from is null, to is waiting, provider and tool are set for Claude and Codex, and waiting_since and deadline_s are set. It fires once per waiting spell; a session that leaves waiting before the deadline gives none."
     },
-    "session": { "type": "string", "description": "Session id." },
-    "source": { "enum": ["claude", "codex"] },
+    "session": { "description": "Session id. Type string, except null for disk_low (see the if branch below)." },
+    "source": { "enum": ["claude", "codex", "hermes"] },
     "from": { "type": ["string", "null"], "description": "Health before the change (a sessions.schema.json health value, or a limit type). Null for a new session or no health (finished)." },
     "to": { "type": ["string", "null"], "description": "Health after the change: looping, waiting, alive, stalled, gone or no data; a limit type for rate_limit_reached. Null when the file is gone or the session has no health (finished). waiting comes from the hook sink (loopview --hook). A SessionEnd hook line gives session_gone at once." },
     "provider": { "type": ["string", "null"], "description": "usage_threshold: LLM provider of the window (anthropic, openai). limit_stopped: the provider of the source (anthropic for Claude, openai for Codex). Null for other events, or when the window has no provider." },
@@ -23,6 +30,10 @@
     "threshold": { "type": ["integer", "null"], "description": "usage_threshold: the percent crossed, 80 or 95. Null for other events. shortcut: fixed thresholds, no rules config yet; upgrade to config when #236 lands." },
     "percent": { "type": ["number", "null"], "description": "usage_threshold: the window's used percent at the crossing. May be over 100. Null for other events." },
     "reason": { "type": ["string", "null"], "enum": ["usage_limit", "rate_limit", "permission_denied", null], "description": "limit_stopped: usage_limit (Codex UsageLimitExceeded) or rate_limit (Claude API error 429). blocked: permission_denied (the PermissionDenied hook). Null for other events. Never the error text or the denial reason text." },
-    "resets_at": { "type": ["integer", "null"], "description": "usage_threshold: Unix time in seconds when the window resets, so an agent knows until when to hold work. limit_stopped: for a Codex usage_limit stop, the time a window whose last snapshot is at 100% resets (hold until then); null for a Claude 429 or when no such window. Null when the source sent no reset time, or for other events." }
+    "resets_at": { "type": ["integer", "null"], "description": "usage_threshold: Unix time in seconds when the window resets, so an agent knows until when to hold work. limit_stopped: for a Codex usage_limit stop, the time a window whose last snapshot is at 100% resets (hold until then); null for a Claude 429 or when no such window. Null when the source sent no reset time, or for other events." },
+    "free_bytes": { "type": ["integer", "null"], "description": "disk_low: free bytes on the disk when the event fired. Null for other events, or when there is no reading." },
+    "threshold_bytes": { "type": ["integer", "null"], "description": "disk_low: the threshold in bytes (GB times 2^30). Null for other events." },
+    "waiting_since": { "type": ["integer", "null"], "description": "waiting_on_human: Unix time in seconds of the hook event that set waiting (the data time, not the read time). Null for other events." },
+    "deadline_s": { "type": ["integer", "null"], "description": "waiting_on_human: the waiting deadline in seconds (LOOPVIEW_WAITING_MINUTES times 60). Null for other events." }
   }
 }

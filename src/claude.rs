@@ -49,6 +49,8 @@ pub struct Session {
     pub last_record: Option<i64>,
     /// looping, limit_stopped, waiting, alive, stalled or gone; None when there is no process data (Windows).
     pub health: Option<&'static str>,
+    /// The time of the hook event that set `waiting` (its data time, not the read time). None unless `health` is `waiting`.
+    pub waiting_since: Option<i64>,
     /// The transcript ends with the same tool failing `LOOP_THRESHOLD` times or more in a row.
     pub looping: bool,
     /// The newest limit stop: its record time and reason (`usage_limit` or `rate_limit`). Internal: `limit_reason` is the output.
@@ -191,6 +193,7 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                 } else {
                     Source::Claude
                 },
+                waiting_since: None,
                 model: model.as_deref().map(str::to_string),
                 provider: crate::hermes::provider_for(None, model.as_deref()),
                 turns: n(o, "turns"),

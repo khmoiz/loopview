@@ -9,22 +9,130 @@ use std::time::Duration;
 use notify::{RecursiveMode, Watcher};
 use serde_json::{json, Value};
 
+use crate::actions;
 use crate::claude::{Session, Source};
 use crate::plain::SCHEMA_VERSION;
 use crate::procs::{RECENT_SECS, STALLED_SECS};
 use crate::ratelimit::{window_kind, RateLimits, Window};
 
 /// Every event name the schema allows.
-pub const EVENTS: [&str; 8] = [
+pub const EVENTS: [&str; 10] = [
     "session_started",
     "health_changed",
     "session_gone",
     "looping",
     "limit_stopped",
-    "permission_denied",
     "rate_limit_reached",
     "usage_threshold",
+    "disk_low",
+    "waiting_on_human",
+    "permission_denied",
 ];
+
+/// Minutes a session may wait for a human before `waiting_on_human`, when `LOOPVIEW_WAITING_MINUTES` is unset.
+pub const WAITING_MINUTES: i64 = 10;
+
+/// The waiting deadline in seconds from `LOOPVIEW_WAITING_MINUTES`. A value that is not a whole number above 0 is
+/// refused with one line on stderr, and the default is used.
+pub fn waiting_deadline(raw: Option<&str>) -> i64 {
+    let Some(raw) = raw else { return WAITING_MINUTES * 60 };
+    match raw.trim().parse::<i64>() {
+        Ok(m) if m > 0 => m * 60,
+        _ => {
+            eprintln!(
+                "loopview: LOOPVIEW_WAITING_MINUTES must be a whole number of minutes above 0; using {WAITING_MINUTES}"
+            );
+            WAITING_MINUTES * 60
+        }
+    }
+}
+
+/// The sessions whose current spell of `waiting` is past the deadline, as session id to `waiting_since`. An entry
+/// for a spell means its event already fired, so a later read of the same spell gives none.
+pub type Waiting = BTreeMap<String, i64>;
+
+/// One `waiting_on_human` event per waiting spell that is longer than `deadline_s` (a spell is `waiting_since` to
+/// the next read in another health). A spell that ends before the deadline gives none. Sessions past the deadline
+/// are remembered, so the event fires once per spell.
+pub fn diff_waiting(old: &Waiting, sessions: &[Session], time: i64, deadline_s: i64) -> (Vec<Value>, Waiting) {
+    let (mut out, mut new) = (Vec::new(), Waiting::new());
+    for s in sessions {
+        let (Some(since), Some("waiting")) = (s.waiting_since, s.health) else { continue };
+        if time - since <= deadline_s {
+            continue;
+        }
+        if old.get(&s.id) != Some(&since) {
+            out.push(waiting_event(time, s, since, deadline_s));
+        }
+        new.insert(s.id.clone(), since);
+    }
+    (out, new)
+}
+
+fn waiting_event(time: i64, s: &Session, since: i64, deadline_s: i64) -> Value {
+    let mut e = event(time, "waiting_on_human", &s.id, s.source, None, Some("waiting"));
+    let (provider, tool) = match s.source {
+        Source::Claude => (json!("anthropic"), json!("claude-code")),
+        Source::Codex => (json!("openai"), json!("codex")),
+        Source::Hermes => (Value::Null, Value::Null),
+    };
+    e["provider"] = provider;
+    e["tool"] = tool;
+    e["waiting_since"] = json!(since);
+    e["deadline_s"] = json!(deadline_s);
+    e
+}
+
+/// Free space must rise this far above the threshold before `disk_low` is armed again (no flapping at the line).
+pub const DISK_MARGIN_BYTES: u64 = 1 << 30;
+
+/// Free space is read at most once per this many seconds, and only on a watch read (no timer).
+pub const DISK_READ_EVERY_S: i64 = 60;
+
+/// The free-space reader, the threshold in bytes, and the watched source the event names.
+pub struct Disk<F> {
+    pub threshold: u64,
+    pub source: Source,
+    pub free: F,
+}
+
+/// The `disk_low` event for a free-space reading, at most once per downward crossing. `low` is the armed state: it is
+/// set when free space falls below `threshold`, and cleared only when free space is at least `threshold` plus
+/// `DISK_MARGIN_BYTES`. No reading (`None`) changes nothing. `session` is null (the disk has no session); `source` is
+/// the watched source, as other events name it.
+pub fn disk_step(low: &mut bool, free: Option<u64>, threshold: u64, src: Source, time: i64) -> Option<Value> {
+    let free = free?;
+    if *low {
+        if free >= threshold.saturating_add(DISK_MARGIN_BYTES) {
+            *low = false;
+        }
+        return None;
+    }
+    if free >= threshold {
+        return None;
+    }
+    *low = true;
+    let mut e = event(time, "disk_low", "", src, None, None);
+    e["session"] = Value::Null;
+    e["free_bytes"] = json!(free);
+    e["threshold_bytes"] = json!(threshold);
+    Some(e)
+}
+
+/// `disk_step` at most once per `DISK_READ_EVERY_S`: `last` is the time of the last reading. A read inside that window
+/// gives no reading and no event. Called from a watch read, so there is no timer.
+pub fn disk_poll(
+    low: &mut bool,
+    last: &mut Option<i64>,
+    disk: &mut Disk<impl FnMut() -> Option<u64>>,
+    time: i64,
+) -> Option<Value> {
+    if last.is_some_and(|l| time - l < DISK_READ_EVERY_S) {
+        return None;
+    }
+    *last = Some(time);
+    disk_step(low, (disk.free)(), disk.threshold, disk.source, time)
+}
 
 /// Usage percents that fire `usage_threshold`, ascending. shortcut: fixed thresholds, no rules config yet; upgrade to config when #236 lands.
 pub const THRESHOLDS: [u32; 2] = [80, 95];
@@ -135,7 +243,9 @@ fn source(s: Source) -> &'static str {
 
 fn event(time: i64, name: &str, id: &str, src: Source, from: Option<&str>, to: Option<&str>) -> Value {
     json!({"schema_version": SCHEMA_VERSION, "time": time, "event": name, "session": id, "source": source(src), "from": from, "to": to,
-        "provider": null, "tool": null, "window_kind": null, "threshold": null, "percent": null, "resets_at": null, "reason": null})
+        "provider": null, "tool": null, "window_kind": null, "threshold": null, "percent": null, "resets_at": null, "reason": null,
+        "waiting_since": null, "deadline_s": null,
+        "free_bytes": null, "threshold_bytes": null})
 }
 
 /// A `limit_stopped` event: the provider and tool of the source (Claude is anthropic, Codex is openai), the reason,
@@ -220,12 +330,16 @@ pub fn diff(old: &State, new: &State, time: i64) -> Vec<Value> {
     out
 }
 
-/// The next time after `now` when a health can change by age alone (alive to stalled, recent to finished).
-pub fn next_due(sessions: &[Session], now: i64) -> Option<i64> {
+/// The next time after `now` when a health can change by age alone (alive to stalled, recent to finished), or a
+/// waiting spell passes its deadline (`waiting_since` + `deadline_s` + 1). This is the only timer.
+pub fn next_due(sessions: &[Session], now: i64, deadline_s: i64) -> Option<i64> {
     sessions
         .iter()
-        .filter_map(|s| s.last_record)
-        .flat_map(|t| [t + STALLED_SECS + 1, t + RECENT_SECS + 1])
+        .flat_map(|s| {
+            let age = s.last_record.into_iter().flat_map(|t| [t + STALLED_SECS + 1, t + RECENT_SECS + 1]);
+            let waiting = (s.health == Some("waiting")).then_some(s.waiting_since).flatten();
+            age.chain(waiting.map(|w| w + deadline_s + 1))
+        })
         .filter(|t| *t > now)
         .min()
 }
@@ -241,15 +355,24 @@ fn drain(rx: &mpsc::Receiver<()>) {
 /// `extra` is one more dir watched without its subdirs (the hook sink folder).
 /// `db` is the Hermes state db. Its folder is watched without subdirs, and only events on `state.db` and
 /// `state.db-wal` count there, so the reads of sqlite (`-shm`) and other files in that folder do not wake the loop.
+/// `alerts` names the command to run for each event (see `actions::Alerts`). One alert runs at a time, after its
+/// event line is written; the watch waits for it to end or time out, then reads the next change. No event is lost:
+/// each read diffs the whole state, not just the changes since the last read.
 /// `sources` is each transcript dir with its agent name (`Claude Code` or `Codex`). A missing one is an error: the
 /// folder is not created, so the watch never starts half-blind.
+/// `disk` is read on each watch read (no timer). The hook sink's lines wake the watch through `extra`, so the hook
+/// triggers reach the disk check through the same read. The first reading only sets the armed state, no event.
 /// Errors: a source dir that does not exist, a db that does not exist, or a dir that cannot be watched.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     sources: &[(&str, PathBuf)],
     extra: Option<&std::path::Path>,
     db: Option<&std::path::Path>,
+    alerts: &actions::Alerts,
     mut read: impl FnMut() -> (Vec<Session>, BTreeMap<String, RateLimits>),
     now: impl Fn() -> i64,
+    mut disk: Disk<impl FnMut() -> Option<u64>>,
+    deadline_s: i64,
     out: &mut impl Write,
 ) -> Result<(), String> {
     for (agent, d) in sources {
@@ -295,8 +418,15 @@ pub fn run(
     let mut last_reached = reached(&rates, now());
     let mut last_usage = usage_crossings(&Usage::new(), &rates, &sessions, now()).1;
     let mut last_denials = denials(&sessions);
+    // Waits already past the deadline at the start are not reported (the start is the baseline, as for the others).
+    let mut last_waiting = diff_waiting(&Waiting::new(), &sessions, now(), deadline_s).1;
+    // The first reading sets the armed state and starts the 60 s clock. It gives no event.
+    let first = (disk.free)();
+    let mut disk_low = first.is_some_and(|f| f < disk.threshold);
+    let mut disk_last = Some(now());
+
     loop {
-        let wait = next_due(&sessions, now()).map(|t| Duration::from_secs((t - now()).max(0) as u64));
+        let wait = next_due(&sessions, now(), deadline_s).map(|t| Duration::from_secs((t - now()).max(0) as u64));
         let woke = match wait {
             Some(w) => rx.recv_timeout(w).map_err(|e| e == mpsc::RecvTimeoutError::Disconnected),
             None => rx.recv().map_err(|_| true),
@@ -320,11 +450,31 @@ pub fn run(
         let (usage_events, next_usage) = usage_crossings(&last_usage, &rates, &sessions, t);
         events.extend(usage_events);
         last_usage = next_usage;
+        let (waiting_events, next_waiting) = diff_waiting(&last_waiting, &sessions, t, deadline_s);
+        events.extend(waiting_events);
+        last_waiting = next_waiting;
+        events.extend(disk_poll(&mut disk_low, &mut disk_last, &mut disk, t));
+        // Every line goes out first. Then each alert runs one at a time, each bounded by its timeout.
+        let mut fired = Vec::new();
+        let mut closed = false;
+
         for e in events {
             // A closed reader (`| head -1`) is a normal end, not an error.
             if writeln!(out, "{e}").and_then(|()| out.flush()).is_err() {
-                return Ok(());
+                closed = true;
+                break;
             }
+            if let Some(name) = e["event"].as_str().filter(|n| alerts.commands.contains_key(*n)) {
+                fired.push((name.to_string(), e.to_string()));
+            }
+        }
+        for (name, line) in &fired {
+            if let Some(argv) = alerts.commands.get(name) {
+                let _ = actions::run_alert(name, argv, line, &alerts.log, t);
+            }
+        }
+        if closed {
+            return Ok(());
         }
         last = next;
     }
@@ -592,9 +742,130 @@ mod tests {
     #[test]
     fn next_due_is_the_nearest_age_boundary() {
         let s = |t| Session { last_record: Some(t), ..Default::default() };
-        assert_eq!(next_due(&[s(100), s(50)], 100), Some(50 + STALLED_SECS + 1));
-        assert_eq!(next_due(&[s(0)], STALLED_SECS + 1), Some(RECENT_SECS + 1));
-        assert_eq!(next_due(&[s(0)], RECENT_SECS + 1), None);
+        assert_eq!(next_due(&[s(100), s(50)], 100, 600), Some(50 + STALLED_SECS + 1));
+        assert_eq!(next_due(&[s(0)], STALLED_SECS + 1, 600), Some(RECENT_SECS + 1));
+        assert_eq!(next_due(&[s(0)], RECENT_SECS + 1, 600), None);
+    }
+
+    /// A waiting session: `waiting_since` is the hook event time, `health` is `waiting`.
+    fn waiting(id: &str, since: i64) -> Session {
+        Session { id: id.into(), health: Some("waiting"), waiting_since: Some(since), ..Default::default() }
+    }
+
+    #[test]
+    fn waiting_past_the_deadline_fires_once_per_spell() {
+        let d = 600;
+        let mut last = Waiting::new();
+        let s = vec![waiting("a", 100)];
+        // At the deadline exactly: not yet. One second past: one event.
+        let (ev, next) = diff_waiting(&last, &s, 700, d);
+        assert!(ev.is_empty());
+        last = next;
+        let (ev, next) = diff_waiting(&last, &s, 701, d);
+        assert_eq!(ev.len(), 1);
+        assert_eq!(
+            (&ev[0]["event"], &ev[0]["session"], &ev[0]["to"], &ev[0]["waiting_since"], &ev[0]["deadline_s"]),
+            (&json!("waiting_on_human"), &json!("a"), &json!("waiting"), &json!(100), &json!(600))
+        );
+        assert_eq!((&ev[0]["provider"], &ev[0]["tool"]), (&json!("anthropic"), &json!("claude-code")));
+        last = next;
+        // Still waiting on the next read: no second event.
+        let (ev, next) = diff_waiting(&last, &s, 800, d);
+        assert!(ev.is_empty());
+        last = next;
+        // A new spell (waiting again from event time 900) fires again, once its own deadline passes.
+        assert!(diff_waiting(&last, &[waiting("a", 900)], 1500, d).0.is_empty());
+        let (ev, _) = diff_waiting(&last, &[waiting("a", 900)], 1501, d);
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0]["waiting_since"], json!(900));
+    }
+
+    #[test]
+    fn waiting_that_moves_on_before_the_deadline_gives_no_event() {
+        let d = 600;
+        let (_, kept) = diff_waiting(&Waiting::new(), &[waiting("a", 100)], 400, d);
+        let alive = vec![Session { id: "a".into(), health: Some("alive"), ..Default::default() }];
+        let (ev, _) = diff_waiting(&kept, &alive, 800, d);
+        assert!(ev.is_empty());
+        // Past the deadline by the clock, but it is no longer waiting: still none.
+        let (ev, _) = diff_waiting(&Waiting::new(), &alive, 5000, d);
+        assert!(ev.is_empty());
+    }
+
+    #[test]
+    fn next_due_includes_the_waiting_deadline() {
+        let s = waiting("a", 100);
+        assert_eq!(next_due(&[s], 100, 600), Some(701));
+    }
+
+    #[test]
+    fn deadline_env_value_is_checked() {
+        assert_eq!(waiting_deadline(None), 600);
+        assert_eq!(waiting_deadline(Some("3")), 180);
+        assert_eq!(waiting_deadline(Some("0")), 600);
+        assert_eq!(waiting_deadline(Some("soon")), 600);
+    }
+
+    /// Fake free space in GiB, one value per read (the last value repeats). Threshold 10 GiB, margin 1 GiB.
+    fn steps(free_gib: &[Option<u64>]) -> Vec<Option<i64>> {
+        const G: u64 = 1 << 30;
+        let mut low = false;
+        let mut seen = Vec::new();
+        for &f in free_gib {
+            let e = disk_step(&mut low, f.map(|g| g * G), 10 * G, Source::Claude, 7);
+            seen.push(e.map(|e| e["free_bytes"].as_i64().unwrap()));
+        }
+        seen
+    }
+
+    /// Above the threshold: nothing. Crossing below: one event. Staying below: no more. Back above the margin, then
+    /// below again: one more event. Inside the margin after a crossing: no re-arm.
+    #[test]
+    fn disk_low_once_per_crossing_with_a_margin() {
+        const G: i64 = 1 << 30;
+        let got = steps(&[Some(12), Some(9), Some(8), Some(10), Some(10), Some(11), Some(9), Some(9)]);
+        assert_eq!(got, [None, Some(9 * G), None, None, None, None, Some(9 * G), None]);
+        // Inside the margin (10 GiB, below 11 GiB) after a crossing: still low, so the next dip gives no event.
+        assert_eq!(steps(&[Some(9), Some(10), Some(9)]), [Some(9 * G), None, None]);
+    }
+
+    /// Free space is read at most once a minute, on a watch read. The clock is passed in, so a read inside the window
+    /// does not call the reader and gives no event, even when the disk is low.
+    #[test]
+    fn disk_poll_reads_at_most_once_each_60_seconds() {
+        use std::cell::Cell;
+        let reads = Cell::new(0);
+        let free = Cell::new(20u64 << 30);
+        let mut disk = Disk {
+            threshold: 10 << 30,
+            source: Source::Codex,
+            free: || {
+                reads.set(reads.get() + 1);
+                Some(free.get())
+            },
+        };
+        let (mut low, mut last) = (false, Some(100));
+        // 30 s after the last reading: no read, no event, even though the disk fell below.
+        free.set(5 << 30);
+        assert!(disk_poll(&mut low, &mut last, &mut disk, 130).is_none());
+        assert_eq!(reads.get(), 0);
+        // 60 s after: read, one event naming the watched source.
+        let e = disk_poll(&mut low, &mut last, &mut disk, 160).expect("one event");
+        assert_eq!((reads.get(), e["event"].clone(), e["source"].clone()), (1, json!("disk_low"), json!("codex")));
+        assert!(e["session"].is_null());
+        // The next minute: read again, no second event (still low).
+        assert!(disk_poll(&mut low, &mut last, &mut disk, 220).is_none());
+        assert_eq!(reads.get(), 2);
+    }
+
+    #[test]
+    fn disk_low_with_no_reading_changes_nothing() {
+        let mut low = false;
+        assert!(disk_step(&mut low, None, 10, Source::Claude, 7).is_none());
+        assert!(!low);
+        low = true;
+        assert!(disk_step(&mut low, None, 10, Source::Claude, 7).is_none());
+        assert!(low);
     }
 
     #[test]
@@ -627,7 +898,17 @@ mod tests {
                 r.fetch_add(1, Ordering::SeqCst);
                 (Vec::new(), BTreeMap::new())
             };
-            run(&dirs, None, None, read, || 0, &mut std::io::sink())
+            run(
+                &dirs,
+                None,
+                None,
+                &actions::Alerts::default(),
+                read,
+                || 0,
+                Disk { threshold: 0, source: Source::Claude, free: || None },
+                600,
+                &mut std::io::sink(),
+            )
         });
         let wait_for = |n: usize| {
             let end = std::time::Instant::now() + Duration::from_secs(5);

@@ -116,6 +116,8 @@ args = ["--mcp", "--codex"]
 
 Transcripts do not show a session that waits for you, or an agent that exited. Agent hooks do. `loopview --hook` reads one hook JSON on stdin and adds one line to the events file. It always exits 0, prints nothing and writes nothing on bad input, so it never blocks the agent. Each line keeps the event name, session id, time, cwd, the tool name of a failure and the notification type. It never keeps prompt text, tool input or tool output.
 
+Disk alert: `LOOPVIEW_DISK_LOW_GB` (whole GB, default 10) sets the threshold for the `disk_low` event of `--watch --json`. See [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md#watch-events).
+
 Events file: `LOOPVIEW_EVENTS` (a full file path), else `$XDG_STATE_HOME/loopview/events.jsonl` when `XDG_STATE_HOME` is set and absolute, else `~/.local/state/loopview/events.jsonl`. At 5 MiB it moves to `events.jsonl.1` (the old `.1` goes). On macOS and Linux a new events file gets mode 0600. If the events file is a symlink, `--hook` writes nothing.
 `LOOPVIEW_CARD` in the hook's environment (1 to 64 chars: letters, digits, `-`, `_`) names the session's card. It counts first, before the folder and branch, but only when a loaded card has that id.
 
@@ -279,7 +281,7 @@ The exporter interface consists of JSON files. loopview reads these files withou
 
 Design choices:
 
-- **Read only by default, no network.** Without an actions config, the viewer changes nothing in the loop. Reload errors go to `runs/loop/flow/loopview.log`, including with custom `--flow`. Demo writes temporary files. Watch creates the events directory. Explicit hook and statusline modes append events. Configured actions run user commands and attempt to log each run.
+- **Read only by default, no network.** Without an actions config, the viewer changes nothing in the loop. Reload errors go to `runs/loop/flow/loopview.log`, including with custom `--flow`. Demo writes temporary files. Watch creates the events directory. Explicit hook and statusline modes append events. Configured actions run user commands and attempt to log each run. Alerts (`[alerts]`, opt-in) run one user command per `--watch` event and log each run.
 - **Files, not a socket.** The loop already kept its state on disk. Reading files lets the viewer work on a finished run as well as a live one, and the tests need no server.
 - **Colour never carries meaning alone.** Each state is a symbol, a word and a colour: `● green`, `▲ amber`, `✕ red`. Missing data is `· unknown` in dim text, never a warning.
 - **Pinned dependencies.** Eight direct dependencies: seven in `[dependencies]` and `windows-sys`, which builds on Windows only. See `Cargo.toml`. notify gives `--watch` operating system file events (FSEvents, inotify, ReadDirectoryChangesW). Watch also schedules session-age checks. The TUI separately polls exporter files.
@@ -362,6 +364,22 @@ A config that does not parse turns all actions off, and the screen shows the rea
 - Run from `--plain`, `--json` or `--check`.
 - Stop a card without the typed card code.
 - Log command output.
+
+## Alerts (opt-in)
+
+loopview runs no alert command by default. To run one for a `--watch` event, add an `[alerts]` table to the same actions config file. Each key is a `--watch` event name. Each value is an argv list:
+
+```toml
+[alerts]
+usage_threshold = ["/usr/local/bin/notify-ops", "--channel", "loop"]
+```
+
+- The event line goes to stdin, as one JSON line. Event data never goes into argv. Any brace in argv is refused.
+- The command runs with no shell, as written.
+- Timeout: 30 s. The direct child is killed at the timeout. Its descendants can survive.
+- Output is discarded. Each run appends one line to the actions log: time, `alert`, event name, result, and run time in ms. No output text.
+- One alert runs at a time. `--watch` prints the event first, then runs its alert and waits for it to end or time out. Later events wait. Worst case: each event waits up to 30 s.
+- No `[alerts]` table means no alert runs. An unknown event name or a placeholder makes the config invalid: one `loopview:` line on stderr, and no alert. Events still print.
 
 ## Check the files
 
