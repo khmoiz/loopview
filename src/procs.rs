@@ -1,7 +1,7 @@
 //! Agent process health from `ps`. Keeps pid, parent, CPU, memory, run time and the binary name only.
 use std::collections::HashMap;
 
-use crate::claude::Session;
+use crate::claude::{Session, Source};
 
 /// A session with no record for this long is stalled.
 // shortcut: fixed 10 minutes, make it a flag when users ask for another value.
@@ -99,7 +99,15 @@ pub fn agent_pids(procs: &[Proc]) -> Vec<u32> {
 
 /// Sets `health` on each session: `no data` when `procs` is None, None (`-`) when not recent.
 /// A recent session is alive or stalled only when an agent process has its cwd; else it is gone.
-pub fn set_health(sessions: &mut [Session], procs: Option<&[Proc]>, cwds: &HashMap<u32, String>, now: i64) {
+/// `codex_hold` is the hold-until time of Codex's window at 100% (last snapshot) (`ratelimit::codex_hold`). None where the caller
+/// has no rate limits. It holds only an open Codex `usage_limit` stop: that stop stays `limit_stopped` until then.
+pub fn set_health(
+    sessions: &mut [Session],
+    procs: Option<&[Proc]>,
+    cwds: &HashMap<u32, String>,
+    codex_hold: Option<i64>,
+    now: i64,
+) {
     let agents = procs.map(agent_pids);
     let live: Vec<&str> = agents.iter().flatten().filter_map(|p| cwds.get(p).map(String::as_str)).collect();
     // shortcut: when no agent cwd can be read, any agent process marks every recent session; fix if lsof or /proc is often blocked.
@@ -116,10 +124,17 @@ pub fn set_health(sessions: &mut [Session], procs: Option<&[Proc]>, cwds: &HashM
         });
         // An open limit stop: the newest limit stop, with no normal turn at or after it (a later turn means it resumed).
         let open = s.limit_stop.filter(|(t, _)| s.last_turn.is_none_or(|u| u <= *t)).map(|(_, r)| r);
+        // A Codex usage limit holds until its window resets; a Claude 429 has no reset time, so it never holds.
+        s.limit_until = match (open, s.source) {
+            (Some("usage_limit"), Source::Codex) => codex_hold.filter(|h| *h > now),
+            _ => None,
+        };
         s.health = match (alive, age) {
             // A loop in an old transcript is history, not a state: it needs a record within RECENT_SECS.
             (_, Some(_)) if s.looping => Some("looping"),
             (_, Some(_)) if open.is_some() => Some("limit_stopped"),
+            // An old Codex usage-limit stop is still held until its window resets.
+            (_, None) if s.limit_until.is_some() => Some("limit_stopped"),
             (None, _) => Some("no data"),
             (_, None) => None,
             (Some(false), _) => Some("gone"),
@@ -154,11 +169,11 @@ mod tests {
             Session::default(),
         ];
         let procs = parse_ps("1 0 0.0 10 1:00 /usr/local/bin/claude");
-        set_health(&mut s, Some(&procs), &HashMap::new(), now);
+        set_health(&mut s, Some(&procs), &HashMap::new(), None, now);
         assert_eq!(s.iter().map(|s| s.health).collect::<Vec<_>>(), [Some("alive"), Some("stalled"), None]);
-        set_health(&mut s, Some(&[]), &HashMap::new(), now);
+        set_health(&mut s, Some(&[]), &HashMap::new(), None, now);
         assert_eq!(s.iter().map(|s| s.health).collect::<Vec<_>>(), [Some("gone"), Some("gone"), None]);
-        set_health(&mut s, None, &HashMap::new(), now);
+        set_health(&mut s, None, &HashMap::new(), None, now);
         assert!(s.iter().all(|s| s.health == Some("no data")));
     }
 
@@ -168,9 +183,9 @@ mod tests {
         let l = |t| Session { last_record: Some(t), looping: true, ..Default::default() };
         let mut s = vec![l(now - 60), l(now - STALLED_SECS - 1), l(now - RECENT_SECS - 1)];
         let procs = parse_ps("1 0 0.0 10 1:00 /usr/local/bin/claude");
-        set_health(&mut s, Some(&procs), &HashMap::new(), now);
+        set_health(&mut s, Some(&procs), &HashMap::new(), None, now);
         assert_eq!(s.iter().map(|s| s.health).collect::<Vec<_>>(), [Some("looping"), Some("looping"), None]);
-        set_health(&mut s, Some(&[]), &HashMap::new(), now);
+        set_health(&mut s, Some(&[]), &HashMap::new(), None, now);
         assert_eq!(s[0].health, Some("looping"));
     }
 
@@ -181,7 +196,7 @@ mod tests {
             Session { last_record: Some(now - RECENT_SECS - 1), ..Default::default() },
             Session { last_record: Some(now - 30), ..Default::default() },
         ];
-        set_health(&mut s, Some(&parse_ps("1 0 0.0 10 1:00 claude")), &HashMap::new(), now);
+        set_health(&mut s, Some(&parse_ps("1 0 0.0 10 1:00 claude")), &HashMap::new(), None, now);
         assert_eq!(s[0].health, None);
         assert_eq!(s[1].health, Some("alive"));
     }
@@ -194,7 +209,7 @@ mod tests {
         let procs = parse_ps("7 1 0.0 10 1:00 claude\n8 1 0.0 10 1:00 codex\n9 1 0.0 10 1:00 zsh");
         let cwds = parse_lsof("p7\nfcwd\nn/w/a\np8\nfcwd\nn/w/c\np9\nn/w/b\n");
         assert_eq!(cwds.len(), 3);
-        set_health(&mut s, Some(&procs), &cwds, now);
+        set_health(&mut s, Some(&procs), &cwds, None, now);
         // Only a non-agent process is in /w/b. /w/c has a future time, so it counts as now.
         assert_eq!(s.iter().map(|s| s.health).collect::<Vec<_>>(), [Some("alive"), Some("gone"), Some("alive")]);
     }

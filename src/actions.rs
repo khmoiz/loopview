@@ -46,10 +46,30 @@ impl Action {
     }
 }
 
-/// The parsed config: action name to action.
+/// The parsed config: action name to action, and `--watch` event name to alert argv.
 #[derive(Debug, Default, PartialEq)]
 pub struct Config {
     pub actions: BTreeMap<String, Action>,
+    pub alerts: BTreeMap<String, Vec<String>>,
+}
+
+/// Alert commands for `--watch`: event name to argv, and the log they are logged to. Empty unless `[alerts]` exists.
+#[derive(Debug, Default, PartialEq)]
+pub struct Alerts {
+    pub commands: BTreeMap<String, Vec<String>>,
+    pub log: PathBuf,
+}
+
+/// Loads the alerts for `--watch`. A missing file or no `[alerts]` gives none. A broken file gives one line on stderr and none.
+pub fn alerts_from(path: &Path) -> Alerts {
+    match load(path) {
+        Load::Loaded(c) => Alerts { commands: c.alerts, log: log_path() },
+        Load::Invalid(msg) => {
+            eprintln!("loopview: {msg}");
+            Alerts::default()
+        }
+        Load::Off => Alerts::default(),
+    }
 }
 
 /// What loading the config file found.
@@ -129,18 +149,47 @@ pub fn parse(text: &str) -> Result<Config, String> {
         .map_err(|e: toml::de::Error| format!("actions.toml: {}", e.to_string().lines().next().unwrap_or("")))?;
     let mut config = Config::default();
     for (key, value) in &root {
-        if key != "actions" {
-            return Err(format!("actions.toml: unknown key `{key}`"));
-        }
-        let table = value.as_table().ok_or("actions.toml: `actions` must be a table")?;
-        for (name, body) in table {
-            if !valid_id(name) {
-                return Err(format!("actions.toml: action name `{name}` must be letters, digits, '-' or '_'"));
+        match key.as_str() {
+            "actions" => {
+                let table = value.as_table().ok_or("actions.toml: `actions` must be a table")?;
+                for (name, body) in table {
+                    if !valid_id(name) {
+                        return Err(format!("actions.toml: action name `{name}` must be letters, digits, '-' or '_'"));
+                    }
+                    config.actions.insert(name.clone(), parse_action(name, body)?);
+                }
             }
-            config.actions.insert(name.clone(), parse_action(name, body)?);
+            "alerts" => config.alerts = parse_alerts(value)?,
+            _ => return Err(format!("actions.toml: unknown key `{key}`")),
         }
     }
     Ok(config)
+}
+
+/// `[alerts]`: each key is a `--watch` event name, each value an argv list. The event goes to stdin, so no placeholder.
+fn parse_alerts(value: &toml::Value) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let table = value.as_table().ok_or("actions.toml: `alerts` must be a table")?;
+    let mut out = BTreeMap::new();
+    for (event, body) in table {
+        if !crate::watch::EVENTS.contains(&event.as_str()) {
+            return Err(format!("actions.toml: [alerts] unknown event name `{event}`"));
+        }
+        let at = format!("actions.toml: [alerts] {event}");
+        let items = body.as_array().ok_or_else(|| format!("{at} must be a list of strings"))?;
+        let mut argv = Vec::new();
+        for item in items {
+            let s = item.as_str().ok_or_else(|| format!("{at} takes strings only"))?;
+            if s.contains(['{', '}']) {
+                return Err(format!("{at} has a placeholder: the event goes to stdin, not argv"));
+            }
+            argv.push(s.to_string());
+        }
+        if argv.first().is_none_or(|p| p.is_empty()) {
+            return Err(format!("{at} is empty"));
+        }
+        out.insert(event.clone(), argv);
+    }
+    Ok(out)
 }
 
 fn parse_action(name: &str, body: &toml::Value) -> Result<Action, String> {
@@ -248,9 +297,14 @@ pub fn run(argv: &[String], timeout: Duration) -> Outcome {
 
 /// Like `run`, and also kills the child at once when `stop` is set (the app is quitting).
 pub fn run_until(argv: &[String], timeout: Duration, stop: &AtomicBool) -> Outcome {
+    run_with_input(argv, timeout, stop, None)
+}
+
+/// Runs argv with no shell. `input` (if any) is written to stdin, then stdin is closed. Output is discarded.
+fn run_with_input(argv: &[String], timeout: Duration, stop: &AtomicBool, input: Option<&str>) -> Outcome {
     let spawned = Command::new(&argv[0])
         .args(&argv[1..])
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
@@ -258,6 +312,10 @@ pub fn run_until(argv: &[String], timeout: Duration, stop: &AtomicBool) -> Outco
         Ok(child) => child,
         Err(e) => return Outcome::Failed(e.to_string()),
     };
+    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
+        // A short event line fits the pipe buffer, so this write does not wait; a child that quit early gives an error we ignore.
+        let _ = pipe.write_all(text.as_bytes());
+    }
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -322,15 +380,39 @@ pub fn outcome_label(outcome: &Outcome) -> String {
 
 /// One log line: time, card, action, argv, result. Control characters become '?'.
 pub fn log_line(now: i64, card: &str, name: &str, argv: &[String], outcome: &Outcome) -> String {
-    let result = match outcome {
+    format!("{}\t{}\t{}\t{:?}\t{}\n", data::iso_utc(now), clean(card), clean(name), argv, clean(&result_text(outcome)))
+}
+
+/// The result as one short line, with no command output. Refusal and start errors give their message.
+fn result_text(outcome: &Outcome) -> String {
+    match outcome {
         Outcome::Refused(e) => format!("refused: {e}"),
         Outcome::Exited(Some(code)) => format!("exit {code}"),
         Outcome::Exited(None) => "exit by signal".to_string(),
         Outcome::Killed => "timeout, killed".to_string(),
         Outcome::Stopped => "app quit, killed".to_string(),
         Outcome::Failed(e) => format!("failed to start: {e}"),
-    };
-    format!("{}\t{}\t{}\t{:?}\t{}\n", data::iso_utc(now), clean(card), clean(name), argv, clean(&result))
+    }
+}
+
+/// Runs one alert with the event line on stdin, at the default timeout. Logs one line. See `run_alert_with`.
+pub fn run_alert(name: &str, argv: &[String], line: &str, log: &Path, now: i64) -> Outcome {
+    run_alert_with(name, argv, line, log, now, Duration::from_secs(DEFAULT_TIMEOUT_S as u64))
+}
+
+/// Runs one alert: argv as configured (no placeholders, no shell), `line` on stdin, output discarded, killed at
+/// `timeout`. Appends one log line with the event name, the result and the run time in ms. Never logs output.
+pub fn run_alert_with(name: &str, argv: &[String], line: &str, log: &Path, now: i64, timeout: Duration) -> Outcome {
+    let start = Instant::now();
+    // One line on stdin, ending in a newline, as a line-reading command expects.
+    let input = format!("{line}\n");
+    let outcome = run_with_input(argv, timeout, &AtomicBool::new(false), Some(&input));
+    let ms = start.elapsed().as_millis();
+    let _ = append_log(
+        log,
+        &format!("{}\talert\t{}\t{}\t{ms} ms\n", data::iso_utc(now), clean(name), clean(&result_text(&outcome))),
+    );
+    outcome
 }
 
 fn clean(s: &str) -> String {

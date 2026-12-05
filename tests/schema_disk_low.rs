@@ -84,7 +84,7 @@ fn check(node: &Value, inst: &Value) -> Result<(), String> {
 
 fn one_diff_event(src: Source) -> Value {
     let old: State = BTreeMap::new();
-    let new: State = [("x".to_string(), (src, Some("alive"), None))].into();
+    let new: State = [("x".to_string(), (src, Some("alive"), None, None))].into();
     diff(&old, &new, 1)[0].clone()
 }
 
