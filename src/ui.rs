@@ -20,13 +20,6 @@ use crate::theme::{
 
 const NO_METRICS: &str = "No data. Write runs/loop/metrics/latest.json (see demo/metrics.json).";
 const NO_AREAS: &str = "No data. Write runs/loop/metrics/latest.json (see demo/metrics.json).";
-const KEYS: &str = "Tab page · Enter open · Bksp back · s sort · f filter · r reload · ? keys · q quit";
-// Below 90 columns the full line does not fit.
-const KEYS_SHORT: &str = "Tab page · Bksp back · s sort · f filter · r reload · ? keys · q quit";
-// The Flow page keys that work. Below 120 columns the short line is used.
-const FLOW_KEYS: &str = " Tab page · ↑↓ select · Enter open card · g lane · d done list · / filter · r reload · ? keys and stage names · q quit";
-// Below 120 columns the full line does not fit.
-const FLOW_KEYS_SHORT: &str = " Tab page · ↑↓ select · g lane · d done · r reload · ? keys · q quit";
 
 pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
     let warn_h = u16::from(matches!(app.actions, Load::Invalid(_)));
@@ -79,29 +72,20 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         Page::Queue => queue(f, body, app, t),
         Page::Sessions => sessions(f, body, app, t),
     }
-    let keys = if app.page == Page::Flow {
-        if f.area().width < 120 {
-            FLOW_KEYS_SHORT
-        } else {
-            FLOW_KEYS
-        }
-    } else if f.area().width < 90 {
-        KEYS_SHORT
-    } else {
-        KEYS
-    }
-    .to_string();
     // The action hints go before "r reload" when they fit. Without room they are dropped; `?` still lists them.
-    let hinted = if matches!(app.page, Page::Flow | Page::Cards) {
-        keys.replacen(" · r reload", &format!("{} · r reload", app.action_hints()), 1)
-    } else {
-        keys.clone()
-    };
+    let mut keys: Vec<String> = page_keys(app).into_iter().map(|(k, l)| format!("{k} {l}")).collect();
+    if matches!(app.page, Page::Flow | Page::Cards) {
+        let action = app.action_hints();
+        let hints: Vec<String> =
+            action.split(" · ").map(str::trim).filter(|h| !h.is_empty()).map(String::from).collect();
+        let at = keys.len() - 1;
+        keys.splice(at..at, hints);
+    }
     // A run's own status (running or its result) keeps its full text and the core keys. Cutting it made `nudge…`.
     let run_status = app.status.as_deref().filter(|s| app.runs.values().any(|v| v == s));
     let foot_text = match run_status {
         Some(s) if format!("{s} · {CORE_KEYS}").chars().count() <= foot.width as usize => format!("{s} · {CORE_KEYS}"),
-        _ => footer_text(app.status.as_deref(), &hinted, &keys, foot.width as usize),
+        _ => footer_text(app.status.as_deref(), &footer_tiers(&keys), foot.width as usize),
     };
     f.render_widget(Paragraph::new(Span::styled(foot_text, t.dim())), foot);
     if let Some(pending) = &app.pending {
@@ -3124,27 +3108,68 @@ fn why_detail(c: &FlowCard, done: &[&str], w: usize, t: &Theme) -> Vec<Line<'sta
 
 /// Hints that always stay on the footer, whatever the status message is.
 const CORE_KEYS: &str = "r reload · q quit";
+/// The last footer line left at any width. `?` lists the keys, `q` quits.
+const CORE_TIER: &str = "? keys · q quit";
 
-/// The footer line. Order of loss, as the spec says: the action hints drop first, then the status
-/// is cut at a word with `…`, then the other hints drop. `r reload · q quit` is the last line left.
-fn footer_text(status: Option<&str>, hinted: &str, keys: &str, width: usize) -> String {
-    let Some(s) = status else {
-        return [hinted, keys].into_iter().find(|t| t.chars().count() <= width).unwrap_or(CORE_KEYS).to_string();
+/// The footer keys of the current page as (key, label). A key is listed only when the key handler in
+/// app.rs acts on it on this page. `Bksp back` and `r reload` are handled on every page.
+fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
+    let moves = match app.page {
+        Page::Flow => app.flow_rows() > 0,
+        _ => !app.selectable().is_empty(),
     };
-    let full_fits = |tier: &str| format!("{s} · {tier}").chars().count() <= width;
-    if full_fits(hinted) {
-        return format!("{s} · {hinted}");
+    // Enter opens a row in the list. In a Sessions detail view it does nothing.
+    let opens = moves && app.page != Page::Flow && app.session.is_none();
+    let mut keys = Vec::new();
+    if moves {
+        keys.push(("↑↓", "select"));
     }
-    if full_fits(keys) {
-        return format!("{s} · {keys}");
+    if opens {
+        keys.push(("Enter", "open"));
     }
-    for tier in [keys, CORE_KEYS] {
-        let room = width.saturating_sub(tier.chars().count() + 3);
-        if let Some(cut) = cut_words(s, room) {
-            return format!("{cut} · {tier}");
-        }
+    match app.page {
+        Page::Flow => keys.extend([("g", "lane"), ("d", "done list")]),
+        Page::Cards => keys.extend([("s", "sort"), ("f", "filter")]),
+        Page::Sessions if app.session.is_none() => keys.push(("s", "sort")),
+        _ => {}
     }
-    CORE_KEYS.chars().take(width).collect()
+    keys.push(("Bksp", "back"));
+    keys.push(("r", "reload"));
+    keys
+}
+
+/// The footer lines, widest first. Page keys drop from the right. `Tab page` stays while it fits,
+/// then `? keys · q quit` is the last line left.
+fn footer_tiers(keys: &[String]) -> Vec<String> {
+    let mut tiers: Vec<String> = (0..=keys.len())
+        .rev()
+        .map(|n| {
+            let mut parts: Vec<&str> = keys[..n].iter().map(String::as_str).collect();
+            parts.extend(["Tab page", "? keys", "q quit"]);
+            parts.join(" · ")
+        })
+        .collect();
+    tiers.push(CORE_TIER.to_string());
+    tiers
+}
+
+/// The footer line for the status. The widest tier that fits wins. Otherwise the status is cut at a
+/// word with `…` and `? keys · q quit` stays.
+fn footer_text(status: Option<&str>, tiers: &[String], width: usize) -> String {
+    let Some(s) = status else {
+        return tiers
+            .iter()
+            .find(|t| t.chars().count() <= width)
+            .map_or_else(|| CORE_TIER.chars().take(width).collect(), Clone::clone);
+    };
+    if let Some(t) = tiers.iter().find(|t| format!("{s} · {t}").chars().count() <= width) {
+        return format!("{s} · {t}");
+    }
+    let room = width.saturating_sub(CORE_TIER.chars().count() + 3);
+    match cut_words(s, room) {
+        Some(cut) => format!("{cut} · {CORE_TIER}"),
+        None => CORE_TIER.chars().take(width).collect(),
+    }
 }
 
 /// Keeps whole words that fit in `max` columns, counting the `…` that marks the cut.
@@ -4189,11 +4214,96 @@ mod render_tests {
             let buf = term.backend().buffer().clone();
             let foot: String = (0..80).map(|x| buf[(x, 23)].symbol().to_string()).collect();
             let foot = foot.trim_end();
-            assert!(foot.contains("r reload") && foot.ends_with("q quit"), "core keys lost: {foot:?}");
-            assert!(foot.contains("nudge:…"), "status not cut at a word with ellipsis: {foot:?}");
+            assert!(foot.contains("? keys") && foot.ends_with("q quit"), "core keys lost: {foot:?}");
+            assert!(foot.contains("…"), "status not cut at a word with ellipsis: {foot:?}");
             assert!(!foot.contains("still running now"), "full status shown at 80 columns: {foot:?}");
             assert!(foot.chars().count() <= 80, "footer too wide: {foot:?}");
         }
+    }
+
+    fn footer_app(page: Page, detail: bool) -> App {
+        let mut metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        metrics.sessions = crate::claude::demo_sessions(include_str!("../demo/sessions.json"), crate::claude::DEMO_NOW);
+        let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
+        app.page = page;
+        if detail {
+            app.session = app.visible_sessions().first().map(|s| s.id.clone());
+        }
+        app
+    }
+
+    /// Everything a footer key can change. `r` and Backspace are global, so they are not sent here.
+    fn footer_state(app: &App) -> String {
+        format!(
+            "{:?} {:?} {} {} {} {} {:?} {:?} {:?} {} {:?}",
+            app.page,
+            app.session,
+            app.selected(),
+            app.flow_sel,
+            app.flow_done,
+            app.group_idx,
+            app.sort,
+            app.session_sort,
+            app.filter(),
+            app.show_help,
+            app.text
+        )
+    }
+
+    #[test]
+    fn footer_keys_each_have_a_handler_on_their_page() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let pages = Page::ALL.into_iter().flat_map(|p| [(p, false), (p, true)]);
+        for (page, detail) in pages {
+            let keys = page_keys(&footer_app(page, detail));
+            for (key, label) in keys {
+                let code = match key {
+                    "↑↓" => KeyCode::Down,
+                    "Enter" => KeyCode::Enter,
+                    "g" | "d" | "s" | "f" => KeyCode::Char(key.chars().next().expect("one char")),
+                    "Bksp" | "r" => continue,
+                    other => panic!("no key for footer entry {other} {label}"),
+                };
+                let mut app = footer_app(page, detail);
+                let before = footer_state(&app);
+                app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+                // The demo has one lane, so `g` has nothing to cycle to. Skip it there.
+                if key == "g" && app.group_options().len() < 2 {
+                    continue;
+                }
+                // Enter on a Cards row opens the card on the same page. Only the Backspace history changes, and this state does not show it.
+                if key == "Enter" && app.page == page {
+                    continue;
+                }
+                assert_ne!(
+                    footer_state(&app),
+                    before,
+                    "{page:?} detail={detail}: footer lists {key} {label}, but it does nothing"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn footer_keeps_help_and_quit_on_every_page_at_60_80_120() {
+        for page in Page::ALL {
+            for w in [60u16, 80, 120] {
+                let rows = screen(page, w, 24);
+                let foot = rows[23].trim_end();
+                assert!(foot.contains("? keys") && foot.ends_with("q quit"), "{page:?} {w}: {foot:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn footer_drops_page_keys_from_the_right_first() {
+        let keys: Vec<String> = ["↑↓ select", "Enter open", "s sort"].iter().map(|s| s.to_string()).collect();
+        let tiers = footer_tiers(&keys);
+        assert_eq!(tiers[0], "↑↓ select · Enter open · s sort · Tab page · ? keys · q quit");
+        assert_eq!(tiers[1], "↑↓ select · Enter open · Tab page · ? keys · q quit");
+        assert_eq!(tiers[3], "Tab page · ? keys · q quit");
+        assert_eq!(tiers[4], "? keys · q quit");
+        assert_eq!(footer_text(None, &tiers, 20), "? keys · q quit");
     }
 
     #[test]
