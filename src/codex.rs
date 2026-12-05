@@ -27,7 +27,7 @@ const MAX_DEPTH: u32 = 4;
 const OPEN_MAX: usize = 256;
 
 /// Collects `*.jsonl` files under `dir`. Symlinks are skipped, so a link cannot pull in files from outside.
-fn files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+pub fn files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(t) = e.file_type() else { continue };
         let p = e.path();
