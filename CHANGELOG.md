@@ -4,10 +4,12 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.13.0)
 
+- Added: each session has `input_tokens`, `cache_read_tokens`, `cache_write_tokens` and `output_tokens` in `--json` and MCP. A source that does not report a kind gives null. Additive, schema_version stays 1. Issue #238.
 - Added: `--hermes [DB]` reads Hermes sessions read only through sqlite3. `source` gains `hermes` and sessions gain `provider`. Additive, schema_version stays 1. Issue #222.
 - Added: `--watch --json --hermes` and `--mcp --hermes` read Hermes sessions too; `list_sessions` takes `source` `hermes`. The watch reads on each write to the db and its `-wal` file, with no timer. Issue #243.
 - Added: a 2 s busy timeout on the Hermes read, and a non-UTF-8 db path is refused with one line. Issue #243.
 - Added: each rate-limit window has `provider`, `tool` and `window_kind` (`5h`, `weekly` or null) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Issue #217.
+- Added: each rate-limit window has `observed_at`, and `stale` is also true past 15 minutes, with the age shown in the header. Additive, schema_version stays 1. Issue #218, PR #244.
 
 ## v0.12.0
 

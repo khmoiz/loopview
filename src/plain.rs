@@ -34,6 +34,8 @@ pub fn json(app: &App, sessions: Option<&[Session]>, session: Option<&str>) -> R
     // Windows whose reset has passed read 0 and `stale: true`, as the header shows them.
     let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
     doc.insert("rate_limits".into(), rates_json(&app.metrics.rate_limits, rate_now));
+    // The view time the window ages are measured from: age = generated_at - observed_at.
+    doc.insert("generated_at".into(), json!(rate_now));
     if let Some(Value::Object(flow)) = flow_json(app) {
         doc.extend(flow);
     }
@@ -144,6 +146,10 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
         "tool_calls": s.tool_calls,
         "errors": s.tool_errors,
         "peak_prompt_tokens": s.peak_prompt_tokens,
+        "input_tokens": s.input_tokens,
+        "cache_read_tokens": s.cache_read_tokens,
+        "cache_write_tokens": s.cache_write_tokens,
+        "output_tokens": s.output_tokens,
         "health": s.health,
         "top_tools": top,
         "parent_id": s.parent_id,

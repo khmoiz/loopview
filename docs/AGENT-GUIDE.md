@@ -51,7 +51,7 @@ $ loopview --json --claude-code tests/fixtures/claude_code | python3 -c 'import 
 ['rate_limits', 'schema_version', 'sessions'] 1 4
 ```
 
-Each session object has these keys: `id`, `source`, `model`, `provider`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `health`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time` and `requests`. Unknown values are `null`, never missing. The output holds counts and tool names only. It never holds prompt or output text.
+Each session object has these keys: `id`, `source`, `model`, `provider`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `input_tokens`, `cache_read_tokens`, `cache_write_tokens`, `output_tokens`, `health`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time` and `requests`. Unknown values are `null`, never missing. The four token fields are the session's totals: `input_tokens` is fresh input, `cache_read_tokens` and `cache_write_tokens` are the cache kinds, and `output_tokens` is output. `null` means the source does not report that kind (Codex never reports `cache_write_tokens`). `null` is not 0. The output holds counts and tool names only. It never holds prompt or output text.
 
 Hermes sessions (`--hermes`) have `source` `hermes`. Each subagent keeps its own row and tokens. Its parent does not add them, and `parent_id` names the parent. Count each row once when you total tokens per `provider`.
 
@@ -68,6 +68,10 @@ Each window in `rate_limits` (`primary` and `secondary`) has three fields that s
 - `window_kind`: `5h` for a 300 minute window, `weekly` for a 10080 minute window, `null` for any other length.
 
 Read `window_kind` from these fields, not from `primary` or `secondary`. The same three fields appear in the MCP `list_sessions` reply.
+
+Each window also has `observed_at`: epoch seconds of the source record (the statusline snapshot time for Claude, the Codex transcript record time for Codex). `null` when the source has no time. Top-level `generated_at` is the view time (epoch seconds). The age of a window is `generated_at - observed_at`. A negative age (clock skew) counts as 0.
+
+`stale: true` means: do not act on this percent as current. Either the window reset (`used_percent` is 0 and `resets_at` is in the past), or the value is older than 15 minutes (`used_percent` is kept). For the second case, the age is now minus `observed_at`.
 
 ### Session filter
 

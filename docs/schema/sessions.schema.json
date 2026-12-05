@@ -16,6 +16,10 @@
         "$ref": "#/$defs/session"
       }
     },
+    "generated_at": {
+      "type": "integer",
+      "description": "Epoch seconds of the view. rate_limits are read at this time: a window age is generated_at minus observed_at (a negative age counts as 0)."
+    },
     "rate_limits": {
       "type": "object",
       "required": [
@@ -47,6 +51,10 @@
         "tool_calls",
         "errors",
         "peak_prompt_tokens",
+        "input_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "output_tokens",
         "health",
         "top_tools",
         "parent_id",
@@ -125,6 +133,38 @@
           "type": "integer",
           "minimum": 0,
           "description": "Largest prompt of one model call: uncached input plus cache read plus cache write. Output tokens do not count."
+        },
+        "input_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Fresh input tokens (not from cache), summed over the session's model calls. null when the source does not report it."
+        },
+        "cache_read_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Tokens read from the prompt cache, summed over the session's model calls. Claude cache_read_input_tokens, Codex cached_input_tokens (inside input_tokens, not added to it), Hermes cache_read_tokens. null when the source does not report it."
+        },
+        "cache_write_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Tokens written to the prompt cache, summed over the session's model calls. Claude cache_creation_input_tokens, Hermes cache_write_tokens. Codex has no cache write: null."
+        },
+        "output_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Output tokens, summed over the session's model calls. Same count as the usage tokens_out. null when the source does not report it."
         },
         "health": {
           "type": [
@@ -342,7 +382,14 @@
             },
             "stale": {
               "type": "boolean",
-              "description": "True when resets_at is at or before the time of the view. The window has reset: used_percent is 0."
+              "description": "Do not act on this percent as current. True when the window has reset (resets_at is at or before the time of the view: used_percent is 0), or when the value is older than 15 minutes (observed_at is more than 15 minutes before the time of the view: used_percent is kept; age = now - observed_at)."
+            },
+            "observed_at": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Epoch seconds of the source record that held the window: the statusline snapshot time for claude, the Codex transcript record time for codex. Null when the source has no time."
             },
             "provider": {
               "type": [

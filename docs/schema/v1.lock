@@ -25,12 +25,14 @@ json cards[].wire_stage
 json counts
 json counts.{}
 json data_age_s
+json generated_at
 json lanes
 json lanes.{}
 json rate_limits
 json rate_limits.{}
 json rate_limits.{}.plan_type
 json rate_limits.{}.primary
+json rate_limits.{}.primary.observed_at
 json rate_limits.{}.primary.provider
 json rate_limits.{}.primary.resets_at
 json rate_limits.{}.primary.stale
@@ -40,6 +42,7 @@ json rate_limits.{}.primary.window_kind
 json rate_limits.{}.primary.window_minutes
 json rate_limits.{}.rate_limit_reached_type
 json rate_limits.{}.secondary
+json rate_limits.{}.secondary.observed_at
 json rate_limits.{}.secondary.provider
 json rate_limits.{}.secondary.resets_at
 json rate_limits.{}.secondary.stale
@@ -51,6 +54,8 @@ json rate_limits.{}.time
 json schema_version
 json sessions
 json sessions[].branch
+json sessions[].cache_read_tokens
+json sessions[].cache_write_tokens
 json sessions[].card
 json sessions[].context_percent
 json sessions[].context_time
@@ -58,8 +63,10 @@ json sessions[].cwd
 json sessions[].errors
 json sessions[].health
 json sessions[].id
+json sessions[].input_tokens
 json sessions[].last_record
 json sessions[].model
+json sessions[].output_tokens
 json sessions[].parent_id
 json sessions[].peak_prompt_tokens
 json sessions[].provider
@@ -82,6 +89,8 @@ mcp/get_session returned
 mcp/get_session schema_version
 mcp/get_session sessions
 mcp/get_session sessions[].branch
+mcp/get_session sessions[].cache_read_tokens
+mcp/get_session sessions[].cache_write_tokens
 mcp/get_session sessions[].card
 mcp/get_session sessions[].context_percent
 mcp/get_session sessions[].context_time
@@ -89,8 +98,10 @@ mcp/get_session sessions[].cwd
 mcp/get_session sessions[].errors
 mcp/get_session sessions[].health
 mcp/get_session sessions[].id
+mcp/get_session sessions[].input_tokens
 mcp/get_session sessions[].last_record
 mcp/get_session sessions[].model
+mcp/get_session sessions[].output_tokens
 mcp/get_session sessions[].parent_id
 mcp/get_session sessions[].peak_prompt_tokens
 mcp/get_session sessions[].provider
@@ -115,10 +126,12 @@ mcp/health counts.{}
 mcp/health looping
 mcp/health schema_version
 mcp/health stalled
+mcp/list_sessions generated_at
 mcp/list_sessions rate_limits
 mcp/list_sessions rate_limits.{}
 mcp/list_sessions rate_limits.{}.plan_type
 mcp/list_sessions rate_limits.{}.primary
+mcp/list_sessions rate_limits.{}.primary.observed_at
 mcp/list_sessions rate_limits.{}.primary.provider
 mcp/list_sessions rate_limits.{}.primary.resets_at
 mcp/list_sessions rate_limits.{}.primary.stale
@@ -128,6 +141,7 @@ mcp/list_sessions rate_limits.{}.primary.window_kind
 mcp/list_sessions rate_limits.{}.primary.window_minutes
 mcp/list_sessions rate_limits.{}.rate_limit_reached_type
 mcp/list_sessions rate_limits.{}.secondary
+mcp/list_sessions rate_limits.{}.secondary.observed_at
 mcp/list_sessions rate_limits.{}.secondary.provider
 mcp/list_sessions rate_limits.{}.secondary.resets_at
 mcp/list_sessions rate_limits.{}.secondary.stale
@@ -140,6 +154,8 @@ mcp/list_sessions returned
 mcp/list_sessions schema_version
 mcp/list_sessions sessions
 mcp/list_sessions sessions[].branch
+mcp/list_sessions sessions[].cache_read_tokens
+mcp/list_sessions sessions[].cache_write_tokens
 mcp/list_sessions sessions[].card
 mcp/list_sessions sessions[].context_percent
 mcp/list_sessions sessions[].context_time
@@ -147,8 +163,10 @@ mcp/list_sessions sessions[].cwd
 mcp/list_sessions sessions[].errors
 mcp/list_sessions sessions[].health
 mcp/list_sessions sessions[].id
+mcp/list_sessions sessions[].input_tokens
 mcp/list_sessions sessions[].last_record
 mcp/list_sessions sessions[].model
+mcp/list_sessions sessions[].output_tokens
 mcp/list_sessions sessions[].parent_id
 mcp/list_sessions sessions[].peak_prompt_tokens
 mcp/list_sessions sessions[].provider
@@ -167,6 +185,8 @@ mcp/recent_errors returned
 mcp/recent_errors schema_version
 mcp/recent_errors sessions
 mcp/recent_errors sessions[].branch
+mcp/recent_errors sessions[].cache_read_tokens
+mcp/recent_errors sessions[].cache_write_tokens
 mcp/recent_errors sessions[].card
 mcp/recent_errors sessions[].context_percent
 mcp/recent_errors sessions[].context_time
@@ -174,8 +194,10 @@ mcp/recent_errors sessions[].cwd
 mcp/recent_errors sessions[].errors
 mcp/recent_errors sessions[].health
 mcp/recent_errors sessions[].id
+mcp/recent_errors sessions[].input_tokens
 mcp/recent_errors sessions[].last_record
 mcp/recent_errors sessions[].model
+mcp/recent_errors sessions[].output_tokens
 mcp/recent_errors sessions[].parent_id
 mcp/recent_errors sessions[].peak_prompt_tokens
 mcp/recent_errors sessions[].provider
@@ -204,10 +226,12 @@ schema/events source=claude
 schema/events source=codex
 schema/events time
 schema/events to
+schema/sessions generated_at
 schema/sessions rate_limits
 schema/sessions rate_limits.claude
 schema/sessions rate_limits.claude.plan_type
 schema/sessions rate_limits.claude.primary
+schema/sessions rate_limits.claude.primary.observed_at
 schema/sessions rate_limits.claude.primary.provider
 schema/sessions rate_limits.claude.primary.resets_at
 schema/sessions rate_limits.claude.primary.stale
@@ -220,6 +244,7 @@ schema/sessions rate_limits.claude.primary.window_kind=weekly
 schema/sessions rate_limits.claude.primary.window_minutes
 schema/sessions rate_limits.claude.rate_limit_reached_type
 schema/sessions rate_limits.claude.secondary
+schema/sessions rate_limits.claude.secondary.observed_at
 schema/sessions rate_limits.claude.secondary.provider
 schema/sessions rate_limits.claude.secondary.resets_at
 schema/sessions rate_limits.claude.secondary.stale
@@ -234,6 +259,7 @@ schema/sessions rate_limits.claude.time
 schema/sessions rate_limits.codex
 schema/sessions rate_limits.codex.plan_type
 schema/sessions rate_limits.codex.primary
+schema/sessions rate_limits.codex.primary.observed_at
 schema/sessions rate_limits.codex.primary.provider
 schema/sessions rate_limits.codex.primary.resets_at
 schema/sessions rate_limits.codex.primary.stale
@@ -246,6 +272,7 @@ schema/sessions rate_limits.codex.primary.window_kind=weekly
 schema/sessions rate_limits.codex.primary.window_minutes
 schema/sessions rate_limits.codex.rate_limit_reached_type
 schema/sessions rate_limits.codex.secondary
+schema/sessions rate_limits.codex.secondary.observed_at
 schema/sessions rate_limits.codex.secondary.provider
 schema/sessions rate_limits.codex.secondary.resets_at
 schema/sessions rate_limits.codex.secondary.stale
@@ -260,6 +287,8 @@ schema/sessions rate_limits.codex.time
 schema/sessions schema_version
 schema/sessions sessions
 schema/sessions sessions[].branch
+schema/sessions sessions[].cache_read_tokens
+schema/sessions sessions[].cache_write_tokens
 schema/sessions sessions[].card
 schema/sessions sessions[].context_percent
 schema/sessions sessions[].context_time
@@ -274,8 +303,10 @@ schema/sessions sessions[].health=null
 schema/sessions sessions[].health=stalled
 schema/sessions sessions[].health=waiting
 schema/sessions sessions[].id
+schema/sessions sessions[].input_tokens
 schema/sessions sessions[].last_record
 schema/sessions sessions[].model
+schema/sessions sessions[].output_tokens
 schema/sessions sessions[].parent_id
 schema/sessions sessions[].peak_prompt_tokens
 schema/sessions sessions[].provider
