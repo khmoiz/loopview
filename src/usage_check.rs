@@ -27,6 +27,9 @@ const TARGET: f64 = 0.95;
 /// Fewer closed windows than this: no fit, no number.
 const MIN_WINDOWS: usize = 3;
 
+/// Below this R^2 the tokens do not track the percent, so the share is not a measurement: no coverage printed.
+pub const MIN_R2: f64 = 0.8;
+
 /// One window snapshot: when it was observed, its percent, its reset time (epoch seconds).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snap {
@@ -279,7 +282,8 @@ pub fn closed_windows(mut snaps: Vec<Snap>, now: i64) -> Vec<Closed> {
 
 /// Local tokens of the requests (time, tokens) whose time is in `first..=last`.
 fn tokens_between(reqs: &[(i64, u64)], first: i64, last: i64) -> u64 {
-    reqs.iter().filter(|(t, _)| (first..=last).contains(t)).map(|(_, n)| n).sum()
+    // The start is exclusive: a Codex snapshot at the first request's time already includes that request.
+    reqs.iter().filter(|(t, _)| *t > first && *t <= last).map(|(_, n)| n).sum()
 }
 
 /// Least squares through the origin: `points` are (tokens, percent change). Returns k and R^2 (None when no tokens).
@@ -305,6 +309,11 @@ pub fn coverage_line(label: &str, points: &[(f64, f64)]) -> String {
         return format!("{label}: not enough windows, {independent}");
     }
     let (k, r2) = fit(points);
+    // Weak fit (or no tokens to fit): the share is not a measurement, so no coverage number and no verdict.
+    if r2.is_none_or(|r| r < MIN_R2) {
+        let shown = r2.map_or("no data".to_string(), |r| format!("{r:.3}"));
+        return format!("{label}: fit too weak to judge (R^2 {shown}, {} windows), {independent}", points.len());
+    }
     let r2 = r2.map_or("no data".to_string(), |r| format!("{r:.3}"));
     let Some(cov) = coverage(points, k) else {
         return format!(
@@ -360,7 +369,7 @@ fn add_snaps(out: &mut BTreeMap<&str, Vec<Snap>>, history: &[RateLimits]) {
 
 /// Per request of the sessions of one agent tool: (time, prompt plus output). The prompt holds all input kinds,
 /// so the sum is the four kinds. Requests with no time are skipped.
-/// shortcut: plain token sum, no per-kind weights (cache reads cost less), upgrade to a weighted fit when R^2 is low.
+/// shortcut: plain token sum, no per-kind weights (cache reads cost less), upgrade with #262 when R^2 is low.
 fn requests(sessions: &[&Session], tool: &str) -> Vec<(i64, u64)> {
     sessions
         .iter()
@@ -652,16 +661,28 @@ mod tests {
         assert!(coverage_line("codex 5h (openai)", &points).contains("coverage = 100.0% (target 95%: on target)"));
     }
 
-    /// Synthetic: two of four equal windows have all their tokens, two have none. Fit k = 500, coverage 50%.
+    /// Synthetic: two of four equal windows have all their tokens, two have none. Fit k = 500, R^2 0.5 (below the floor):
+    /// the share is not printed.
     #[test]
-    fn coverage_half_when_half_the_windows_have_no_tokens() {
+    fn coverage_half_with_weak_fit_prints_no_share() {
         let points = [(10_000.0, 10.0), (10_000.0, 10.0), (0.0, 10.0), (0.0, 10.0)];
         let (k, r2) = fit(&points);
         assert!((k - 500.0).abs() < 1e-9);
         assert!((r2.expect("r2") - 0.5).abs() < 1e-9);
         assert!((coverage(&points, k).expect("coverage") - 0.5).abs() < 1e-9);
         let line = coverage_line("codex 5h (openai)", &points);
-        assert!(line.contains("coverage = 50.0% (target 95%: below target, likely gap:"), "{line}");
+        assert!(line.starts_with("codex 5h (openai): fit too weak to judge (R^2 0.500, 4 windows)"), "{line}");
+        assert!(!line.contains("coverage =") && !line.contains("target 95%") && !line.contains("likely gap"), "{line}");
+    }
+
+    /// Synthetic: good fit (R^2 0.96) and 91.7% coverage: below target, the gap is named.
+    #[test]
+    fn coverage_good_fit_below_target_names_the_gap() {
+        let points = [(10_000.0, 10.0), (10_000.0, 10.0), (10_000.0, 10.0), (15_000.0, 10.0)];
+        let (_, r2) = fit(&points);
+        assert!(r2.expect("r2") >= MIN_R2);
+        let line = coverage_line("codex 5h (openai)", &points);
+        assert!(line.contains("coverage = 91.7% (target 95%: below target, likely gap:"), "{line}");
     }
 
     /// Synthetic: two closed windows. Fewer than 3: no fit and no number.
@@ -704,10 +725,11 @@ mod tests {
         );
     }
 
-    /// Requests count when their time is inside the window, both ends included.
+    /// Requests count when their time is inside the window: the start is exclusive (a snapshot at a request's time
+    /// already holds it), the end inclusive.
     #[test]
     fn tokens_count_requests_inside_the_window_span() {
         let reqs = [(99, 1), (100, 10), (150, 100), (200, 1_000), (201, 10_000)];
-        assert_eq!(tokens_between(&reqs, 100, 200), 1_110);
+        assert_eq!(tokens_between(&reqs, 100, 200), 1_100);
     }
 }

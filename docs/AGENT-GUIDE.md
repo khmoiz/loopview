@@ -181,9 +181,13 @@ Fit, per provider and window kind, through the origin: `k = sum(t·p) / sum(p²)
 
 Coverage: `sum(min(t / k, p)) / sum(p)`. Each window counts at most its own change, so one window cannot push the share above 100%.
 
-Sources. The Claude Code statusline events file keeps one line per snapshot, with its `.1` copy. Codex keeps a `token_count` snapshot on every record of a rollout. A source with no history gives `not enough windows`.
+Sources. Claude Code needs the statusline events file for history: one line per snapshot, with its `.1` copy. Without it, Claude Code gives `not enough windows`. Codex keeps a `token_count` snapshot on every record of a rollout.
 
-shortcut: plain token sum, no per-kind weights (cache reads cost less than fresh input). Upgrade to a weighted fit when R² is low.
+Fit floor. Below R² 0.8 the tokens do not track the percent. The share is then not a measurement, so the line prints `fit too weak to judge` with no coverage number, no target verdict and no likely gap.
+
+Limit. `k` is fitted from local tokens. A gap that is the same share of every window (for example steady web-app use) is absorbed into `k` and is invisible: coverage still shows 100%. Coverage catches only gaps that vary between windows.
+
+shortcut: plain token sum, no per-kind weights (cache reads cost less than fresh input). Upgrade with #262 when R² is low.
 
 Each metric line prints its target and `on target`, `below target` or `no data`.
 
