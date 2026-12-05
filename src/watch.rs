@@ -1001,6 +1001,7 @@ mod tests {
                 &[("Claude Code", watch_dir)],
                 None,
                 None,
+                None,
                 &actions::Alerts::default(),
                 read,
                 move || clock.load(Ordering::SeqCst),
