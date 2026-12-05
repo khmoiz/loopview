@@ -679,9 +679,15 @@ impl App {
 
     fn open_card(&mut self, id: &str) {
         self.filter_idx = 0;
+        // The text filter must not hide the card the user asked for.
+        if !self.visible_cards().iter().any(|c| c.id == id) {
+            self.text.clear();
+        }
         self.go(Page::Cards);
-        let pos = self.visible_cards().iter().position(|c| c.id == id).unwrap_or(0);
-        self.sel[Page::Cards.index()] = pos;
+        // No fallback row: a card that is still absent must not select another one.
+        if let Some(pos) = self.visible_cards().iter().position(|c| c.id == id) {
+            self.sel[Page::Cards.index()] = pos;
+        }
     }
 
     fn open_actor(&mut self, name: &str) {
