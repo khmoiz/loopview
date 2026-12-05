@@ -165,6 +165,8 @@ fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
 const BRANCH_MIN_WIDTH: usize = 120;
 /// Narrowest width that shows the Sessions Card column.
 const CARD_MIN_WIDTH: usize = 140;
+/// The Sessions Provider column: 9 wide holds `anthropic`, the longest provider name the Hermes adapter sets.
+const PROVIDER_W: usize = 9;
 
 /// The header's limit segment per source: `· codex 5h 42% resets 15:40 · wk 13% · claude 5h 30% ...`.
 /// It tries the long form, then the short one (no reset times), then drops the older snapshot and tries again.
@@ -177,8 +179,8 @@ fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
         .iter()
         .filter_map(|k| Some((k.to_string(), app.metrics.rate_limits.get(*k)?.at(rate_now))))
         .collect();
-    // One source's spans: `· codex 5h 42% resets 15:40 · wk 13% (12m ago)`. Empty when it has no window.
-    // A copy of the snapshot with no per-window age: the fallback when the ages do not fit.
+    // One source's spans: `· codex (12m ago) 5h 42% resets 15:40 · wk 13%`. The age is the source's, so it sits right after
+    // the name, and the windows show no age of their own. Empty when it has no window. `with_age` false drops the age.
     let without_age = |r: &crate::ratelimit::RateLimits| {
         let mut r = r.clone();
         for w in [r.primary.as_mut(), r.secondary.as_mut()].into_iter().flatten() {
@@ -186,31 +188,28 @@ fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
         }
         r
     };
-    let one = |source: &str, r: &crate::ratelimit::RateLimits, full: bool| -> Vec<Span<'static>> {
-        let segs = crate::ratelimit::segments(r, generated, full);
+    let one = |source: &str, r: &crate::ratelimit::RateLimits, full: bool, with_age: bool| -> Vec<Span<'static>> {
+        let segs = crate::ratelimit::segments(&without_age(r), generated, full);
+        let age = crate::ratelimit::age_label(rate_now - r.time).filter(|_| with_age);
         let mut out = Vec::new();
         for (i, (text, reached)) in segs.into_iter().enumerate() {
             out.push(Span::styled(" · ", t.dim()));
-            let text = if i == 0 { format!("{source} {text}") } else { text };
+            if i == 0 {
+                out.push(Span::styled(format!("{source} "), t.text()));
+                if let Some(a) = &age {
+                    // An old snapshot is still within its window but can be low: usage only grows until the reset.
+                    out.push(Span::styled(format!("{a} "), data_age(rate_now - r.time, t).1));
+                }
+            }
             out.push(Span::styled(text, if reached { paint(t, STUCK_C) } else { t.text() }));
-        }
-        // An old snapshot is still within its window but can be low: usage only grows until the reset.
-        // A window that shows its own age (`segments`) does not repeat the source age.
-        let shown = [r.primary.as_ref(), r.secondary.as_ref()].into_iter().flatten().any(|w| w.age_s.is_some());
-        if let (false, false, Some(age)) = (out.is_empty(), shown, crate::ratelimit::age_label(rate_now - r.time)) {
-            out.push(Span::raw(" "));
-            out.push(Span::styled(age, data_age(rate_now - r.time, t).1));
         }
         out
     };
     loop {
-        // Full (reset times, windows' ages), short (windows' ages), then short without the windows' ages: the
-        // source age (one `(Nm ago)` after the windows) stays, so an old value still shows its age.
+        // Full (reset times, source age), short (source age), then short without the age: the age is the first thing
+        // dropped, so an old value still shows its age whenever the source fits.
         for (full, with_age) in [(true, true), (false, true), (false, false)] {
-            let spans: Vec<Span<'static>> = sources
-                .iter()
-                .flat_map(|(k, r)| if with_age { one(k, r, full) } else { one(k, &without_age(r), full) })
-                .collect();
+            let spans: Vec<Span<'static>> = sources.iter().flat_map(|(k, r)| one(k, r, full, with_age)).collect();
             if !spans.is_empty() && Line::from(spans.clone()).width() <= room {
                 return spans;
             }
@@ -317,6 +316,22 @@ fn table_right(
     t: &Theme,
     right: &[usize],
 ) {
+    table_right_gap(f, area, header, rows, widths, selected, t, right, 1);
+}
+
+/// `table_right` with `gap` spaces between the columns.
+#[allow(clippy::too_many_arguments)]
+fn table_right_gap(
+    f: &mut Frame,
+    area: Rect,
+    header: &[&str],
+    rows: Vec<Row<'static>>,
+    widths: Vec<Constraint>,
+    selected: Option<usize>,
+    t: &Theme,
+    right: &[usize],
+    gap: usize,
+) {
     let head = Row::new(
         header
             .iter()
@@ -331,7 +346,11 @@ fn table_right(
             .collect::<Vec<_>>(),
     )
     .style(t.dim());
-    let tbl = Table::new(rows, widths).header(head).style(t.text()).row_highlight_style(t.selected());
+    let tbl = Table::new(rows, widths)
+        .column_spacing(gap as u16)
+        .header(head)
+        .style(t.text())
+        .row_highlight_style(t.selected());
     let mut state = TableState::default().with_selected(selected);
     f.render_stateful_widget(tbl, area, &mut state);
 }
@@ -425,6 +444,32 @@ fn clip(s: &str, max: usize) -> String {
     } else {
         format!("{}…", s.chars().take(max - 1).collect::<String>())
     }
+}
+
+/// The Top tools cell of a Sessions row, most used first: whole `name count` entries while they fit in `w` columns,
+/// with `…` after the last one shown. A later tool is dropped before an earlier one is cut. A name is cut (its
+/// count kept, no `…` after) only when the first tool alone, with its `…`, does not fit.
+fn top_tools(tools: &[(&String, &u64)], w: usize) -> String {
+    let Some(&(name, count)) = tools.first() else { return String::new() };
+    let entry = |n: &str, c: &u64| format!("{n} {c}");
+    let first = entry(name, count);
+    if first.chars().count() + usize::from(tools.len() > 1) > w {
+        let count = count.to_string();
+        let room = w.saturating_sub(count.len() + 1);
+        return if room == 0 { clip(&first, w) } else { format!("{} {count}", clip(name, room)) };
+    }
+    let mut shown = first;
+    for (i, (n, c)) in tools.iter().enumerate().skip(1) {
+        let e = entry(n, c);
+        let more = usize::from(i + 1 < tools.len());
+        if shown.chars().count() + 2 + e.chars().count() + more > w {
+            shown.push('…');
+            break;
+        }
+        shown += ", ";
+        shown += &e;
+    }
+    shown
 }
 
 /// Like `clip`, but a cut text ends after a whole word, so a reason never breaks mid-word. One long word is cut hard.
@@ -1668,25 +1713,37 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         return no_data(f, area, "No data. Run with --claude-code [DIR].", t);
     }
     // The headers name the columns, so the title shows only the active sort.
-    let body = section(f, area, &format!("Agent sessions (sort: {})", app.session_sort.label()), t);
+    // The title rule and the table stop one column short: the last screen column stays blank.
+    let body = section(f, right_margin(area), &format!("Agent sessions (sort: {})", app.session_sort.label()), t);
     // Session is 11 wide from 100 columns up, else 8: narrow screens keep the 15-wide Model column for Codex names.
-    let session_w: usize = if body.width >= 100 { 11 } else { 8 };
+    let session_w: usize = if area.width >= 100 { 11 } else { 8 };
+    // Below 100 columns the Peak column is 7 wide and its header reads `Peak`: the Provider column takes the room.
+    let peak_w: usize = if area.width >= 100 { 11 } else { 7 };
     // The Branch column shows from 120 columns up. Its 20 columns and gap come out of the tools column.
-    let wide = body.width as usize >= BRANCH_MIN_WIDTH;
-    let branch_w = if wide { 21 } else { 0 };
-    // The Card column shows from 140 columns up (its 12 columns and gap come out of the tools column too).
-    let card_on = body.width as usize >= CARD_MIN_WIDTH;
-    let card_w = if card_on { 13 } else { 0 };
-    // The seven fixed columns (49 plus Session) and their seven gaps take the rest; the tools column gets what is left.
-    // The Ctx column (statusline context percent) shows with Branch: its 4 columns and gap come out of tools too.
-    let ctx_w = if wide { 5 } else { 0 };
-    let tools_w = (body.width as usize).saturating_sub(49 + session_w + 7 + branch_w + card_w + ctx_w).max(8);
+    let wide = area.width as usize >= BRANCH_MIN_WIDTH;
+    let branch_w = if wide { 20 } else { 0 };
+    // The Card column shows from 140 columns up.
+    let card_on = area.width as usize >= CARD_MIN_WIDTH;
+    let card_w = if card_on { 12 } else { 0 };
+    // The Ctx column (statusline context percent) shows with Branch.
+    let ctx_w = if wide { 4 } else { 0 };
+    // Nine columns always (Session, Model, Provider, Turns, Tools, Errors, Peak, Health, Top tools), plus Branch and
+    // Ctx when wide and Card. The body is already one column narrower (right margin).
+    let cols = 9 + 2 * usize::from(wide) + usize::from(card_on);
+    let gaps = cols - 1;
+    let free = |gap: usize| {
+        (body.width as usize)
+            .saturating_sub(23 + 15 + peak_w + PROVIDER_W + session_w + branch_w + card_w + ctx_w + gaps * gap)
+    };
+    // Two spaces between columns where the Top tools column still fits its first entry; one space otherwise.
+    let gap = if free(2) >= TOP_TOOLS_FIRST_W { 2 } else { 1 };
+    let tools_w = free(gap).max(8);
     // Numeric columns align right: Turns, Tools, Errors, Peak prompt. The base indexes are the Standard layout; the
-    // Branch and Card columns each move them one step right.
+    // Branch and Card columns each move them one step right, and Provider moves Turns onward one more.
     let shift = usize::from(wide) + usize::from(card_on);
-    let mut right_vec: Vec<usize> = [2, 3, 4, 5].iter().map(|i| i + shift).collect();
+    let mut right_vec: Vec<usize> = [3, 4, 5, 6].iter().map(|i| i + shift).collect();
     if wide {
-        right_vec.push(6 + shift);
+        right_vec.push(7 + shift);
     }
     let right: &[usize] = &right_vec;
     let ids = crate::cardlink::known_ids(app);
@@ -1701,21 +1758,18 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let last = !tree.rows[i + 1..].iter().take_while(|n| n.1).any(|n| n.0.parent_id == s.parent_id);
             let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-            let tools = tools
-                .iter()
-                .map(|(n, c)| format!("{} {c}", clip(n, tools_w.saturating_sub(c.to_string().len() + 2))))
-                .collect::<Vec<_>>();
-            let shown = whole_entries(&tools, tools_w);
+            let shown = top_tools(&tools, tools_w);
             let mut cells: Vec<String> =
                 vec![session_cell(s, child.then_some(last), tree.depth[i], &tree.counts, session_w)];
             if wide {
                 cells.push(clip(s.branch.as_deref().unwrap_or("-"), 20));
             }
             if card_on {
-                cells.push(crate::cardlink::card_of(s, &ids).map_or("-".to_string(), |c| clip(&c, card_w - 1)));
+                cells.push(crate::cardlink::card_of(s, &ids).map_or("-".to_string(), |c| clip(&c, card_w)));
             }
             cells.extend([
                 clip(short_claude(s.model.as_deref()), 15),
+                clip(s.provider.as_deref().unwrap_or("no data"), PROVIDER_W),
                 s.turns.to_string(),
                 s.tool_calls.to_string(),
                 s.tool_errors.to_string(),
@@ -1729,7 +1783,13 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             if wide {
                 cells.push(s.context_pct.map_or("-".to_string(), |p| format!("{p:.0}%")));
             }
-            cells.extend([s.health.unwrap_or("-").to_string(), clip(&shown, tools_w)]);
+            // A Hermes row with tool calls but no names it can read says so; `-` is for a row with no calls.
+            let top = if shown.is_empty() && matches!(s.source, crate::claude::Source::Hermes) && s.tool_calls > 0 {
+                "no data".to_string()
+            } else {
+                shown
+            };
+            cells.extend([s.health.unwrap_or("-").to_string(), clip(&top, tools_w)]);
             let row = row_right_with(cells, right, old_ctx);
             // A looping session is the one to stop or nudge: the whole row takes the error colour.
             // A waiting session needs a human: amber.
@@ -1747,25 +1807,30 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         names.push("Branch");
     }
     if card_on {
-        widths.push(Constraint::Length(card_w as u16 - 1));
+        widths.push(Constraint::Length(card_w as u16));
         names.push("Card");
     }
     widths.extend([
         Constraint::Length(15),
+        Constraint::Length(PROVIDER_W as u16),
         Constraint::Length(5),
         Constraint::Length(5),
         Constraint::Length(6),
-        Constraint::Length(11),
+        Constraint::Length(peak_w as u16),
     ]);
-    names.extend(["Model", "Turns", "Tools", "Errors", "Peak prompt"]);
+    let peak = if peak_w == 11 { "Peak prompt" } else { "Peak" };
+    names.extend(["Model", "Provider", "Turns", "Tools", "Errors", peak]);
     if wide {
         widths.push(Constraint::Length(4));
         names.push("Ctx");
     }
     widths.extend([Constraint::Length(7), Constraint::Min(8)]);
     names.extend(["Health", "Top tools"]);
-    table_right(f, body, &names, rows, widths, Some(app.selected()), t, right);
+    table_right_gap(f, body, &names, rows, widths, Some(app.selected()), t, right, gap);
 }
+
+/// Top tools needs this many columns for its first entry (`apply_patch 40`) and the `…` after it.
+const TOP_TOOLS_FIRST_W: usize = 15;
 
 /// Seconds after which a context percent is old: the screen marks it.
 pub const CTX_OLD_SECS: i64 = 10 * 60;
@@ -3600,7 +3665,7 @@ mod render_tests {
             // 120 columns: the window shows its age. 80 columns: the rate block does not fit and is dropped whole,
             // so no cut age is left behind.
             if cols == 120 {
-                assert!(head.contains("5h 42% (18m ago)"), "{cols} columns, window age missing: {head:?}");
+                assert!(head.contains("codex (18m ago) 5h 42%"), "{cols} columns, source age missing: {head:?}");
             } else {
                 assert!(!head.contains("ago") || head.contains("(18m ago)"), "{cols} columns, age cut: {head:?}");
             }
@@ -3608,8 +3673,8 @@ mod render_tests {
         }
     }
 
-    /// Demo data at 120 columns, Codex 20 min old: the header keeps both sources, and the age sits after the Codex
-    /// windows and before Claude. Fails when a source is dropped (remove `claude` from the data to see it).
+    /// Demo data at 120 columns, Codex 20 min old: the header keeps both sources, and the age sits right after the
+    /// Codex name, before its windows. Fails when the age follows the windows (the old layout) or a source is dropped.
     #[test]
     fn header_keeps_both_sources_and_the_codex_age_at_120_columns() {
         let mut app = demo_with_limits(false);
@@ -3621,9 +3686,38 @@ mod render_tests {
         }
         let (rows, _) = rows_of(app, Page::Cards, 120, 24, false);
         let head = rows[0].trim_end();
-        let (codex, age, claude) = (head.find("codex"), head.find("(20m ago)"), head.find("claude"));
-        assert!(codex.is_some() && claude.is_some(), "both sources must show at 120 columns: {head:?}");
-        assert!(codex < age && age < claude, "codex age must follow the codex windows: {head:?}");
+        assert!(head.contains("codex (20m ago) 5h 42%"), "age must follow the codex name: {head:?}");
+        assert!(head.contains("claude 5h 30%"), "claude source must show at 120 columns: {head:?}");
+    }
+
+    /// The Sessions Provider column: a provider shows at 80 and at 120 columns, and a null one reads "no data".
+    #[test]
+    fn sessions_show_the_provider_at_80_and_120_columns() {
+        for cols in [80u16, 120] {
+            let mut app = demo_with_limits(false);
+            app.metrics.sessions[0].provider = Some("anthropic".into());
+            app.metrics.sessions[1].provider = None;
+            let (rows, _) = rows_of(app, Page::Sessions, cols, 34, false);
+            assert!(rows.iter().any(|r| r.contains("Provider")), "{cols} columns: no Provider header");
+            assert!(
+                rows.iter().any(|r| r.contains("anthropic")),
+                "{cols} columns: provider cut or missing\n{}",
+                rows.join("\n")
+            );
+            assert!(rows.iter().any(|r| r.contains("no data")), "{cols} columns: null provider not 'no data'");
+        }
+    }
+
+    /// A Hermes row with tool calls and no readable names shows "no data" in Top tools, never `-`.
+    #[test]
+    fn hermes_row_with_tool_calls_shows_no_data_not_dash() {
+        let mut app = demo_with_limits(false);
+        let s = &mut app.metrics.sessions[0];
+        s.source = crate::claude::Source::Hermes;
+        s.tool_calls = 3;
+        s.tools.clear();
+        let (rows, _) = rows_of(app, Page::Sessions, 120, 34, false);
+        assert!(rows.iter().any(|r| r.trim_end().ends_with("no data")), "no 'no data' in Top tools: {rows:?}");
     }
 
     /// Only one fits: the older snapshot (demo Codex, 20 min old) goes, the newer Claude one stays.
@@ -3754,16 +3848,14 @@ mod render_tests {
         assert_eq!(model, model_head, "Model is left-aligned under its header at {w} cols:\n{head}\n{data}");
         let turns_end = col_of(head, "Turns").unwrap() + "Turns".len();
         let chars: Vec<char> = data.chars().collect();
-        let mut p = model + "sonnet-4-5".len();
-        while chars.get(p) == Some(&' ') {
-            p += 1;
-        }
-        let digits_start = p;
-        while chars.get(p).is_some_and(char::is_ascii_digit) {
-            p += 1;
-        }
-        assert_eq!(digits_start, p - "42".len(), "value is the demo 42 at {w} cols:\n{data}");
-        assert_eq!(p, turns_end, "Turns is right-aligned under its header at {w} cols:\n{head}\n{data}");
+        // The two digits of `42` end at the Turns header's last char. The Provider column sits before Turns, so the
+        // value is found from the header, not from the Model text.
+        let p = turns_end;
+        let digits_start = p - "42".len();
+        assert!(
+            chars[digits_start..p].iter().all(char::is_ascii_digit) && chars.get(p) == Some(&' '),
+            "Turns is right-aligned under its header at {w} cols:\n{head}\n{data}"
+        );
     }
 
     #[test]
@@ -3823,6 +3915,25 @@ mod render_tests {
         assert!(wide.iter().any(|r| r.contains("Branch")), "Branch missing at 160 columns");
         assert!(wide.iter().any(|r| r.contains("feat/rate-headroom")), "demo branch missing");
         assert!(wide.iter().any(|r| r.contains("4e1c9a2")), "detached sha missing");
+    }
+
+    /// Top tools: at 120 columns the first tool is whole (demo Codex row: `apply_patch 40`). At 80 it does not fit the
+    /// 9 free columns, so the name is cut and its count kept, with no stray `…` after it. The last screen column is
+    /// blank on every row at both widths.
+    #[test]
+    fn sessions_top_tools_keep_the_first_name_whole_and_leave_a_right_margin() {
+        for cols in [80u16, 120] {
+            let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, cols, 34, false);
+            let row = rows.iter().find(|r| r.contains("c2e8d104")).expect("codex demo row");
+            if cols == 120 {
+                assert!(row.contains("apply_patch 40"), "120 columns: first tool cut or missing: {row:?}");
+            } else {
+                assert!(row.trim_end().ends_with("apply… 40"), "80 columns: cut shape wrong: {row:?}");
+            }
+            for r in &rows {
+                assert!(r.ends_with(' '), "{cols} columns: last column not blank: {r:?}");
+            }
+        }
     }
 
     #[test]

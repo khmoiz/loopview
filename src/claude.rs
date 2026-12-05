@@ -21,7 +21,7 @@ pub struct Session {
     pub source: Source,
     /// The last model seen in the session.
     pub model: Option<String>,
-    /// The LLM provider. Hermes only (`billing_provider`, else the model prefix); None for the other sources.
+    /// The LLM provider: Hermes `billing_provider` when set, else the model prefix (`claude-`, `gpt-`, `codex`). None when neither gives one.
     pub provider: Option<String>,
     /// Model responses: one per requestId (else message.id), so a response split over records counts once.
     pub turns: u64,
@@ -167,7 +167,7 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     Source::Claude
                 },
                 model: model.as_deref().map(str::to_string),
-                provider: None,
+                provider: crate::hermes::provider_for(None, model.as_deref()),
                 turns: n(o, "turns"),
                 tool_calls: n(o, "tool_calls"),
                 tool_errors: n(o, "tool_errors"),
@@ -907,6 +907,8 @@ fn skip_rest_of_line(r: &mut impl BufRead) -> std::io::Result<()> {
 
 fn finish(a: Acc) -> Session {
     let mut s = a.s;
+    // The model-prefix table gives the provider. A non-Claude model (or none) stays None.
+    s.provider = crate::hermes::provider_for(None, s.model.as_deref());
     a.streak.apply(&mut s);
     s.requests.shrink_to_fit();
     s.turns = a.usage.len() as u64;

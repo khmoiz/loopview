@@ -55,7 +55,7 @@ Each session object has these keys: `id`, `source`, `model`, `provider`, `cwd`, 
 
 Hermes sessions (`--hermes`) have `source` `hermes`. Each subagent keeps its own row and tokens. Its parent does not add them, and `parent_id` names the parent. Count each row once when you total tokens per `provider`.
 
-`provider` comes from Hermes's own record of the billing provider. When that is blank, a fixed table of model prefixes gives it: `claude-` is anthropic, `gpt-` and `codex` are openai. Any other model keeps `provider` null. Treat null as "unknown provider", never as a guess.
+`provider` is the LLM provider of every session. Hermes sessions take it from Hermes's own record of the billing provider. Claude Code and Codex sessions have no such record. For them, and for a blank Hermes record, a fixed table of model prefixes gives it: `claude-` is anthropic, `gpt-` and `codex` are openai. Any other model keeps `provider` null. Treat null as "unknown provider", never as a guess.
 
 Limits: Hermes is read with the `sqlite3` command, read-only, so `sqlite3` must be on PATH. `--hermes` works with `--json`, `--plain`, `--watch --json`, `--mcp` and the TUI. A db locked by a Hermes write waits up to 2 s, then `--watch` keeps the last good Hermes read and prints one `loopview:` line. A db path that is not valid UTF-8 is refused with one line.
 
@@ -68,6 +68,8 @@ Each window in `rate_limits` (`primary` and `secondary`) has three fields that s
 - `window_kind`: `5h` for a 300 minute window, `weekly` for a 10080 minute window, `null` for any other length.
 
 Read `window_kind` from these fields, not from `primary` or `secondary`. The same three fields appear in the MCP `list_sessions` reply.
+
+Each window also has `plan`, the plan the source reports: Codex `plan_type`. Claude gives no plan, so it is `null`. No source gives an account id yet. So two accounts of one provider with the same plan cannot be told apart. That is a follow-up to #219.
 
 Each window also has `observed_at`: epoch seconds of the source record (the statusline snapshot time for Claude, the Codex transcript record time for Codex). `null` when the source has no time. Top-level `generated_at` is the view time (epoch seconds). The age of a window is `generated_at - observed_at`. A negative age (clock skew) counts as 0.
 
@@ -169,6 +171,41 @@ $ loopview --board 'a b' --plain; echo $?
 loopview: --board takes letters, digits, '-' and '_' only: a b
 2
 ```
+
+## Usage check
+
+`loopview --check --usage` prints the usage numbers. It reads the same files as the viewer, read only. Text only for now: no `--json` form yet. It exits 1 only on a parse error, never on a low number.
+
+| Metric | Target | Independence |
+|---|---|---|
+| `window echo` | 100% | Same source, second reader. Each shown window (percent and reset) must equal the newest snapshot in its source. The source is the statusline events file (Claude Code) or the newest Codex rollout record. |
+| `codex parse` | none (report) | Same source, not independent. `tokens_used` is the same running total loopview reads. This line shows loopview reads that total. It is not an accuracy figure. |
+| `codex token ratio` | none (report) | Same source, not independent. loopview total over `tokens_used`, summed. |
+| `codex per-response sum` | none (report) | Per-response records over the running total, all sessions. Per-request rows explain this share. Compaction removes the rest. Never fails. |
+| `hermes` | none | Same source, not independent. Hermes reads its own state.db, which loopview also reads. |
+| `claude-code` | none | No independent source. |
+
+Each metric line prints its target and `on target`, `below target` or `no data`.
+
+Token definitions, so both sides count the same thing: `tokens_used` is the last `total_tokens` of the Codex thread (input with cache, plus output with reasoning). loopview's session total is the last running total in the rollout's `token_count` records. That total has `info.total_token_usage` with input and output both present. The per-response records are used only when a session has no running total. Responses after the newest token_count add on top of the running total, so a live session does not read low. Per-request rows can add up to less than the session total after compaction. The running total keeps the history that compaction removes from the file. It is not counted as a miss.
+
+Reasoning tokens: reasoning is a subset of output. Hermes reads `output_tokens` as is (`agent/usage_pricing.py`, lines 642-643 and 689-696). It reads `reasoning_tokens` from `output_tokens_details` or `completion_tokens_details` (lines 703-708). Hermes's own CLI labels that count as a subset (`hermes_cli/cli_info_mixin.py`, lines 805-806, `label_reasoning_subset`). loopview does not add it: a synthetic row with output 100 and reasoning 40 gives output 100 (`tests/hermes.rs`).
+
+```
+$ loopview --check --usage; echo $?
+window echo: 3/4 match (75.0%), target 100%: below target, same source, not independent
+codex parse: 9/10 sessions within 1% of Codex tokens_used (90.0%), same source, not independent
+codex token ratio (loopview / tokens_used): 0.998, same source, not independent
+codex sessions with no db row: 1
+codex sessions live, db not written yet: 0 (not counted)
+codex per-response sum: 99.0% of the running total (per-request rows explain this share; compaction removes the rest)
+tokens_used = input (cached included) + output (reasoning included) of the last token_count total
+hermes: same source, not independent
+claude-code: no independent source
+0
+```
+
+The numbers in this example are invented.
 
 ## Snippets
 

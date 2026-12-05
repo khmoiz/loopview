@@ -157,6 +157,7 @@ struct Payload<'a> {
     #[serde(borrow)]
     item: Lax<Obj<Item<'a>>>,
     usage: Lax<Obj<Usage>>,
+    info: Lax<Obj<Info>>,
     /// Kept whole (any JSON type, `null` too) for `ratelimit::from_payload`. Small, and only on `token_count`.
     #[serde(deserialize_with = "any_value")]
     rate_limits: Option<Value>,
@@ -197,6 +198,13 @@ struct Item<'a> {
     id: Lax<Cow<'a, str>>,
 }
 
+/// The `token_count` event's running total: Codex's own count of the thread so far.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Info {
+    total_token_usage: Lax<Obj<Usage>>,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Usage {
@@ -226,6 +234,10 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
     let mut last_id = String::new();
     // Open calls: call_id to tool name and "a command under it failed". Small: cleared past OPEN_MAX.
     let mut open: HashMap<String, (Arc<str>, bool)> = HashMap::new();
+    // The newest running total (input, cached input, output). It replaces the per-response sums at the end.
+    let mut total: Option<(u64, Option<u64>, u64)> = None;
+    // Responses after the newest total: Codex has not written their total yet, so they add on top of it.
+    let mut tail: (u64, Option<u64>, u64) = (0, None, 0);
     let bad = for_each_object::<Rec>(r, |v| {
         let p = v.payload.get();
         // A text field of the payload; None when it or the payload is missing or not text.
@@ -313,6 +325,13 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
             }
             // `token_count` carries the account's limit windows (`payload.rate_limits`). Only the newest is kept.
             "event_msg" if text!(kind) == Some("token_count") => {
+                if let Some(tu) = p.and_then(|p| p.info.get()).and_then(|i| i.total_token_usage.get()) {
+                    // A total needs both counts: a partial one is not Codex's running total.
+                    if let (Some(input), Some(output)) = (tu.input_tokens.0, tu.output_tokens.0) {
+                        total = Some((input, tu.cached_input_tokens.0, output));
+                        tail = (0, None, 0);
+                    }
+                }
                 let snap = p
                     .and_then(|p| p.rate_limits.as_ref())
                     .and_then(|r| time.and_then(|t| ratelimit::from_payload(r, t)));
@@ -347,6 +366,9 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
                     _ => Arc::from(m),
                 });
                 let (tools, error) = std::mem::take(&mut pending);
+                tail.0 = tail.0.saturating_add(prompt);
+                tail.1 = sum_known(tail.1, cache_read);
+                tail.2 = tail.2.saturating_add(output_n);
                 s.requests.push(Request { time, model, prompt, output: output_n, tools, error, repeat: false });
                 s.turns += 1;
                 s.peak_prompt_tokens = s.peak_prompt_tokens.max(prompt);
@@ -368,8 +390,21 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
         }
         r.error |= pending.1;
     }
+    // Codex's running total is the thread's count, plus the responses after its newest record. The per-response sums
+    // miss history before a compaction and count a response at a compaction that no running total includes.
+    if let Some((input, cached, output)) = total {
+        let cached = cached.map(|c| c.min(input));
+        let (tail_in, tail_cache, tail_out) = tail;
+        let tokens_in = input + tail_in;
+        let cache_read = sum_known(cached, tail_cache);
+        (s.tokens_in, s.tokens_out) = (tokens_in, output + tail_out);
+        s.input_tokens = Some(tokens_in - cache_read.unwrap_or(0));
+        (s.cache_read_tokens, s.output_tokens) = (cache_read, Some(output + tail_out));
+    }
     streak.apply(&mut s);
     s.requests.shrink_to_fit();
+    // The model-prefix table gives the provider (no billing record in a transcript). Unknown models stay None.
+    s.provider = crate::hermes::provider_for(None, s.model.as_deref());
     (s, bad, rate)
 }
 

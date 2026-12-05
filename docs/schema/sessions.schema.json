@@ -90,7 +90,7 @@
             "string",
             "null"
           ],
-          "description": "LLM provider. Hermes only: billing_provider, else from the model prefix (claude- is anthropic, gpt- and codex are openai). Null otherwise."
+          "description": "LLM provider. Hermes: billing_provider when set. Every source otherwise: from the model prefix (claude- is anthropic, gpt- and codex are openai). Null for any other model."
         },
         "cwd": {
           "type": [
@@ -416,6 +416,13 @@
                 null
               ],
               "description": "5h for a 300 minute window, weekly for a 10080 minute window. Null for any other length or when window_minutes is null. Derived from window_minutes, never from the slot."
+            },
+            "plan": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The plan the source reports (Codex plan_type). Null when the source gives none (Claude)."
             }
           }
         }

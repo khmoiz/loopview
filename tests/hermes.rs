@@ -147,3 +147,17 @@ fn missing_sqlite3_gives_one_clear_stderr_line_and_no_crash() {
     assert_eq!(lines, ["loopview: --hermes needs the sqlite3 command on PATH"], "{err}");
     assert_eq!(out.status.code(), Some(0));
 }
+
+/// Reasoning is a subset of output (Hermes `usage_pricing.py`: output read as is, reasoning from its details, and
+/// its CLI labels it `label_reasoning_subset`). loopview adds it to nothing: output stays 100.
+#[test]
+fn reasoning_tokens_are_inside_output_and_not_added() {
+    let rows = "INSERT INTO sessions (id, source, started_at, ended_at, model, billing_provider, message_count, tool_call_count) \
+                VALUES ('s-r', 'cli', 1700000000.0, 1700000010.0, 'gpt-test-1', 'globex', 1, 0);\
+                INSERT INTO session_model_usage (session_id, model, billing_provider, input_tokens, output_tokens, reasoning_tokens) \
+                VALUES ('s-r', 'gpt-test-1', 'globex', 10, 100, 40);";
+    let db = build_db("reasoning", rows);
+    let i = hermes::read_db(&db).expect("db reads");
+    let r = session(&i.sessions, "s-r");
+    assert_eq!((r.output_tokens, r.tokens_out), (Some(100), 100), "reasoning 40 must not be added to output 100");
+}

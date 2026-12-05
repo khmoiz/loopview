@@ -117,3 +117,14 @@ fn plain_lists_requests_one_line_each_under_a_header() {
     assert!(text.contains("b0000334 10:00:00 model-b 1053 9 err Read,Grep\n"), "{text}");
     assert_eq!(loopview::plain::requests(&[], 0, None).unwrap(), "");
 }
+
+/// The provider comes from the model prefix: a `claude-` model gives anthropic, and a model with no known prefix stays None.
+#[test]
+fn provider_comes_from_the_claude_model_prefix_only() {
+    let i = claude::read_dir(Path::new("tests/fixtures/claude_code"));
+    let with_claude =
+        i.sessions.iter().find(|s| s.model.as_deref() == Some("claude-sonnet-4-5")).expect("claude model");
+    assert_eq!(with_claude.provider.as_deref(), Some("anthropic"));
+    let unknown = i.sessions.iter().find(|s| s.model.as_deref() == Some("model-a")).expect("unknown model");
+    assert_eq!(unknown.provider, None, "a non-Claude model must stay null");
+}

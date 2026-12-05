@@ -5,6 +5,12 @@ One line per change. Issue and PR numbers are in brackets.
 ## Unreleased (v0.13.0)
 
 - Added: `--watch --json` event `usage_threshold` when a rate-limit window's used percent crosses 80 or 95 upward. Once per threshold per window, again after the window resets. Fields `provider`, `tool`, `window_kind`, `threshold`, `percent` and `resets_at` (null on other events). A reset time within 60 s is one window. Additive, schema_version stays 1. Issue #220.
+- Fixed: a Codex session's token total is Codex's own running total (the last `token_count` total), not a sum of per-response records. It keeps history that compaction removes from the file, and adds responses after the newest total. Issue #252.
+- Added: `--check --usage` names live Codex sessions whose total Codex has not written yet, on their own line. Also `codex per-response sum`, a report with no target. Issue #252.
+
+- Added: `--check --usage` prints window echo (shown windows against the newest source snapshot) and Codex parse against `tokens_used` (same source, not an accuracy figure). Plain text, numbers only, read only. Exit 1 only on a parse error. Issue #223.
+
+- Added: each rate-limit window has `plan` (Codex `plan_type`, null for Claude) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Part of issue #219.
 - Added: each session has `input_tokens`, `cache_read_tokens`, `cache_write_tokens` and `output_tokens` in `--json` and MCP. A source that does not report a kind gives null. Additive, schema_version stays 1. Issue #238.
 - Added: `--hermes [DB]` reads Hermes sessions read only through sqlite3. `source` gains `hermes` and sessions gain `provider`. Additive, schema_version stays 1. Issue #222.
 - Added: `--watch --json --hermes` and `--mcp --hermes` read Hermes sessions too; `list_sessions` takes `source` `hermes`. The watch reads on each write to the db and its `-wal` file, with no timer. Issue #243.

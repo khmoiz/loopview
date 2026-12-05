@@ -12,6 +12,7 @@ use loopview::check;
 use loopview::hooks;
 use loopview::procs;
 use loopview::theme::Theme;
+use loopview::usage_check;
 use loopview::{claude, codex, gitinfo, hermes, ratelimit};
 use loopview::{data, mcp, plain, ui, watch};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
@@ -56,6 +57,9 @@ struct Cli {
     /// Check the three data files; print each problem. Exit 1 on an error. Never writes your files.
     #[arg(long)]
     check: bool,
+    /// With --check: usage numbers (window echo, Codex parse).
+    #[arg(long, requires = "check")]
+    usage: bool,
     /// Read Claude Code transcripts in DIR (default ~/.claude/projects). Alone: no metrics file. --file wins.
     #[arg(long, value_name = "DIR", num_args = 0..=1, conflicts_with = "demo")]
     claude_code: Option<Option<PathBuf>>,
@@ -298,6 +302,9 @@ fn view(cli: &Cli) -> ExitCode {
     let sessions_on = ingest.is_some() || cli.demo;
     let ingest_only = ingest.is_some() && cli.file.is_none();
     if cli.check {
+        if cli.usage {
+            return usage_check::run(now_epoch());
+        }
         if let Some(i) = &ingest {
             for (name, i) in sources.iter().filter_map(|(n, i)| Some((n, i.as_ref()?))) {
                 println!(
