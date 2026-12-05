@@ -969,11 +969,16 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         crate::app::Sort::Id => "card id",
     };
     let list_body = section(f, list, &format!("Cards · sort {sort} · filter {}", app.filter().label()), t);
-    // The name gets what the other four columns (59 columns with gaps) leave, but at least 12: below that, First pass
-    // gives up width (down to 3, "yes"), because Tries already shows the rework count.
-    let spare = (list_body.width as usize).saturating_sub(59);
-    let name_w = spare.max(12);
-    let pass_w = 23 - (12usize.saturating_sub(spare)).min(20);
+    // First pass is as wide as its longest value (at least its header, at most 23). The name gets the rest of the
+    // width, at least 12. Final action is Fill, so it takes what the name leaves: no column is left empty.
+    let pass_w = visible
+        .iter()
+        .map(|c| c.first_pass_text().chars().count())
+        .chain(["First pass".len()])
+        .max()
+        .unwrap_or(10)
+        .min(23);
+    let name_w = (list_body.width as usize).saturating_sub(10 + 6 + pass_w + 16 + 4).max(12);
     let rows = visible
         .iter()
         .map(|c| {
@@ -1005,7 +1010,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             Constraint::Length(name_w as u16),
             Constraint::Length(6),
             Constraint::Length(pass_w as u16),
-            Constraint::Min(16),
+            Constraint::Fill(1),
         ],
         sel,
         t,
@@ -1424,7 +1429,7 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         find_body,
         &["State", "Card", "Finding", "Worker"],
         rows,
-        vec![Constraint::Length(10), Constraint::Length(12), Constraint::Length(20), Constraint::Min(12)],
+        vec![Constraint::Length(10), Constraint::Length(12), Constraint::Length(20), Constraint::Fill(1)],
         Some(app.selected()),
         t,
     );
@@ -1959,7 +1964,8 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         widths.push(Constraint::Length(4));
         names.push("Ctx");
     }
-    widths.extend([Constraint::Length(7), Constraint::Min(8)]);
+    // Fill, not Min: Min leaves the spare columns empty; Fill takes them (the tools width above is that spare).
+    widths.extend([Constraint::Length(7), Constraint::Fill(1)]);
     names.extend(["Health", "Top tools"]);
     table_right_gap(f, body, &names, rows, widths, Some(app.selected()), t, right, gap);
 }

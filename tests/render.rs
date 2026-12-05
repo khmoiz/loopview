@@ -2207,3 +2207,16 @@ fn sessions_page_indents_grandchildren_one_step_further() {
         assert_eq!(col_of(g, "└ g"), col_of(a, "└ a").map(|c| c + 2), "{w}x{h}:\n{text}");
     }
 }
+
+#[test]
+fn cards_names_take_the_width_that_first_pass_does_not_need() {
+    // First pass holds `yes` or `no` here, so the name column gets the spare width and the card title shows its first words.
+    let demo = std::fs::read_to_string("demo/metrics.json").unwrap().replace("__GENERATED__", "2026-12-02T10:00:00Z");
+    for w in [80, 120] {
+        let mut app = app_from(&demo);
+        app.handle_key(key('3'));
+        let row =
+            page(&app, w, 40).into_iter().find(|r| r.contains("✕ red") && r.contains("API-12")).expect("cards row");
+        assert!(row.contains("API-12 [dev] rate"), "{w}: {row}");
+    }
+}
