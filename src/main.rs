@@ -611,9 +611,11 @@ fn watch(cli: &Cli) -> ExitCode {
     // Alert commands come from `[alerts]` in the actions config. None unless the user wrote that table.
     let alerts = actions::alerts_from(&actions::config_path());
 
+    let events_path = hooks::events_path();
     match watch::run(
         &sources,
         events_dir.as_deref(),
+        Some(events_path.as_path()),
         watch_db.as_deref(),
         &alerts,
         read,
