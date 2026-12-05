@@ -584,10 +584,13 @@ fn watch(cli: &Cli) -> ExitCode {
         .filter(|d| !d.as_os_str().is_empty())
         .map(PathBuf::from)
         .filter(|d| std::fs::create_dir_all(d).is_ok());
+    // Alert commands come from `[alerts]` in the actions config. None unless the user wrote that table.
+    let alerts = actions::alerts_from(&actions::config_path());
     match watch::run(
         &sources,
         events_dir.as_deref(),
         watch_db.as_deref(),
+        &alerts,
         read,
         now_epoch,
         &mut std::io::stdout().lock(),

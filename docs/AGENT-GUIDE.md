@@ -111,6 +111,8 @@ Fields of `usage_threshold`:
 
 `from` and `to` are null. The other events have the six new fields as null. loopview gives no account id, so a line cannot name an account.
 
+An `[alerts]` table in the actions config can run one command per event name. The command gets the event line on stdin, once per line. Its argv is fixed and has no placeholders. Off unless you write the table. See [Alerts](../README.md#alerts-opt-in).
+
 Agent hooks feed the events file that `--watch` reads. loopview never edits your agent config. See [Agent hooks](../README.md#agent-hooks-opt-in) for the hook names.
 
 The line below comes from a real `--hook` run with an invented session id. It is the input line, not a `--watch` output line. `--watch` printed no event for it, because the fixture has no live process and health changes only for a live session.

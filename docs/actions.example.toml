@@ -91,3 +91,9 @@
 # cost = "your loop stops the card's worker"
 # command = ["python3", "-m", "loop", "dispatch", "stop", "{card}"]
 # END loop
+
+# Alerts: one command per `--watch` event name, run with the event line on stdin.
+# Off unless this table exists. Argv only, no placeholders, 30 s timeout.
+# Only `--watch` event names are allowed (see docs/AGENT-GUIDE.md, Watch events).
+# [alerts]
+# usage_threshold = ["/usr/local/bin/notify-ops", "--channel", "loop"]

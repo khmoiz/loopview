@@ -9,6 +9,7 @@ use std::time::Duration;
 use notify::{RecursiveMode, Watcher};
 use serde_json::{json, Value};
 
+use crate::actions;
 use crate::claude::{Session, Source};
 use crate::plain::SCHEMA_VERSION;
 use crate::procs::{RECENT_SECS, STALLED_SECS};
@@ -200,6 +201,9 @@ fn drain(rx: &mpsc::Receiver<()>) {
 /// `extra` is one more dir watched without its subdirs (the hook sink folder).
 /// `db` is the Hermes state db. Its folder is watched without subdirs, and only events on `state.db` and
 /// `state.db-wal` count there, so the reads of sqlite (`-shm`) and other files in that folder do not wake the loop.
+/// `alerts` names the command to run for each event (see `actions::Alerts`). One alert runs at a time, after its
+/// event line is written; the watch waits for it to end or time out, then reads the next change. No event is lost:
+/// each read diffs the whole state, not just the changes since the last read.
 /// `sources` is each transcript dir with its agent name (`Claude Code` or `Codex`). A missing one is an error: the
 /// folder is not created, so the watch never starts half-blind.
 /// Errors: a source dir that does not exist, a db that does not exist, or a dir that cannot be watched.
@@ -207,6 +211,7 @@ pub fn run(
     sources: &[(&str, PathBuf)],
     extra: Option<&std::path::Path>,
     db: Option<&std::path::Path>,
+    alerts: &actions::Alerts,
     mut read: impl FnMut() -> (Vec<Session>, BTreeMap<String, RateLimits>),
     now: impl Fn() -> i64,
     out: &mut impl Write,
@@ -276,11 +281,26 @@ pub fn run(
         let (usage_events, next_usage) = usage_crossings(&last_usage, &rates, &sessions, t);
         events.extend(usage_events);
         last_usage = next_usage;
+        // Every line goes out first. Then each alert runs one at a time, each bounded by its timeout.
+        let mut fired = Vec::new();
+        let mut closed = false;
         for e in events {
             // A closed reader (`| head -1`) is a normal end, not an error.
             if writeln!(out, "{e}").and_then(|()| out.flush()).is_err() {
-                return Ok(());
+                closed = true;
+                break;
             }
+            if let Some(name) = e["event"].as_str().filter(|n| alerts.commands.contains_key(*n)) {
+                fired.push((name.to_string(), e.to_string()));
+            }
+        }
+        for (name, line) in &fired {
+            if let Some(argv) = alerts.commands.get(name) {
+                let _ = actions::run_alert(name, argv, line, &alerts.log, t);
+            }
+        }
+        if closed {
+            return Ok(());
         }
         last = next;
     }
@@ -551,7 +571,7 @@ mod tests {
                 r.fetch_add(1, Ordering::SeqCst);
                 (Vec::new(), BTreeMap::new())
             };
-            run(&dirs, None, None, read, || 0, &mut std::io::sink())
+            run(&dirs, None, None, &actions::Alerts::default(), read, || 0, &mut std::io::sink())
         });
         let wait_for = |n: usize| {
             let end = std::time::Instant::now() + Duration::from_secs(5);
