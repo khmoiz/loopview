@@ -2207,3 +2207,51 @@ fn sessions_page_indents_grandchildren_one_step_further() {
         assert_eq!(col_of(g, "└ g"), col_of(a, "└ a").map(|c| c + 2), "{w}x{h}:\n{text}");
     }
 }
+
+#[test]
+fn cards_names_take_the_width_that_first_pass_does_not_need() {
+    // First pass holds `yes` or `no` here, so the name column gets the spare width and the card title shows its first words.
+    let demo = std::fs::read_to_string("demo/metrics.json").unwrap().replace("__GENERATED__", "2026-12-02T10:00:00Z");
+    for w in [80, 120] {
+        let mut app = app_from(&demo);
+        app.handle_key(key('3'));
+        let row =
+            page(&app, w, 40).into_iter().find(|r| r.contains("✕ red") && r.contains("API-12")).expect("cards row");
+        assert!(row.contains("API-12 [dev] rate"), "{w}: {row}");
+    }
+}
+
+/// The numbers a screen shows as whole words (`148.2`, `12`, `40%`). A cut number shows as a suffix word (`8.2`).
+fn numeric_words(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|w| w.trim_end_matches(','))
+        .filter(|w| {
+            w.starts_with(|c: char| c.is_ascii_digit()) && w.chars().all(|c| c.is_ascii_digit() || ".,%".contains(c))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn no_number_is_cut_on_sessions_cards_or_fails_at_any_width() {
+    // Every number shown at 30 to 120 columns is a number the full 120-column page shows. A narrow page may drop a
+    // column, never cut a number. 30 columns must not panic.
+    let demo = std::fs::read_to_string("demo/metrics.json").unwrap().replace("__GENERATED__", "2026-12-02T10:00:00Z");
+    for k in ['S', '3', '5'] {
+        let mut app = app_from(&demo);
+        app.metrics.sessions =
+            loopview::claude::demo_sessions(include_str!("../demo/sessions.json"), loopview::claude::DEMO_NOW);
+        app.handle_key(key(k));
+        let full = numeric_words(&page(&app, 120, 40).join("\n"));
+        assert!(!full.is_empty(), "{k}: no numbers at 120");
+        for w in [30, 40, 60, 80, 120] {
+            let mut app = app_from(&demo);
+            app.metrics.sessions =
+                loopview::claude::demo_sessions(include_str!("../demo/sessions.json"), loopview::claude::DEMO_NOW);
+            app.handle_key(key(k));
+            for n in numeric_words(&page(&app, w, 40).join("\n")) {
+                assert!(full.contains(&n), "{k} at {w} columns shows {n}, not in {full:?}");
+            }
+        }
+    }
+}
