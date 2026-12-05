@@ -122,13 +122,24 @@ fn subagent_total_includes_every_response() {
     assert_eq!(input_sum(s), s.tokens_in);
 }
 
-/// A response recorded at a compaction, with no running total after it, is not in Codex's total. The total wins.
+/// A response at a compaction (the record before `compacted`) is in no running total. It adds on top of the total,
+/// in the middle of a file.
 #[test]
-fn response_at_a_compaction_is_outside_the_running_total() {
+fn response_at_a_compaction_adds_on_top_in_the_middle() {
     let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_compaction_response")));
     let s = session(&i.sessions, "cr-0001");
-    // Responses sum to 850 (800 input, 50 output). The running total is 300 input and 30 output.
-    assert_eq!((s.tokens_in, s.tokens_out), (300, 30));
+    // Running total 300 input and 30 output; the compaction response is 500 input and 20 output.
+    assert_eq!((s.tokens_in, s.tokens_out), (300 + 500, 30 + 20));
+    assert_eq!(input_sum(s), s.tokens_in);
+}
+
+/// The same rule at the end of a file: the compaction response adds on top once, not twice.
+#[test]
+fn response_at_a_compaction_adds_on_top_at_the_end() {
+    let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_compaction_end")));
+    let s = session(&i.sessions, "ce-0001");
+    // Running total 100 input and 10 output; the compaction response is 500 input and 20 output.
+    assert_eq!((s.tokens_in, s.tokens_out), (100 + 500, 10 + 20));
     assert_eq!(input_sum(s), s.tokens_in);
 }
 

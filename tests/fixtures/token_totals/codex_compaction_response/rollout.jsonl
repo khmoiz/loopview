@@ -1,7 +1,7 @@
 {"timestamp": "2026-02-05T10:00:00.000Z", "type": "session_meta", "payload": {"id": "c0dex-cr-0001", "cwd": "/tmp/proj-cr", "originator": "codex_cli_rs", "cli_version": "0.0.1", "source": "cli", "model_provider": "openai"}}
 {"timestamp": "2026-02-05T10:00:01.000Z", "type": "token_usage_record", "payload": {"turn_id": "t1", "response_id": "resp_1", "usage": {"input_tokens": 100, "cached_input_tokens": 0, "output_tokens": 10}}}
 {"timestamp": "2026-02-05T10:00:02.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 100, "cached_input_tokens": 0, "output_tokens": 10}}}}
-{"timestamp": "2026-02-05T10:00:03.000Z", "type": "compacted", "payload": {"message": "", "replacement_history": [], "window_number": 2}}
-{"timestamp": "2026-02-05T10:00:04.000Z", "type": "token_usage_record", "payload": {"turn_id": "t2", "response_id": "resp_compact", "usage": {"input_tokens": 500, "cached_input_tokens": 0, "output_tokens": 20}}}
+{"timestamp": "2026-02-05T10:00:03.000Z", "type": "token_usage_record", "payload": {"turn_id": "t2", "response_id": "resp_compact", "usage": {"input_tokens": 500, "cached_input_tokens": 0, "output_tokens": 20}}}
+{"timestamp": "2026-02-05T10:00:04.000Z", "type": "compacted", "payload": {"message": "", "replacement_history": [], "window_number": 2}}
 {"timestamp": "2026-02-05T10:00:05.000Z", "type": "token_usage_record", "payload": {"turn_id": "t3", "response_id": "resp_2", "usage": {"input_tokens": 200, "cached_input_tokens": 0, "output_tokens": 20}}}
 {"timestamp": "2026-02-05T10:00:06.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 300, "cached_input_tokens": 0, "output_tokens": 30}}}}

@@ -590,7 +590,7 @@ pub fn parity_lines(p: &Parity) -> Vec<String> {
 pub fn records_line(records: u64, total: u64) -> String {
     let share =
         if total == 0 { "no data".to_string() } else { format!("{:.1}%", records as f64 * 100.0 / total as f64) };
-    format!("codex per-response sum: {share} of the running total (per-request rows explain this share; compaction removes the rest)")
+    format!("codex per-response sum: {share} of the running total (below 100%: a compaction removed older rows; above 100%: rows the running total leaves out)")
 }
 
 /// The coverage lines for Claude Code and Codex: each source's window history against its local tokens.
@@ -809,8 +809,8 @@ mod tests {
         assert!(lines[0].contains("within 1% of Codex tokens_used (88.0%), same source, not independent"));
         assert!(lines[1].contains("1.005, same source, not independent"));
         assert!(!lines.iter().any(|l| l.contains("target 99%") || l.contains("on target")));
-        assert_eq!(records_line(900, 1000), "codex per-response sum: 90.0% of the running total (per-request rows explain this share; compaction removes the rest)");
-        assert_eq!(records_line(0, 0), "codex per-response sum: no data of the running total (per-request rows explain this share; compaction removes the rest)");
+        assert_eq!(records_line(900, 1000), "codex per-response sum: 90.0% of the running total (below 100%: a compaction removed older rows; above 100%: rows the running total leaves out)");
+        assert_eq!(records_line(0, 0), "codex per-response sum: no data of the running total (below 100%: a compaction removed older rows; above 100%: rows the running total leaves out)");
     }
 
     #[test]

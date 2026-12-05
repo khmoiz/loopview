@@ -246,7 +246,7 @@ codex parse: 9/10 sessions within 1% of Codex tokens_used (90.0%), same source, 
 codex token ratio (loopview / tokens_used): 0.998, same source, not independent
 codex sessions with no db row: 1
 codex sessions live, db not written yet: 0 (not counted)
-codex per-response sum: 99.0% of the running total (per-request rows explain this share; compaction removes the rest)
+codex per-response sum: 99.0% of the running total (below 100%: a compaction removed older rows; above 100%: rows the running total leaves out)
 tokens_used = input (cached included) + output (reasoning included) of the last token_count total
 hermes: same source, not independent
 claude-code: no independent source
