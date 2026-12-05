@@ -2120,9 +2120,11 @@ fn sessions_enter_opens_the_row_shown_after_sort() {
     let mut app = app_from(GOOD);
     app.metrics.sessions = loopview::claude::read_dir(std::path::Path::new("tests/fixtures/claude_code")).sessions;
     app.handle_key(key('S'));
+    let highlighted = app.visible_sessions()[app.selected()].id.clone();
     app.handle_key(key('s'));
+    assert_eq!(app.visible_sessions()[app.selected()].id, highlighted, "sort keeps the highlight (#306)");
     app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert_eq!(app.session.as_deref(), Some("b0000334-0000-4000-8000-000000000334"));
+    assert_eq!(app.session.as_deref(), Some(highlighted.as_str()));
 }
 
 #[test]

@@ -155,7 +155,18 @@ fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
     // The rate-limit segment goes before the state, and only when the whole header still fits in `w`.
     let state = state_span(app.metrics.overall, t);
     let room = w.saturating_sub(Line::from(spans.clone()).width() + state.width() + 3);
-    spans.extend(rate_spans(app, t, room));
+    let rates = rate_spans(app, t, room);
+    let used: usize = rates.iter().map(|s| s.content.chars().count()).sum();
+    spans.extend(rates);
+    // The read time comes last, in the clock of the metrics time. It is dropped whole when the rates leave no room.
+    if let Some(at) = app.sessions_read.filter(|_| !app.metrics.sessions.is_empty()) {
+        let base = if g.len() >= 19 { g.as_str() } else { "1970-01-01T00:00:00+00:00" };
+        let clock = crate::data::clock_at(base, at).unwrap_or_default();
+        let read = format!(" · read {}", clock.get(..5).unwrap_or("?"));
+        if read.chars().count() <= room.saturating_sub(used) {
+            spans.push(Span::styled(read, t.dim()));
+        }
+    }
     spans.push(Span::styled(" · ", t.dim()));
     spans.push(state);
     Line::from(spans)
@@ -3669,8 +3680,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "s (Sessions)       sort: newest, peak prompt, tool errors, turns",
         "f (Cards)          cycle the filter",
         "r                  reload the metrics file",
-        "? or Esc           close this help",
-        "q or Esc           quit",
+        "Esc back / close; quits on a top page",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -3789,6 +3799,36 @@ mod render_tests {
         assert_eq!(buf[(x, y)].fg, theme.state(State::Red).fg.expect("red fg"));
         let (_, plain) = rows_of(demo_with_limits(false), Page::Sessions, 120, 40, false);
         assert_eq!(plain[(x, y)].fg, ratatui::style::Color::Reset);
+    }
+
+    #[test]
+    fn header_shows_the_session_read_time_in_the_metrics_clock() {
+        // The metrics time is 14:00 in its own zone. A read 151 s later shows 14:02 in that clock, not the local one.
+        let mut app = demo_with_limits(false);
+        app.metrics.generated = "1970-01-01T14:00:00+00:00".into();
+        app.utc_offset = 3 * 3600;
+        app.sessions_read = Some(14 * 3600 + 2 * 60 + 31);
+        let (rows, _) = rows_of(app, Page::Sessions, 120, 40, false);
+        assert!(rows[0].contains("read 14:02"), "read time missing or in another clock: {:?}", rows[0]);
+        assert!(!rows[0].contains("read 17:"), "read time in the local clock: {:?}", rows[0]);
+    }
+
+    #[test]
+    fn header_keeps_codex_and_claude_rates_at_120_columns_with_read_time() {
+        let app = demo_with_limits(false);
+        let (rows, _) = rows_of(app, Page::Sessions, 120, 40, false);
+        let head = rows[0].trim_end();
+        assert!(head.contains("codex 5h"), "codex rate dropped: {head:?}");
+        assert!(head.contains("claude 5h"), "claude rate dropped: {head:?}");
+        assert!(head.chars().count() <= 120, "header wider than 120: {head:?}");
+    }
+
+    #[test]
+    fn header_read_time_is_dropped_before_any_rate_part() {
+        let mut app = demo_with_limits(false);
+        app.sessions_read = Some(14 * 3600 + 2 * 60 + 31);
+        let (rows, _) = rows_of(app, Page::Sessions, 80, 24, false);
+        assert!(rows[0].trim_end().chars().count() <= 80, "header wider than 80: {:?}", rows[0]);
     }
 
     #[test]
