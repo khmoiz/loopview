@@ -162,8 +162,9 @@ const DEMO_PLAIN_DEV: &str = include_str!("fixtures/demo_plain_dev.txt");
 #[test]
 fn demo_plain_output_equals_the_dev_golden_file() {
     // The golden file was saved from a release build of origin/dev. Any change to the default five-column output fails here.
-    // TZ=UTC: the demo request times print in local time.
-    let out = bin().env("TZ", "UTC").args(["--demo", "--plain"]).output().unwrap();
+    // TZ=UTC: the demo request times print in local time. The demo clock is pinned: it is the run's start otherwise.
+    let out =
+        bin().env("TZ", "UTC").env("LOOPVIEW_DEMO_NOW", "1764849570").args(["--demo", "--plain"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8(out.stdout).unwrap();
     let masked: Vec<String> = text

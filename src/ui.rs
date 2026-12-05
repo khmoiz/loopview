@@ -3740,7 +3740,7 @@ mod render_tests {
                 r.reached = Some("primary".into());
             }
         }
-        metrics.sessions = crate::claude::demo_sessions(include_str!("../demo/sessions.json"));
+        metrics.sessions = crate::claude::demo_sessions(include_str!("../demo/sessions.json"), crate::claude::DEMO_NOW);
         App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0)
     }
 
@@ -3751,6 +3751,18 @@ mod render_tests {
         let buf = term.backend().buffer().clone();
         let rows = (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect();
         (rows, buf)
+    }
+
+    /// The demo Health page reads its age on the demo clock: `Data age: 0 h`, and no Fix line at 80 columns.
+    #[test]
+    fn demo_health_age_is_fresh_and_has_no_fix_line() {
+        let now = crate::claude::DEMO_NOW;
+        let text = include_str!("../demo/metrics.json").replace("__GENERATED__", &crate::data::iso_utc(now));
+        let metrics = crate::data::parse(&text).expect("demo metrics");
+        let app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), now);
+        let (rows, _) = rows_of(app, Page::Health, 80, 24, false);
+        assert!(rows.iter().any(|r| r.contains("Data age: 0 h")), "{rows:#?}");
+        assert!(!rows.iter().any(|r| r.contains("Fix:") || r.contains("older than 24 h")), "{rows:#?}");
     }
 
     #[test]

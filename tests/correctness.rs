@@ -20,7 +20,7 @@ fn assert_reload_preserves_snapshots(manual: bool) {
     let path = dir.join("metrics.json");
     std::fs::write(&path, r#"{"health":{"overall":"green"},"scope":"live"}"#).unwrap();
     let mut metrics = data::load(&path).unwrap();
-    metrics.sessions = claude::demo_sessions(include_str!("../demo/sessions.json"));
+    metrics.sessions = claude::demo_sessions(include_str!("../demo/sessions.json"), claude::DEMO_NOW);
     // Include values joined from hooks and statusline, as well as transcript requests.
     metrics.sessions[0].marks = vec![(100, "PreCompact".into())];
     metrics.sessions[0].context_pct = Some(42.0);

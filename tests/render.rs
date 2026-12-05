@@ -2128,7 +2128,8 @@ fn sessions_enter_opens_the_row_shown_after_sort() {
 #[test]
 fn demo_shows_the_sessions_tab_with_every_health_word() {
     let mut app = app_from(GOOD);
-    app.metrics.sessions = loopview::claude::demo_sessions(include_str!("../demo/sessions.json"));
+    app.metrics.sessions =
+        loopview::claude::demo_sessions(include_str!("../demo/sessions.json"), loopview::claude::DEMO_NOW);
     app.metrics.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
     assert!(app.pages().contains(&Page::Sessions));
     app.handle_key(key('S'));
@@ -2148,7 +2149,8 @@ fn demo_shows_the_sessions_tab_with_every_health_word() {
 #[test]
 fn waiting_session_detail_shows_hook_marks_newest_first() {
     let mut app = app_from(GOOD);
-    app.metrics.sessions = loopview::claude::demo_sessions(include_str!("../demo/sessions.json"));
+    app.metrics.sessions =
+        loopview::claude::demo_sessions(include_str!("../demo/sessions.json"), loopview::claude::DEMO_NOW);
     app.metrics.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
     app.handle_key(key('S'));
     let row = app.visible_sessions().iter().position(|s| s.health == Some("waiting")).expect("a waiting demo row");
@@ -2164,7 +2166,7 @@ fn waiting_session_detail_shows_hook_marks_newest_first() {
 
 #[test]
 fn every_demo_session_has_distinct_requests_and_one_error() {
-    for s in loopview::claude::demo_sessions(include_str!("../demo/sessions.json")) {
+    for s in loopview::claude::demo_sessions(include_str!("../demo/sessions.json"), loopview::claude::DEMO_NOW) {
         let r = &s.requests;
         assert!(r.len() >= 2 && r.iter().any(|q| q.error), "{}", s.id);
         for (i, a) in r.iter().enumerate() {
