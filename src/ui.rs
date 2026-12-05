@@ -3705,8 +3705,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "s (Sessions)       sort: newest, peak prompt, tool errors, turns",
         "f (Cards)          cycle the filter",
         "r                  reload the metrics file",
-        "? or Esc           close this help",
-        "q or Esc           quit",
+        "Esc back / close; quits on a top page",
     ]
     .iter()
     .map(|s| s.to_string())
