@@ -69,13 +69,21 @@ pub fn diff_waiting(old: &Waiting, sessions: &[Session], time: i64, deadline_s: 
     (out, new)
 }
 
-/// A waiting spell whose hook time is later than `now` (clock skew) starts at the first read that sees it, so the
-/// deadline is not pushed out. `seen` holds that read time per session until the hook time is no longer ahead.
-pub fn clamp_future(sessions: &mut [Session], seen: &mut BTreeMap<String, i64>, now: i64) {
-    let ahead = |s: &Session| s.health == Some("waiting") && s.waiting_since.is_some_and(|w| w > now);
-    seen.retain(|id, _| sessions.iter().any(|s| &s.id == id && ahead(s)));
-    for s in sessions.iter_mut().filter(|s| ahead(s)) {
-        s.waiting_since = Some(*seen.entry(s.id.clone()).or_insert(now));
+/// A waiting spell whose hook time is later than `now` (clock skew) starts at the first read that sees it, and keeps
+/// that start until the session leaves `waiting`. `seen` maps a session id to (hook time, clamped start) of its spell.
+pub fn clamp_future(sessions: &mut [Session], seen: &mut BTreeMap<String, (i64, i64)>, now: i64) {
+    // A spell ends when its session leaves `waiting` or gets a new hook time.
+    seen.retain(|id, (hook, _)| {
+        sessions.iter().any(|s| &s.id == id && s.health == Some("waiting") && s.waiting_since == Some(*hook))
+    });
+    for s in sessions.iter_mut().filter(|s| s.health == Some("waiting")) {
+        let Some(hook) = s.waiting_since else { continue };
+        if let Some((_, start)) = seen.get(&s.id) {
+            s.waiting_since = Some(*start);
+        } else if hook > now {
+            seen.insert(s.id.clone(), (hook, now));
+            s.waiting_since = Some(now);
+        }
     }
 }
 
@@ -887,20 +895,21 @@ mod tests {
         assert!(low);
     }
 
-    /// Runs `run` with a clock that reads `start`, then `wake` after the timer. Returns the written output. The read
-    /// count: 1 the first read, 2 the start pass, 3 the first read after the timer wake (the clock moves to `wake`).
-    /// The writer ends the watch after the first event line (its flush fails).
+    /// Runs `run` on a thread with a clock that reads `start`, then `wake` after the timer. Returns the written
+    /// output. The read count: 1 the first read, 2 the start pass, 3 the first read after the timer wake (the clock
+    /// moves to `wake`). The writer ends the watch after the first event line (its flush fails). A run that does
+    /// not return in 10 s fails the test (no hang).
     fn waiting_watch(sessions: Vec<Session>, start: i64, wake: i64, deadline_s: i64) -> String {
-        use std::cell::{Cell, RefCell};
-        use std::rc::Rc;
-        struct Pipe(Rc<RefCell<Vec<u8>>>);
+        use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+        use std::sync::{mpsc, Arc, Mutex};
+        struct Pipe(Arc<Mutex<Vec<u8>>>);
         impl Write for Pipe {
             fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                self.0.borrow_mut().extend_from_slice(b);
+                self.0.lock().unwrap().extend_from_slice(b);
                 Ok(b.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
-                if self.0.borrow().contains(&b'\n') {
+                if self.0.lock().unwrap().contains(&b'\n') {
                     Err(std::io::ErrorKind::BrokenPipe.into())
                 } else {
                     Ok(())
@@ -910,31 +919,37 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("loopview-waiting-{}-{start}-{wake}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
-        let clock = Rc::new(Cell::new(start));
-        let (c_now, c_set) = (clock.clone(), clock.clone());
-        let reads = Cell::new(0);
+        let clock = Arc::new(AtomicI64::new(start));
+        let c_set = clock.clone();
+        let reads = AtomicUsize::new(0);
         let read = move || {
-            reads.set(reads.get() + 1);
-            if reads.get() == 3 {
-                c_set.set(wake);
+            if reads.fetch_add(1, Ordering::SeqCst) + 1 == 3 {
+                c_set.store(wake, Ordering::SeqCst);
             }
             (sessions.clone(), BTreeMap::new())
         };
-        let out = Rc::new(RefCell::new(Vec::new()));
-        let r = run(
-            &[("Claude Code", dir.clone())],
-            None,
-            None,
-            &actions::Alerts::default(),
-            read,
-            move || c_now.get(),
-            Disk { threshold: 0, source: Source::Claude, free: || None },
-            deadline_s,
-            &mut Pipe(out.clone()),
-        );
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let (pipe, sink) = (Pipe(out.clone()), out.clone());
+        let (tx, rx) = mpsc::channel();
+        let watch_dir = dir.clone();
+        std::thread::spawn(move || {
+            let r = run(
+                &[("Claude Code", watch_dir)],
+                None,
+                None,
+                &actions::Alerts::default(),
+                read,
+                move || clock.load(Ordering::SeqCst),
+                Disk { threshold: 0, source: Source::Claude, free: || None },
+                deadline_s,
+                &mut { pipe },
+            );
+            let _ = tx.send(r);
+        });
+        let r = rx.recv_timeout(Duration::from_secs(10)).expect("run() did not return within 10 s");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(r, Ok(()));
-        let text = String::from_utf8(out.borrow().clone()).unwrap();
+        let text = String::from_utf8(sink.lock().unwrap().clone()).unwrap();
         text
     }
 
@@ -960,6 +975,36 @@ mod tests {
             (json!("waiting_on_human"), json!(102), json!(100))
         );
         assert_eq!(out.lines().count(), 1);
+    }
+
+    /// One read of a session waiting on a hook time `hook`, at clock `now`: the clamp, then the diff.
+    fn clamp_read(seen: &mut BTreeMap<String, (i64, i64)>, last: &mut Waiting, hook: i64, now: i64) -> Vec<Value> {
+        let mut s = vec![waiting("a", hook)];
+        clamp_future(&mut s, seen, now);
+        let (ev, next) = diff_waiting(last, &s, now, 600);
+        *last = next;
+        ev
+    }
+
+    #[test]
+    fn future_hook_time_fires_from_the_first_read_not_the_hook_time() {
+        // Hook 500, first read 100, deadline 600: the event is at 701. Not at 1101 (the hook time plus deadline).
+        let (mut seen, mut last) = (BTreeMap::new(), Waiting::new());
+        assert!(clamp_read(&mut seen, &mut last, 500, 100).is_empty());
+        assert!(clamp_read(&mut seen, &mut last, 500, 700).is_empty());
+        let ev = clamp_read(&mut seen, &mut last, 500, 701);
+        assert_eq!((ev.len(), ev[0]["waiting_since"].clone()), (1, json!(100)));
+        assert!(clamp_read(&mut seen, &mut last, 500, 1101).is_empty());
+    }
+
+    #[test]
+    fn future_hook_time_past_the_deadline_gives_one_event() {
+        // Hook 2000, first read 100, deadline 600: one event at 701. None at 2601 (the hook time plus deadline).
+        let (mut seen, mut last) = (BTreeMap::new(), Waiting::new());
+        assert!(clamp_read(&mut seen, &mut last, 2000, 100).is_empty());
+        let ev = clamp_read(&mut seen, &mut last, 2000, 701);
+        assert_eq!((ev.len(), ev[0]["waiting_since"].clone()), (1, json!(100)));
+        assert!(clamp_read(&mut seen, &mut last, 2000, 2601).is_empty());
     }
 
     #[test]
