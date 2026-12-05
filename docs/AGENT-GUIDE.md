@@ -94,7 +94,7 @@ $ loopview --json --claude-code tests/fixtures/claude_code --session d0000001 | 
 
 `--watch` keeps the process open. It reads a baseline first, then prints one line for each change. It prints no line at start.
 
-Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping`, `limit_stopped`, `rate_limit_reached` and `usage_threshold`. `limit_stopped` fires once when health enters `limit_stopped`: `reason` (`usage_limit` or `rate_limit`), `provider` and `tool` are set. It fires again only after the session resumed and stopped again. Other events have `reason` null. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
+Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping`, `limit_stopped`, `rate_limit_reached`, `usage_threshold` and `disk_low`. `limit_stopped` fires once when health enters `limit_stopped`: `reason` (`usage_limit` or `rate_limit`), `provider` and `tool` are set. It fires again only after the session resumed and stopped again. Other events have `reason` null. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
 
 `usage_threshold` fires when a rate-limit window's used percent crosses 80 or 95 upward. It fires once per threshold per window. It fires again only after the window resets: its reset time moves by more than 60 seconds. A drop below the threshold in the same window does not re-arm it. A stale window never fires. Two thresholds crossed in one step give two lines, lower first.
 
@@ -109,7 +109,15 @@ Fields of `usage_threshold`:
 - `percent`: the used percent. It may be over 100.
 - `resets_at`: Unix seconds when the window resets. Null when the source sent no reset time. Use it to hold work until the reset.
 
-`from` and `to` are null. The other events have the six new fields as null. loopview gives no account id, so a line cannot name an account.
+`from` and `to` are null. The other events have the eight new fields as null. loopview gives no account id, so a line cannot name an account.
+
+`disk_low` fires when free space on the disk falls below the threshold. The disk holds the first watched folder: the first `--claude-code` or `--codex` folder, or the folder of the `--hermes` db when no folder is given. loopview reads free space with `df -Pk`. It adds no dependency. Windows gives no reading, so `disk_low` never fires there.
+
+- Threshold: `LOOPVIEW_DISK_LOW_GB`, a whole number of GB (2^30 bytes). Unset, zero or not a number: 10 GB. The config file `~/.config/loopview/actions.toml` is for actions only, so it has no disk setting.
+- Triggers: no timer. The disk is read on each watch read. A hook line (`WorktreeCreate`, `WorktreeRemove`, `SessionStart` and the others) is written to the sink folder, which the watch watches, so it wakes a read and reaches this check. `--hook` itself does not read the disk.
+- Once per downward crossing. After a fire, the event is armed again only when free space is at least 1 GB above the threshold. A dip inside that 1 GB band gives no second line.
+- The first reading only sets the state: a disk already below the threshold at start gives no line.
+- Fields: `free_bytes` and `threshold_bytes` are set. `session`, `source`, `from` and `to` are null. No path is printed.
 
 Agent hooks feed the events file that `--watch` reads. loopview never edits your agent config. See [Agent hooks](../README.md#agent-hooks-opt-in) for the hook names.
 
