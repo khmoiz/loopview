@@ -18,6 +18,8 @@ One line per change. Issue and PR numbers are in brackets.
 - Fixed: `--demo` never reads your `actions.toml` (no actions or alerts), and its privacy test covers every source with markers. Issue #313.
 - Fixed: every human-facing time uses the local clock: the TUI header (`metrics 2026-12-05 13:44`, then the zone `EST` when the header has room), the `read` time, the reset, watch, engine, reload and Flow times, and `--plain` request times, which name the zone once. `--json`, `--mcp` and `--watch` keep UTC. Issue #317.
 - Fixed: the age of a queue card reads the same on `--plain` and the Flow page (`4d 14h`, not `5d`), and the demo files agree. Health pass@1 shows one value on the chart and the table (`0.692`); the demo file had `0.72`, which its own cards do not give. Issue #317.
+- Fixed: Cards gives the card title the width its First pass column does not need. The Sessions, Cards and Fails tables fill their last column to the edge. Issue #302.
+- Fixed: the footer shows `Esc/Bksp back` on a page that a jump opened at 80 columns (`f filter` drops first), and Esc follows the jump history of Backspace, so a nested jump's second Esc returns to the first page. Issue #324.
 
 ## v0.14.0
 

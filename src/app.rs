@@ -204,7 +204,8 @@ pub struct App {
     /// Where action runs are logged (actions::log_path by default).
     pub actions_log: PathBuf,
     sel: [usize; PAGES],
-    history: Vec<(Page, usize)>,
+    /// Each entry: the page left, its selected row, and the jump state on that page. Backspace and Esc restore all three.
+    history: Vec<(Page, usize, Option<Page>)>,
     /// The page the last jump opened. Esc goes back only while the user is still on it. A Tab, a page key or Backspace ends it.
     jump: Option<Page>,
     /// The session whose requests the Sessions page shows; None shows the session list.
@@ -714,7 +715,7 @@ impl App {
     }
 
     fn go(&mut self, page: Page) {
-        self.history.push((self.page, self.selected()));
+        self.history.push((self.page, self.selected(), self.jump));
         self.jump = Some(page);
         self.session = None;
         self.page = page;
@@ -772,7 +773,7 @@ impl App {
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
             KeyCode::Esc if self.show_help => self.show_help = false,
             KeyCode::Esc if !self.text.is_empty() => self.text.clear(),
-            // Only a view open on this page goes back: a detail, or a jump that started here. A Tab leaves the jump behind.
+            // Esc goes back while a detail is open or the user is on the page a jump opened. A Tab leaves the jump behind.
             KeyCode::Esc if self.esc_goes_back() => self.go_back(),
             KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = !self.show_help,
@@ -847,13 +848,15 @@ impl App {
         self.session.is_some() || self.jump == Some(self.page)
     }
 
-    /// Closes the open session detail, then returns to the page the last jump came from (Backspace and Esc).
+    /// Closes the open session detail, then returns to the page before the last jump (Backspace and Esc).
+    /// The jump state of that page comes back too, so Esc walks back through nested jumps.
     fn go_back(&mut self) {
         self.session = None;
         self.jump = None;
-        if let Some((page, sel)) = self.history.pop() {
+        if let Some((page, sel, jump)) = self.history.pop() {
             self.page = page;
             self.sel[page.index()] = sel;
+            self.jump = jump;
         }
     }
 
