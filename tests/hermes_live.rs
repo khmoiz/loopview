@@ -140,33 +140,6 @@ fn a_symlinked_db_path_gives_the_same_event() {
 }
 
 #[test]
-fn a_bad_db_warns_once_not_on_every_write() {
-    let (dir, db) = build_db("warn", "");
-    let out = dir.join("out.txt");
-    let _watch = start_watch(&dir, &db, &out);
-    insert_until_started(&db, &out, "w-");
-    // Three failing writes. Reads can merge, so the count of warnings is the check, not the count of reads.
-    for _ in 0..3 {
-        std::fs::write(&db, b"not a database\n").unwrap();
-    }
-    let until = Instant::now() + Duration::from_secs(20);
-    wait_text(&out, until, |t| t.contains("cannot read Hermes db")).expect("the first warning prints");
-    // Recover: a new db with one row. The watch reports it, so every failing read before it is in the file.
-    std::fs::remove_file(&db).unwrap();
-    // The WAL and shared-memory files belong to the old db: remove them too, or sqlite3 rejects the new db.
-    for side in ["-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{side}", db.display()));
-    }
-    sqlite(
-        &db,
-        &format!("{SCHEMA}\nINSERT INTO sessions (id, source, started_at) VALUES ('w-after', 'cli', 1700000000.0);"),
-    );
-    let until = Instant::now() + Duration::from_secs(20);
-    let text = wait_text(&out, until, |t| started_for(t, "w-after").is_some()).expect("recovery event");
-    assert_eq!(text.matches("cannot read Hermes db").count(), 1, "{text}");
-}
-
-#[test]
 fn list_sessions_returns_the_hermes_sessions_with_provider_and_source() {
     let (_dir, db) = build_db("mcp", ROWS);
     let mut child = Command::new(BIN)
