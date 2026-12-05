@@ -227,6 +227,7 @@ pub fn json_value(r: &RateLimits) -> Value {
                 "provider": w.provider,
                 "tool": w.tool,
                 "window_kind": window_kind(w.window_minutes),
+                "plan": r.plan,
             })
         })
     };
@@ -238,7 +239,6 @@ pub fn json_value(r: &RateLimits) -> Value {
         "secondary": win(&r.secondary),
     })
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,5 +448,13 @@ mod tests {
         let json = json_value(&r);
         assert_eq!(json["primary"]["observed_at"], Value::Null);
         assert_eq!(json["primary"]["stale"], json!(false));
+    }
+
+    #[test]
+    fn window_carries_the_codex_plan_and_null_without_one() {
+        let codex = from_payload(&json!({"plan_type": "plus", "primary": {"used_percent": 1.0}}), 1).expect("codex");
+        assert_eq!(json_value(&codex)["primary"]["plan"], "plus");
+        let claude = from_payload(&json!({"primary": {"used_percent": 1.0}}), 1).expect("claude");
+        assert_eq!(json_value(&claude)["primary"]["plan"], Value::Null);
     }
 }
