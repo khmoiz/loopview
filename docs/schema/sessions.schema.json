@@ -354,6 +354,11 @@
                 "string",
                 "null"
               ],
+              "enum": [
+                "5h",
+                "weekly",
+                null
+              ],
               "description": "5h for a 300 minute window, weekly for a 10080 minute window. Null for any other length or when window_minutes is null. Derived from window_minutes, never from the slot."
             }
           }

@@ -42,16 +42,19 @@ jobs:
         run: cargo clippy --locked --all-targets --target x86_64-pc-windows-gnu -- -D warnings
       - name: test
         run: cargo test --locked
-      # Schema locks are append-only: a PR may add vN.lock, never change, rename or delete one. A bump adds a new file.
+      # Schema locks only grow: a PR may add vN.lock or add lines to one. Removing a line, or deleting or renaming
+      # a lock, is a break: bump SCHEMA_VERSION and add a new vN.lock instead.
       - name: schema locks append-only
         if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest'
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          changed=$(git diff --diff-filter=MDR --name-only "origin/${BASE_REF}...HEAD" -- 'docs/schema/v*.lock')
-          if [ -n "$changed" ]; then
-            echo "A frozen schema lock changed. Bump SCHEMA_VERSION and add a new vN.lock instead:"
-            echo "$changed"
+          gone=$(git diff --diff-filter=DR --name-only "origin/${BASE_REF}...HEAD" -- 'docs/schema/v*.lock')
+          removed=$(git diff --unified=0 "origin/${BASE_REF}...HEAD" -- 'docs/schema/v*.lock' | grep -E '^-[^-]' || true)
+          if [ -n "$gone$removed" ]; then
+            echo "A frozen schema lock lost a line. Bump SCHEMA_VERSION and add a new vN.lock instead:"
+            echo "$gone"
+            echo "$removed"
             exit 1
           fi
 

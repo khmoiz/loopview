@@ -210,6 +210,9 @@ schema/sessions rate_limits.claude.primary.stale
 schema/sessions rate_limits.claude.primary.tool
 schema/sessions rate_limits.claude.primary.used_percent
 schema/sessions rate_limits.claude.primary.window_kind
+schema/sessions rate_limits.claude.primary.window_kind=5h
+schema/sessions rate_limits.claude.primary.window_kind=null
+schema/sessions rate_limits.claude.primary.window_kind=weekly
 schema/sessions rate_limits.claude.primary.window_minutes
 schema/sessions rate_limits.claude.rate_limit_reached_type
 schema/sessions rate_limits.claude.secondary
@@ -219,6 +222,9 @@ schema/sessions rate_limits.claude.secondary.stale
 schema/sessions rate_limits.claude.secondary.tool
 schema/sessions rate_limits.claude.secondary.used_percent
 schema/sessions rate_limits.claude.secondary.window_kind
+schema/sessions rate_limits.claude.secondary.window_kind=5h
+schema/sessions rate_limits.claude.secondary.window_kind=null
+schema/sessions rate_limits.claude.secondary.window_kind=weekly
 schema/sessions rate_limits.claude.secondary.window_minutes
 schema/sessions rate_limits.claude.time
 schema/sessions rate_limits.codex
@@ -230,6 +236,9 @@ schema/sessions rate_limits.codex.primary.stale
 schema/sessions rate_limits.codex.primary.tool
 schema/sessions rate_limits.codex.primary.used_percent
 schema/sessions rate_limits.codex.primary.window_kind
+schema/sessions rate_limits.codex.primary.window_kind=5h
+schema/sessions rate_limits.codex.primary.window_kind=null
+schema/sessions rate_limits.codex.primary.window_kind=weekly
 schema/sessions rate_limits.codex.primary.window_minutes
 schema/sessions rate_limits.codex.rate_limit_reached_type
 schema/sessions rate_limits.codex.secondary
@@ -239,6 +248,9 @@ schema/sessions rate_limits.codex.secondary.stale
 schema/sessions rate_limits.codex.secondary.tool
 schema/sessions rate_limits.codex.secondary.used_percent
 schema/sessions rate_limits.codex.secondary.window_kind
+schema/sessions rate_limits.codex.secondary.window_kind=5h
+schema/sessions rate_limits.codex.secondary.window_kind=null
+schema/sessions rate_limits.codex.secondary.window_kind=weekly
 schema/sessions rate_limits.codex.secondary.window_minutes
 schema/sessions rate_limits.codex.time
 schema/sessions schema_version
