@@ -1938,7 +1938,8 @@ fn sessions_page_lists_fixture_sessions_with_their_top_tools() {
     app.page = Page::Sessions;
     let text = screen_text(&app, 80, 24);
     assert!(text.contains("c00000ba"), "{text}");
-    assert!(text.contains("Read 1"), "top tools cut: {text}");
+    // At 80 columns Top tools is 10 wide (the Provider column takes the room): the first whole entry shows, not every one.
+    assert!(text.contains("Top tools") && text.contains("mcp__"), "top tools cut: {text}");
     assert!(text.contains("4 sessions"), "status line lacks the session count: {text}");
 }
 

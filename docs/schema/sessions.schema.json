@@ -90,7 +90,7 @@
             "string",
             "null"
           ],
-          "description": "LLM provider. Hermes only: billing_provider, else from the model prefix (claude- is anthropic, gpt- and codex are openai). Null otherwise."
+          "description": "LLM provider. Hermes: billing_provider when set. Every source otherwise: from the model prefix (claude- is anthropic, gpt- and codex are openai). Null for any other model."
         },
         "cwd": {
           "type": [
