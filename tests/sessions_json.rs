@@ -116,7 +116,7 @@ fn assert_valid(doc: &Value) {
 #[test]
 fn demo_json_validates_against_the_schema() {
     let doc = json_out(&["--demo", "--json"]);
-    assert_eq!(doc["schema_version"], 2);
+    assert_eq!(doc["schema_version"], 1);
     // --demo is a session source: its invented sessions are in the array, and validate.
     assert_eq!(doc["sessions"].as_array().unwrap().len(), 9, "{doc}");
     assert_valid(&doc);
@@ -173,7 +173,7 @@ fn session_prefix_that_matches_nothing_exits_one() {
 #[test]
 fn flow_json_gains_schema_version_and_no_sessions_key_without_a_session_source() {
     let doc = json_out(&["--json", "--file", GOOD, "--flow", FLOW]);
-    assert_eq!(doc["schema_version"], 2);
+    assert_eq!(doc["schema_version"], 1);
     assert!(doc.get("sessions").is_none(), "{doc}");
     assert_eq!(doc["board"], "main");
 }
@@ -221,4 +221,17 @@ fn codex_fixture_gives_both_windows_and_claude_is_null() {
     assert_eq!(c["secondary"]["window_minutes"], serde_json::json!(10080));
     assert_eq!(c["secondary"]["resets_at"], serde_json::json!(1_894_190_400));
     assert!(doc["rate_limits"]["claude"].is_null());
+}
+
+/// Each Codex window names its provider and tool. Its kind comes from its length: 300 is `5h`, 10080 is `weekly`.
+#[test]
+fn codex_windows_carry_provider_tool_and_window_kind() {
+    let doc = json_out(&["--json", "--codex", "tests/fixtures/codex_limits"]);
+    let c = &doc["rate_limits"]["codex"];
+    assert_eq!(c["primary"]["provider"], "openai");
+    assert_eq!(c["primary"]["tool"], "codex");
+    assert_eq!(c["primary"]["window_kind"], "5h");
+    assert_eq!(c["secondary"]["provider"], "openai");
+    assert_eq!(c["secondary"]["tool"], "codex");
+    assert_eq!(c["secondary"]["window_kind"], "weekly");
 }

@@ -14,7 +14,7 @@ use crate::ratelimit;
 const LANES: [&str; 6] = ["queued", "plan", "worker", "reviewer", "done", "advisor"];
 
 /// Schema version of `--json`. Bump it only when a field is removed or changes meaning (docs/schema/sessions.schema.json).
-pub const SCHEMA_VERSION: u64 = 2;
+pub const SCHEMA_VERSION: u64 = 1;
 /// Tools listed per session in `top_tools`.
 const TOP_TOOLS: usize = 5;
 

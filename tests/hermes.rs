@@ -107,3 +107,23 @@ fn json_names_the_hermes_tool_and_provider() {
     let a = rows.iter().find(|r| r["id"] == "s-a").expect("s-a");
     assert_eq!((a["source"].as_str(), a["provider"].as_str()), (Some("hermes"), Some("acme")));
 }
+
+#[test]
+fn missing_sqlite3_gives_one_clear_stderr_line_and_no_crash() {
+    let db = build_db("nosqlite", ROWS);
+    // An empty folder as PATH: the sqlite3 command cannot be found.
+    let empty = db.parent().unwrap().join("empty-path");
+    std::fs::create_dir_all(&empty).unwrap();
+    let out = Command::new(BIN)
+        .env("PATH", &empty)
+        .args(["--hermes"])
+        .arg(&db)
+        .arg("--json")
+        .output()
+        .expect("loopview runs");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("panicked"), "{err}");
+    let lines: Vec<&str> = err.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines, ["loopview: --hermes needs the sqlite3 command on PATH"], "{err}");
+    assert_eq!(out.status.code(), Some(0));
+}

@@ -66,7 +66,7 @@ fn three_changes_give_three_events() {
     let want = [("session_started", "s1"), ("session_started", "s2"), ("session_gone", "s1")];
     assert_eq!(got, want.map(|(e, s)| (Value::from(e), Value::from(s))));
     for e in [&e1, &e2, &e3] {
-        assert_eq!(e["schema_version"], 2);
+        assert_eq!(e["schema_version"], 1);
         assert_eq!(e["source"], "claude");
         assert!(e["time"].as_i64().is_some_and(|t| t > 0));
         assert!(e.get("from").is_some() && e.get("to").is_some(), "{e}");

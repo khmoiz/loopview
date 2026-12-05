@@ -1,6 +1,7 @@
 //! Freezes `schema_version`: the field paths of `--json`, one `--watch` event and the MCP replies must match
-//! docs/schema/v{SCHEMA_VERSION}.lock. A field change needs a version bump, a new lock file and a CHANGELOG line.
-//! Regenerate the lock with: LOOPVIEW_WRITE_LOCK=1 cargo test --test schema_freeze
+//! docs/schema/v{SCHEMA_VERSION}.lock. Added fields pass; add them to the lock file (sorted, same version). A removed or
+//! renamed field needs a version bump, a new lock file and a CHANGELOG line.
+//! Append new fields to the lock with: LOOPVIEW_WRITE_LOCK=1 cargo test --test schema_freeze (never removes a line)
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
@@ -155,30 +156,37 @@ fn names_version(text: &str, version: u64) -> bool {
 fn schema_fields_match_the_lock_for_this_version() {
     let lock = repo(&format!("docs/schema/v{SCHEMA_VERSION}.lock"));
     let have = frozen();
-    if std::env::var_os("LOOPVIEW_WRITE_LOCK").is_some() {
-        // Append-only: a frozen lock never changes. A change needs a new version number.
-        assert!(
-            !lock.exists(),
-            "docs/schema/v{SCHEMA_VERSION}.lock already exists. Lock files are append-only: bump SCHEMA_VERSION first, then write the new lock file."
-        );
-        let text: String = have.iter().map(|l| format!("{l}\n")).collect();
-        std::fs::write(&lock, text).unwrap();
-        return;
-    }
     let want: BTreeSet<String> = std::fs::read_to_string(&lock)
         .unwrap_or_default()
         .lines()
         .filter(|l| !l.is_empty())
         .map(String::from)
         .collect();
-    let mut diff_lines: Vec<String> = have.difference(&want).map(|l| format!("+ {l}")).collect();
-    diff_lines.extend(want.difference(&have).map(|l| format!("- {l}")));
+    let added: Vec<&String> = have.difference(&want).collect();
+    if std::env::var_os("LOOPVIEW_WRITE_LOCK").is_some() {
+        // Append-only: new fields are appended, nothing is ever removed. CI rejects a removed lock line.
+        let mut all = want.clone();
+        all.extend(have.iter().cloned());
+        let text: String = all.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&lock, text).unwrap();
+        return;
+    }
+    // A removed or renamed field (`-`) breaks consumers: it needs a version bump and a new lock file.
+    let removed: Vec<String> = want.difference(&have).map(|l| format!("- {l}")).collect();
     assert!(
-        diff_lines.is_empty(),
-        "schema_version {SCHEMA_VERSION} fields changed ({} differs). Bump SCHEMA_VERSION, write the new lock file \
-         (LOOPVIEW_WRITE_LOCK=1 cargo test --test schema_freeze), add a CHANGELOG line.\n{}",
+        removed.is_empty(),
+        "schema_version {SCHEMA_VERSION} removed or renamed fields ({} differs). Removing or renaming a field needs a \
+         version bump, a new lock file and a CHANGELOG line.\n{}",
         lock.display(),
-        diff_lines.join("\n")
+        removed.join("\n")
+    );
+    // An added field (`+`) needs no bump, but the lock must record it, so a later removal is caught.
+    assert!(
+        added.is_empty(),
+        "new fields are not in {} yet. Adding is allowed with no version bump: run \
+         LOOPVIEW_WRITE_LOCK=1 cargo test --test schema_freeze to append them.\n{}",
+        lock.display(),
+        added.iter().map(|l| format!("+ {l}")).collect::<Vec<_>>().join("\n")
     );
 }
 

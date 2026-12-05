@@ -303,7 +303,9 @@ pub fn join_statusline(
     sl: &Statusline,
 ) {
     if let Some(r) = &sl.rate_limits {
-        rates.insert("claude".to_string(), r.clone());
+        let mut r = r.clone();
+        crate::ratelimit::tag(&mut r, "anthropic", "claude-code");
+        rates.insert("claude".to_string(), r);
     }
     for s in sessions {
         let c = sl.context.get(&s.id);

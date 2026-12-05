@@ -70,7 +70,7 @@ loopview --claude-code --plain --session <id-prefix>   # one session's requests,
 
 No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits. `loopview --demo --json` prints the flow data as one JSON object. With `--plain`, `--session <ID_PREFIX>` prints the request rows of each session whose id starts with that prefix.
 
-Agent sessions as JSON: add a session source to `--json`. The output gains `schema_version` (2) and a `sessions` array. Shape: `docs/schema/sessions.schema.json`.
+Agent sessions as JSON: add a session source to `--json`. The output gains `schema_version` (1) and a `sessions` array. Shape: `docs/schema/sessions.schema.json`.
 
 ```sh
 loopview --json --claude-code --codex --session 3f9a
@@ -94,7 +94,7 @@ args = ["--mcp", "--codex"]
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | integer | `2`. Bumped when a field is added or dropped, or changes meaning. |
+| `schema_version` | integer | `1`. Bumped only when a field is dropped or changes meaning. |
 | `sessions[].id` | string | Session id from the transcript. |
 | `sessions[].source` | `claude_code`, `codex` or `hermes` | The agent that wrote it. |
 | `sessions[].model` | string or null | Last model seen. |
@@ -399,7 +399,7 @@ Next, recount tokens from the Claude Code and Codex transcripts as a second sour
 
 It was built as the monitor for one system: my own agent loop.
 
-- Exporter JSON follows that loop's format. Flow has an optional `format`. JSON output, watch events and MCP session responses use `schema_version: 2`. The schema is in [`docs/schema/`](docs/schema), and the demo files and `tests/fixtures/` are the reference.
+- Exporter JSON follows that loop's format. Flow has an optional `format`. JSON output, watch events and MCP session responses use `schema_version: 1`. The schema is in [`docs/schema/`](docs/schema), and the demo files and `tests/fixtures/` are the reference.
 - The CVs and Apps pages show resume and job-application data, because that is what the loop was building. On any other project they stay empty.
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.

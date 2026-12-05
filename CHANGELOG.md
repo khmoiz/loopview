@@ -2,10 +2,10 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
-## Unreleased
+## Unreleased (v0.13.0)
 
-- Added: `--hermes [DB]` reads Hermes sessions from `~/.hermes/state.db`, read only through the sqlite3 command. Issue #222.
-- Frozen: schema_version 2 for `--json`, `--watch` events and MCP replies. `source` gains `hermes` and sessions gain `provider`. Issue #222.
+- Added: `--hermes [DB]` reads Hermes sessions read only through sqlite3. `source` gains `hermes` and sessions gain `provider`. Additive, schema_version stays 1. Issue #222.
+- Added: each rate-limit window has `provider`, `tool` and `window_kind` (`5h`, `weekly` or null) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Issue #217.
 
 ## v0.12.0
 

@@ -85,7 +85,7 @@ fn initialize_list_and_call_over_stdio() {
     assert_eq!(names, ["list_sessions", "get_session", "health", "recent_errors"]);
 
     let list = tool_json(by_id(&replies, 3));
-    assert_eq!(list["schema_version"], 2);
+    assert_eq!(list["schema_version"], 1);
     let sessions = list["sessions"].as_array().unwrap();
     assert!(!sessions.is_empty());
     assert!(sessions.iter().all(|s| s["requests"].is_null()), "list has no requests");

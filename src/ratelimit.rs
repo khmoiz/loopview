@@ -15,6 +15,10 @@ pub struct Window {
     pub resets_at: Option<i64>,
     /// True when `resets_at` is at or before the time of the view. The window has reset, so `used_percent` is 0.
     pub stale: bool,
+    /// LLM provider that sent the window (`anthropic`, `openai`). None until `tag` sets it.
+    pub provider: Option<&'static str>,
+    /// Agent tool that reported the window (`claude-code`, `codex`). None until `tag` sets it.
+    pub tool: Option<&'static str>,
 }
 
 /// One snapshot of a source's limits. `time` is the epoch of the record that held it.
@@ -44,7 +48,7 @@ pub fn from_payload(v: &Value, time: i64) -> Option<RateLimits> {
             .get("resets_at")
             .and_then(Value::as_i64)
             .or_else(|| w.get("resets_in_seconds").and_then(Value::as_i64).map(|s| time + s));
-        Some(Window { used_percent, window_minutes, resets_at, stale: false })
+        Some(Window { used_percent, window_minutes, resets_at, stale: false, provider: None, tool: None })
     };
     let (primary, secondary) = (window("primary"), window("secondary"));
     if primary.is_none() && secondary.is_none() {
@@ -92,9 +96,32 @@ pub fn demo(root: &Value, now: i64) -> BTreeMap<String, RateLimits> {
     obj.iter()
         .filter_map(|(k, v)| {
             let age = v.get("age_s").and_then(Value::as_i64)?;
-            Some((k.clone(), from_payload(v, now - age)?))
+            let mut r = from_payload(v, now - age)?;
+            match k.as_str() {
+                "claude" => tag(&mut r, "anthropic", "claude-code"),
+                "codex" => tag(&mut r, "openai", "codex"),
+                _ => {}
+            }
+            Some((k.clone(), r))
         })
         .collect()
+}
+
+/// Sets the provider and the agent tool of both windows. Called where a source's snapshot enters the loaded data.
+pub fn tag(r: &mut RateLimits, provider: &'static str, tool: &'static str) {
+    for w in [&mut r.primary, &mut r.secondary].into_iter().flatten() {
+        w.provider = Some(provider);
+        w.tool = Some(tool);
+    }
+}
+
+/// The window kind from its length: `5h` for 300 minutes, `weekly` for 10080. None for any other length or none.
+pub fn window_kind(minutes: Option<u64>) -> Option<&'static str> {
+    match minutes {
+        Some(FIVE_HOURS) => Some("5h"),
+        Some(WEEK) => Some("weekly"),
+        _ => None,
+    }
 }
 
 /// The window's label: `5h`, `wk`, or its length in minutes. With no length, the slot name (`primary`/`secondary`).
@@ -157,6 +184,9 @@ pub fn json_value(r: &RateLimits) -> Value {
                 "window_minutes": w.window_minutes,
                 "resets_at": w.resets_at,
                 "stale": w.stale,
+                "provider": w.provider,
+                "tool": w.tool,
+                "window_kind": window_kind(w.window_minutes),
             })
         })
     };
@@ -221,6 +251,22 @@ mod tests {
     #[test]
     fn snapshot_without_windows_is_none() {
         assert_eq!(from_payload(&json!({"plan_type": "plus"}), 1), None);
+    }
+
+    /// A window of another length (or none) gets `window_kind` null, not a guessed kind.
+    #[test]
+    fn unknown_window_length_gives_null_window_kind() {
+        let v = json!({
+            "primary": {"used_percent": 7.0, "window_minutes": 60, "resets_at": 2_000},
+            "secondary": {"used_percent": 9.0, "window_minutes": null, "resets_at": 2_000},
+        });
+        let mut r = from_payload(&v, 1).expect("snapshot");
+        tag(&mut r, "openai", "codex");
+        let j = json_value(&r);
+        assert_eq!(j["primary"]["window_kind"], Value::Null);
+        assert_eq!(j["secondary"]["window_kind"], Value::Null);
+        assert_eq!(j["primary"]["provider"], "openai");
+        assert_eq!(j["primary"]["tool"], "codex");
     }
 
     #[test]

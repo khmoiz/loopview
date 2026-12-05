@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "loopview --json output (sessions)",
-  "description": "The sessions part of `loopview --json`. schema_version is 2 and is bumped when a field is added or removed, or changes meaning. `sessions` is present only when --claude-code, --codex, --hermes or --demo is on. Flow fields are not described here. Unknown values are null, never missing. Counts and names only: no prompt, code or tool text. cwd is the project folder from the transcript. rate_limits is the newest limit snapshot per source: codex from the transcripts, claude from `loopview --statusline` lines (null when the source has none).",
+  "description": "The sessions part of `loopview --json`. schema_version is 1 and is bumped only when a field is removed or changes meaning. `sessions` is present only when --claude-code, --codex, --hermes or --demo is on. Flow fields are not described here. Unknown values are null, never missing. Counts and names only: no prompt, code or tool text. cwd is the project folder from the transcript. rate_limits is the newest limit snapshot per source: codex from the transcripts, claude from `loopview --statusline` lines (null when the source has none).",
   "type": "object",
   "required": [
     "schema_version"
   ],
   "properties": {
     "schema_version": {
-      "const": 2
+      "const": 1
     },
     "sessions": {
       "type": "array",
@@ -343,6 +343,32 @@
             "stale": {
               "type": "boolean",
               "description": "True when resets_at is at or before the time of the view. The window has reset: used_percent is 0."
+            },
+            "provider": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The LLM provider that sent the window: anthropic (claude) or openai (codex). Null when unknown."
+            },
+            "tool": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The agent tool that reported the window: claude-code or codex. Null when unknown."
+            },
+            "window_kind": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "5h",
+                "weekly",
+                null
+              ],
+              "description": "5h for a 300 minute window, weekly for a 10080 minute window. Null for any other length or when window_minutes is null. Derived from window_minutes, never from the slot."
             }
           }
         }
