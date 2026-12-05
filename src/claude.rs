@@ -57,6 +57,9 @@ pub struct Session {
     pub last_turn: Option<i64>,
     /// The reason of an open limit stop: set only when `health` is `limit_stopped`. None otherwise.
     pub limit_reason: Option<&'static str>,
+    /// Hold-until time (epoch seconds) of an open Codex `usage_limit` stop: the reset of its window at 100%. Set by
+    /// `procs::set_health`. None otherwise, and when the window is stale or has reset.
+    pub limit_until: Option<i64>,
     /// Project cwd: the newest record `cwd`, else the decoded project dir name. Used to match processes; never shown.
     pub cwd: Option<String>,
     /// One row per request, in first-seen order.
@@ -234,6 +237,7 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     (Some("limit_stopped"), Some("rate_limit")) => Some("rate_limit"),
                     _ => None,
                 },
+                limit_until: None,
                 cwd: o.get("cwd").and_then(Value::as_str).map(str::to_string),
                 repo: o.get("repo").and_then(Value::as_str).map(str::to_string),
                 branch: o.get("branch").and_then(Value::as_str).map(str::to_string),

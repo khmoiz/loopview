@@ -367,6 +367,20 @@ impl RateLimits {
     }
 }
 
+/// The time a Codex usage-limit stop holds until: the latest reset, after `now`, of a window whose last snapshot is at
+/// 100% used (primary or secondary). Staleness is ignored: used share cannot fall before its window resets, and a
+/// stopped session writes no snapshots. None when no such window: the 2 h rule applies.
+pub fn codex_hold(rates: &BTreeMap<String, RateLimits>, now: i64) -> Option<i64> {
+    let r = rates.get("codex")?;
+    [r.primary.as_ref(), r.secondary.as_ref()]
+        .into_iter()
+        .flatten()
+        .filter(|w| w.used_percent >= 100.0)
+        .filter_map(|w| w.resets_at)
+        .filter(|t| *t > now)
+        .max()
+}
+
 /// Sets `Session::window_share` for every session: the session's tokens (prompt plus output of its requests) inside
 /// the primary window's span, over the tokens of all sessions of the same tool in that span. The span is
 /// `(resets_at - window_minutes, resets_at]`. None for a session of another tool (Hermes), when the window has no
