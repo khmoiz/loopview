@@ -60,6 +60,10 @@ fn schema_paths(origin: &str, root: &Value, node: &Value, rel: &str, out: &mut B
             schema_paths(origin, root, sub, &child, out);
         }
     }
+    for val in node.get("enum").and_then(Value::as_array).into_iter().flatten() {
+        let text = val.as_str().map_or_else(|| val.to_string(), String::from);
+        out.insert(format!("{origin} {rel}={text}"));
+    }
     if let Some(items) = node.get("items") {
         schema_paths(origin, root, items, &format!("{rel}[]"), out);
     }
@@ -122,6 +126,10 @@ fn frozen() -> BTreeSet<String> {
 
     let new: State = [("x".to_string(), (Source::Codex, Some("alive")))].into();
     walk("watch", "", &diff(&State::new(), &new, 1)[0], &mut out);
+    // The event names the code emits, so a rename in src/watch.rs fails the lock too.
+    for name in loopview::watch::EVENTS {
+        out.insert(format!("code/watch event={name}"));
+    }
 
     let tools = [
         ("list_sessions", json!({"limit": 2})),
@@ -148,6 +156,11 @@ fn schema_fields_match_the_lock_for_this_version() {
     let lock = repo(&format!("docs/schema/v{SCHEMA_VERSION}.lock"));
     let have = frozen();
     if std::env::var_os("LOOPVIEW_WRITE_LOCK").is_some() {
+        // Append-only: a frozen lock never changes. A change needs a new version number.
+        assert!(
+            !lock.exists(),
+            "docs/schema/v{SCHEMA_VERSION}.lock already exists. Lock files are append-only: bump SCHEMA_VERSION first, then write the new lock file."
+        );
         let text: String = have.iter().map(|l| format!("{l}\n")).collect();
         std::fs::write(&lock, text).unwrap();
         return;

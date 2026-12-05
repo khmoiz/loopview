@@ -1,3 +1,8 @@
+code/watch event=health_changed
+code/watch event=looping
+code/watch event=rate_limit_reached
+code/watch event=session_gone
+code/watch event=session_started
 json alarms
 json alarms.engine_errors
 json alarms.health
@@ -170,10 +175,17 @@ mcp/recent_errors sessions[].turns
 mcp/recent_errors total
 mcp/recent_errors window_s
 schema/events event
+schema/events event=health_changed
+schema/events event=looping
+schema/events event=rate_limit_reached
+schema/events event=session_gone
+schema/events event=session_started
 schema/events from
 schema/events schema_version
 schema/events session
 schema/events source
+schema/events source=claude
+schema/events source=codex
 schema/events time
 schema/events to
 schema/sessions rate_limits
@@ -214,6 +226,13 @@ schema/sessions sessions[].context_time
 schema/sessions sessions[].cwd
 schema/sessions sessions[].errors
 schema/sessions sessions[].health
+schema/sessions sessions[].health=alive
+schema/sessions sessions[].health=gone
+schema/sessions sessions[].health=looping
+schema/sessions sessions[].health=no data
+schema/sessions sessions[].health=null
+schema/sessions sessions[].health=stalled
+schema/sessions sessions[].health=waiting
 schema/sessions sessions[].id
 schema/sessions sessions[].last_record
 schema/sessions sessions[].model
@@ -228,6 +247,8 @@ schema/sessions sessions[].requests[].prompt
 schema/sessions sessions[].requests[].time
 schema/sessions sessions[].requests[].tools
 schema/sessions sessions[].source
+schema/sessions sessions[].source=claude_code
+schema/sessions sessions[].source=codex
 schema/sessions sessions[].started
 schema/sessions sessions[].tool_calls
 schema/sessions sessions[].top_tools
