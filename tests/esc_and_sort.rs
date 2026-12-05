@@ -183,3 +183,19 @@ fn esc_after_a_jump_and_tab_back_to_origin_quits() {
     esc(&mut app);
     assert!(app.quit, "no forward move: Esc quits on the origin page after a Tab");
 }
+
+#[test]
+fn esc_after_nested_jumps_walks_back_to_fails() {
+    let mut app = demo_app();
+    app.page = Page::Failures;
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.page, Page::Cards, "first jump: Fails to Cards");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.page, Page::Cards, "second jump: a card on Cards opens again");
+    esc(&mut app);
+    assert_eq!(app.page, Page::Cards, "first Esc goes back one level, to the first Cards view");
+    assert!(!app.quit);
+    esc(&mut app);
+    assert_eq!(app.page, Page::Failures, "second Esc goes back to Fails, as Bksp does");
+    assert!(!app.quit, "the app keeps running");
+}
