@@ -156,8 +156,6 @@ fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
 const BRANCH_MIN_WIDTH: usize = 120;
 /// Narrowest width that shows the Sessions Card column.
 const CARD_MIN_WIDTH: usize = 140;
-/// The Sessions Provider column: 9 wide holds `anthropic`, the longest provider name the Hermes adapter sets.
-const PROVIDER_W: usize = 9;
 
 /// The header's limit segment per source: `· codex 5h 42% resets 15:40 · wk 13% · claude 5h 65% ...`.
 /// It tries the long form, then the short one (no reset times), then drops the older snapshot and tries again.
@@ -949,47 +947,83 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         crate::app::Sort::Id => "card id",
     };
     let list_body = section(f, list, &format!("Cards · sort {sort} · filter {}", app.filter().label()), t);
-    // The name gets what the other four columns (59 columns with gaps) leave, but at least 12: below that, First pass
-    // gives up width (down to 3, "yes"), because Tries already shows the rework count.
-    let spare = (list_body.width as usize).saturating_sub(59);
-    let name_w = spare.max(12);
-    let pass_w = 23 - (12usize.saturating_sub(spare)).min(20);
+    let avail = list_body.width as usize;
+    // First pass is as wide as its longest value (its header at least, 23 at most). Tries is a number: never cut.
+    let pass_nat = visible
+        .iter()
+        .map(|c| c.first_pass_text().chars().count())
+        .chain(["First pass".len()])
+        .max()
+        .unwrap_or(10)
+        .min(23);
+    let tries_w = visible.iter().map(|c| c.tries.to_string().chars().count()).chain(["Tries".len()]).max().unwrap_or(5);
+    // The name column takes what the others leave, at least 12. Final action fills the last of the row (16 at least).
+    // Too narrow for that: drop Final action, then First pass, then Tries.
+    let name_for = |pass: bool, fin: bool, tries: bool| {
+        let n = 2 + usize::from(pass) + usize::from(fin) + usize::from(tries);
+        let fixed = 10 + if tries { tries_w } else { 0 } + if pass { pass_nat } else { 0 } + if fin { 16 } else { 0 };
+        avail.saturating_sub(fixed + n - 1)
+    };
+    let (mut show_pass, mut show_final, mut show_tries) = (true, true, true);
+    while name_for(show_pass, show_final, show_tries) < 12 {
+        if show_final {
+            show_final = false;
+        } else if show_pass {
+            show_pass = false;
+        } else if show_tries {
+            show_tries = false;
+        } else {
+            break;
+        }
+    }
+    let name_w = name_for(show_pass, show_final, show_tries);
+    // Columns other than Final action, their widths, and the gaps between all columns (Final action included).
+    let others = 10 + name_w + if show_tries { tries_w } else { 0 } + if show_pass { pass_nat } else { 0 };
+    let gaps = 2 + usize::from(show_pass) + usize::from(show_tries);
+    let final_w = avail.saturating_sub(others + gaps);
     let rows = visible
         .iter()
         .map(|c| {
             let s = c.state();
-            Row::new(vec![
-                Cell::from(Line::from(Span::styled(card_state_text(s), t.card_state(s)))),
-                Cell::from(match (c.heavy, name_w) {
-                    (Some(true), w) => format!("⚠ {}", clip_words(&app.metrics.name(&c.id), w.saturating_sub(2))),
-                    (_, w) => clip_words(&app.metrics.name(&c.id), w),
-                }),
-                Cell::from(c.tries.to_string()),
-                Cell::from(clip(&c.first_pass_text(), pass_w)),
-                Cell::from(match app.runs.get(&c.id) {
+            let name = match (c.heavy, name_w) {
+                (Some(true), w) => format!("⚠ {}", clip_words(&app.metrics.name(&c.id), w.saturating_sub(2))),
+                (_, w) => clip_words(&app.metrics.name(&c.id), w),
+            };
+            let mut cells =
+                vec![Cell::from(Line::from(Span::styled(card_state_text(s), t.card_state(s)))), Cell::from(name)];
+            if show_tries {
+                cells.push(Cell::from(c.tries.to_string()));
+            }
+            if show_pass {
+                cells.push(Cell::from(clip(&c.first_pass_text(), pass_nat)));
+            }
+            if show_final {
+                let text = match app.runs.get(&c.id) {
                     Some(l) => format!("{} · last action: {l}", c.final_action()),
                     None => c.final_action().to_string(),
-                }),
-            ])
+                };
+                cells.push(Cell::from(clip(&text, final_w)));
+            }
+            Row::new(cells)
         })
         .collect();
     let sel = if visible.is_empty() { None } else { Some(app.selected()) };
     let [table_area, legend_area] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(list_body);
-    table_spread(
-        f,
-        table_area,
-        &["State", "Card", "Tries", "First pass", "Final action"],
-        rows,
-        vec![
-            Constraint::Length(10),
-            Constraint::Length(name_w as u16),
-            Constraint::Length(6),
-            Constraint::Length(pass_w as u16),
-            Constraint::Min(16),
-        ],
-        sel,
-        t,
-    );
+    let mut names = vec!["State", "Card"];
+    let mut widths = vec![Constraint::Length(10), Constraint::Length(name_w as u16)];
+    if show_tries {
+        names.push("Tries");
+        widths.push(Constraint::Length(tries_w as u16));
+    }
+    if show_pass {
+        names.push("First pass");
+        widths.push(Constraint::Length(pass_nat as u16));
+    }
+    if show_final {
+        names.push("Final action");
+        widths.push(Constraint::Fill(1));
+    }
+    table_spread(f, table_area, &names, rows, widths, sel, t);
     f.render_widget(
         Paragraph::new(Line::styled("First pass counts verdicts. Tries count receipts.", t.dim())),
         legend_area,
@@ -1367,8 +1401,6 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     lines.extend(app.metrics.notes.iter().map(|n| Line::styled(clip_words(&format!("Note: {n}"), note_w), t.dim())));
     f.render_widget(Paragraph::new(lines).style(t.text()), audit_body);
     let find_body = section(f, bottom, "Findings (Enter opens the card)", t);
-    // The worker gets what the State, Card and Finding columns and their gaps (42 + 3) leave.
-    let worker_w = (find_body.width as usize).saturating_sub(45).max(12);
     let findings: Vec<&crate::data::Card> =
         app.metrics.cards.iter().filter(|c| c.escalations > 0 || c.done_without_ack == Some(true)).collect();
     if findings.is_empty() {
@@ -1380,34 +1412,68 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         };
         return no_data(f, find_body, &msg, t);
     }
-    let rows = findings
+    let avail = find_body.width as usize;
+    let texts: Vec<String> = findings
         .iter()
         .map(|c| {
-            let finding = if c.escalations > 0 {
+            if c.escalations > 0 {
                 format!("escalated {} time(s)", c.escalations)
             } else {
                 "done without ack".to_string()
-            };
-            let s = c.state();
-            Row::new(vec![
-                Cell::from(Line::from(Span::styled(card_state_text(s), t.card_state(s)))),
-                Cell::from(c.id.clone()),
-                Cell::from(finding),
-                Cell::from(
-                    c.executor.as_deref().map_or("no data".to_string(), |n| worker_cell(&app.metrics, n, worker_w)),
-                ),
-            ])
+            }
         })
         .collect();
-    table(
-        f,
-        find_body,
-        &["State", "Card", "Finding", "Worker"],
-        rows,
-        vec![Constraint::Length(10), Constraint::Length(12), Constraint::Length(20), Constraint::Min(12)],
-        Some(app.selected()),
-        t,
-    );
+    // The id and the finding are never cut: each column is as wide as its longest value.
+    let card_w = findings.iter().map(|c| c.id.chars().count()).chain(["Card".len()]).max().unwrap_or(4);
+    let finding_w = texts.iter().map(|x| x.chars().count()).chain(["Finding".len()]).max().unwrap_or(7);
+    // Worker takes the leftover, at least 8. Too narrow: drop Worker first, then Finding.
+    let need = |worker: bool, finding: bool| {
+        10 + card_w + if finding { finding_w } else { 0 } + 1 + usize::from(worker) + usize::from(finding)
+    };
+    let (mut show_worker, mut show_finding) = (true, true);
+    loop {
+        if show_worker && avail < need(true, show_finding) + 8 {
+            show_worker = false;
+            continue;
+        }
+        if !show_worker && show_finding && avail < need(false, true) {
+            show_finding = false;
+            continue;
+        }
+        break;
+    }
+    let worker_w = avail.saturating_sub(need(true, show_finding));
+    let rows = findings
+        .iter()
+        .zip(texts.iter())
+        .map(|(c, finding)| {
+            let s = c.state();
+            let mut cells = vec![
+                Cell::from(Line::from(Span::styled(card_state_text(s), t.card_state(s)))),
+                Cell::from(c.id.clone()),
+            ];
+            if show_finding {
+                cells.push(Cell::from(finding.clone()));
+            }
+            if show_worker {
+                let worker =
+                    c.executor.as_deref().map_or("no data".to_string(), |n| worker_cell(&app.metrics, n, worker_w));
+                cells.push(Cell::from(worker));
+            }
+            Row::new(cells)
+        })
+        .collect();
+    let mut names = vec!["State", "Card"];
+    let mut widths = vec![Constraint::Length(10), Constraint::Length(card_w as u16)];
+    if show_finding {
+        names.push("Finding");
+        widths.push(Constraint::Length(finding_w as u16));
+    }
+    if show_worker {
+        names.push("Worker");
+        widths.push(Constraint::Fill(1));
+    }
+    table(f, find_body, &names, rows, widths, Some(app.selected()), t);
 }
 
 /// One row of the context fill table: name, model, peak prompt tokens, window, fill.
@@ -1799,6 +1865,74 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
 }
 
 /// Agent sessions: counts and tool names only, never prompt, code or error text.
+/// The Sessions columns, in display order.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SCol {
+    Session,
+    Branch,
+    Card,
+    Model,
+    Provider,
+    Turns,
+    Tools,
+    Errors,
+    Peak,
+    Ctx,
+    Health,
+    Top,
+}
+
+const SCOLS: [SCol; 12] = [
+    SCol::Session,
+    SCol::Branch,
+    SCol::Card,
+    SCol::Model,
+    SCol::Provider,
+    SCol::Turns,
+    SCol::Tools,
+    SCol::Errors,
+    SCol::Peak,
+    SCol::Ctx,
+    SCol::Health,
+    SCol::Top,
+];
+
+/// Drop order when the Sessions table is too narrow: the first listed goes first. Session is never dropped. Numbers
+/// are dropped whole, never cut: the Peak column goes last.
+const SESSION_DROP: [SCol; 11] = [
+    SCol::Top,
+    SCol::Branch,
+    SCol::Card,
+    SCol::Provider,
+    SCol::Ctx,
+    SCol::Tools,
+    SCol::Turns,
+    SCol::Errors,
+    SCol::Model,
+    SCol::Health,
+    SCol::Peak,
+];
+
+/// The Top tools column needs this much to show anything. Below it the column is dropped.
+const TOP_TOOLS_MIN: usize = 8;
+
+fn sessions_header(c: SCol, peak: &'static str) -> &'static str {
+    match c {
+        SCol::Session => "Session",
+        SCol::Branch => "Branch",
+        SCol::Card => "Card",
+        SCol::Model => "Model",
+        SCol::Provider => "Provider",
+        SCol::Turns => "Turns",
+        SCol::Tools => "Tools",
+        SCol::Errors => "Errors",
+        SCol::Peak => peak,
+        SCol::Ctx => "Ctx",
+        SCol::Health => "Health",
+        SCol::Top => "Top tools",
+    }
+}
+
 fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let m = &app.metrics;
     if let Some(s) = app.open_session() {
@@ -1824,88 +1958,107 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         title = next;
     }
     let body = section(f, right_margin(area), &title, t);
+    let avail = body.width as usize;
     // Session is 11 wide from 100 columns up, else 8: narrow screens keep the 15-wide Model column for Codex names.
     let session_w: usize = if area.width >= 100 { 11 } else { 8 };
-    // Below 100 columns the Peak column is 7 wide and its header reads `Peak`: the Provider column takes the room.
-    let peak_w: usize = if area.width >= 100 { 11 } else { 7 };
-    // The Branch column shows from 120 columns up. Its 20 columns and gap come out of the tools column.
-    let wide = area.width as usize >= BRANCH_MIN_WIDTH;
-    let branch_w = if wide { 20 } else { 0 };
-    // The Card column shows from 140 columns up.
-    let card_on = area.width as usize >= CARD_MIN_WIDTH;
-    let card_w = if card_on { 12 } else { 0 };
-    // The Ctx column (statusline context percent) shows with Branch.
-    let ctx_w = if wide { 4 } else { 0 };
-    // Nine columns always (Session, Model, Provider, Turns, Tools, Errors, Peak, Health, Top tools), plus Branch and
-    // Ctx when wide and Card. The body is already one column narrower (right margin).
-    let cols = 9 + 2 * usize::from(wide) + usize::from(card_on);
-    let gaps = cols - 1;
-    let free = |gap: usize| {
-        (body.width as usize)
-            .saturating_sub(23 + 15 + peak_w + PROVIDER_W + session_w + branch_w + card_w + ctx_w + gaps * gap)
-    };
-    // Two spaces between columns where the Top tools column still fits its first entry; one space otherwise.
-    let gap = if free(2) >= TOP_TOOLS_FIRST_W { 2 } else { 1 };
-    let tools_w = free(gap).max(8);
-    // Numeric columns align right: Turns, Tools, Errors, Peak prompt. The base indexes are the Standard layout; the
-    // Branch and Card columns each move them one step right, and Provider moves Turns onward one more.
-    let shift = usize::from(wide) + usize::from(card_on);
-    let mut right_vec: Vec<usize> = [3, 4, 5, 6].iter().map(|i| i + shift).collect();
-    if wide {
-        right_vec.push(7 + shift);
-    }
-    let right: &[usize] = &right_vec;
+    let peak_label: &'static str = if area.width >= 100 { "Peak prompt" } else { "Peak" };
     let ids = crate::cardlink::known_ids(app);
-    // Rows, depths and descendant counts are built once per frame: no walk of the list per row.
     let tree = crate::claude::tree(&app.visible_sessions());
-    let rows = tree
+    // Every cell as text, before any cut. A column is as wide as its longest value, so a number is never cut.
+    let raw: Vec<Vec<String>> = tree
         .rows
         .iter()
         .enumerate()
         .map(|(i, &(s, child))| {
             // `├` while a later child of the same parent follows in this subtree, `└` on the last one.
             let last = !tree.rows[i + 1..].iter().take_while(|n| n.1).any(|n| n.0.parent_id == s.parent_id);
+            let mut v = vec![String::new(); SCOLS.len()];
+            v[SCol::Session as usize] = session_cell(s, child.then_some(last), tree.depth[i], &tree.counts, session_w);
+            v[SCol::Branch as usize] = s.branch.clone().unwrap_or_else(|| "-".to_string());
+            v[SCol::Card as usize] = crate::cardlink::card_of(s, &ids).unwrap_or_else(|| "-".to_string());
+            v[SCol::Model as usize] = short_claude(s.model.as_deref()).to_string();
+            v[SCol::Provider as usize] = s.provider.clone().unwrap_or_else(|| "no data".to_string());
+            v[SCol::Turns as usize] = s.turns.to_string();
+            v[SCol::Tools as usize] = s.tool_calls.to_string();
+            v[SCol::Errors as usize] = s.tool_errors.to_string();
+            v[SCol::Peak as usize] = count(Some(s.peak_prompt_tokens));
+            v[SCol::Ctx as usize] = s.context_pct.map_or("-".to_string(), |p| format!("{p:.0}%"));
+            v[SCol::Health as usize] = health_cell(s.health).to_string();
+            v
+        })
+        .collect();
+    // The width a column takes when nothing is cut: its header or its longest value, text columns capped.
+    let natural = |c: SCol| -> usize {
+        match c {
+            SCol::Session => session_w,
+            SCol::Top => TOP_TOOLS_MIN,
+            _ => {
+                let longest = raw.iter().map(|r| r[c as usize].chars().count()).max().unwrap_or(0);
+                let cap = match c {
+                    SCol::Branch => 20,
+                    SCol::Card => 12,
+                    SCol::Model => 15,
+                    _ => usize::MAX,
+                };
+                sessions_header(c, peak_label).chars().count().max(longest).min(cap)
+            }
+        }
+    };
+    let wanted = |c: SCol| match c {
+        SCol::Branch => area.width as usize >= BRANCH_MIN_WIDTH,
+        SCol::Card => area.width as usize >= CARD_MIN_WIDTH,
+        SCol::Ctx => area.width as usize >= BRANCH_MIN_WIDTH,
+        _ => true,
+    };
+    let mut keep: Vec<SCol> = SCOLS.into_iter().filter(|c| wanted(*c)).collect();
+    let total = |keep: &[SCol]| keep.iter().map(|c| natural(*c)).sum::<usize>() + keep.len().saturating_sub(1);
+    // Too narrow: drop whole columns in SESSION_DROP order. No cell of a kept column is cut for a number.
+    while total(&keep) > avail {
+        let Some(d) = SESSION_DROP.into_iter().find(|d| keep.contains(d)) else { break };
+        keep.retain(|k| *k != d);
+    }
+    // Top tools takes the room the other columns leave. Its entries are whole, so the room is its width.
+    let fixed: usize = keep.iter().filter(|c| **c != SCol::Top).map(|c| natural(*c)).sum();
+    let tools_w = avail.saturating_sub(fixed + keep.len().saturating_sub(1));
+    let right: Vec<usize> = keep
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| matches!(c, SCol::Turns | SCol::Tools | SCol::Errors | SCol::Peak | SCol::Ctx))
+        .map(|(i, _)| i)
+        .collect();
+    let ctx_at = keep.iter().position(|c| *c == SCol::Ctx);
+    let health_at = keep.iter().position(|c| *c == SCol::Health);
+    let ids_rows = tree.rows.iter().enumerate();
+    let rows = ids_rows
+        .map(|(i, &(s, _))| {
             let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
             let shown = top_tools(&tools, tools_w);
-            let mut cells: Vec<String> =
-                vec![session_cell(s, child.then_some(last), tree.depth[i], &tree.counts, session_w)];
-            if wide {
-                cells.push(clip(s.branch.as_deref().unwrap_or("-"), 20));
-            }
-            if card_on {
-                cells.push(crate::cardlink::card_of(s, &ids).map_or("-".to_string(), |c| clip(&c, card_w)));
-            }
-            cells.extend([
-                clip(short_claude(s.model.as_deref()), 15),
-                clip(s.provider.as_deref().unwrap_or("no data"), PROVIDER_W),
-                s.turns.to_string(),
-                s.tool_calls.to_string(),
-                s.tool_errors.to_string(),
-                count(Some(s.peak_prompt_tokens)),
-            ]);
-            // An old context value keeps its place and turns amber (red past DATA_RED_SECS), like an old limit snapshot.
-            let old_ctx = match ctx_age(s, app) {
-                Some(a) if wide && s.context_pct.is_some() => Some((cells.len(), data_age(a, t).1)),
-                _ => None,
-            };
-            if wide {
-                cells.push(s.context_pct.map_or("-".to_string(), |p| format!("{p:.0}%")));
-            }
             // A Hermes row with tool calls but no names it can read says so; `-` is for a row with no calls.
             let top = if shown.is_empty() && matches!(s.source, crate::claude::Source::Hermes) && s.tool_calls > 0 {
                 "no data".to_string()
             } else {
                 shown
             };
+            let cells: Vec<String> = keep
+                .iter()
+                .map(|c| match c {
+                    SCol::Top => clip(&top, tools_w),
+                    _ => clip(&raw[i][*c as usize], natural(*c)),
+                })
+                .collect();
+            let mut styled = Vec::new();
+            // An old context value keeps its place and turns amber (red past DATA_RED_SECS), like an old limit snapshot.
+            if let Some(j) = ctx_at {
+                if let Some(a) = ctx_age(s, app).filter(|_| s.context_pct.is_some()) {
+                    styled.push((j, data_age(a, t).1));
+                }
+            }
             // The Health cell of a limit stop takes the theme warning state. The text carries the state too.
-            let health_at = cells.len();
-            let health = match s.health {
-                Some("limit_stopped" | "blocked") => Some((health_at, t.state(State::Amber))),
-                _ => None,
-            };
-            cells.extend([health_cell(s.health).to_string(), clip(&top, tools_w)]);
-            let row = row_right_with(cells, right, old_ctx.into_iter().chain(health).collect());
+            if let (Some(j), Some("limit_stopped" | "blocked")) = (health_at, s.health) {
+                styled.push((j, t.state(State::Amber)));
+            }
+            let row = row_right_with(cells, &right, styled);
             // A looping session is the one to stop or nudge: the whole row takes the error colour.
             // A waiting session needs a human: amber.
             match s.health {
@@ -1915,37 +2068,16 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             }
         })
         .collect();
-    let mut widths = vec![Constraint::Length(session_w as u16)];
-    let mut names = vec!["Session"];
-    if wide {
-        widths.push(Constraint::Length(20));
-        names.push("Branch");
-    }
-    if card_on {
-        widths.push(Constraint::Length(card_w as u16));
-        names.push("Card");
-    }
-    widths.extend([
-        Constraint::Length(15),
-        Constraint::Length(PROVIDER_W as u16),
-        Constraint::Length(5),
-        Constraint::Length(5),
-        Constraint::Length(6),
-        Constraint::Length(peak_w as u16),
-    ]);
-    let peak = if peak_w == 11 { "Peak prompt" } else { "Peak" };
-    names.extend(["Model", "Provider", "Turns", "Tools", "Errors", peak]);
-    if wide {
-        widths.push(Constraint::Length(4));
-        names.push("Ctx");
-    }
-    widths.extend([Constraint::Length(7), Constraint::Min(8)]);
-    names.extend(["Health", "Top tools"]);
-    table_right_gap(f, body, &names, rows, widths, Some(app.selected()), t, right, gap);
+    let names: Vec<&str> = keep.iter().map(|c| sessions_header(*c, peak_label)).collect();
+    let widths: Vec<Constraint> = keep
+        .iter()
+        .map(|c| match c {
+            SCol::Top => Constraint::Fill(1),
+            _ => Constraint::Length(natural(*c) as u16),
+        })
+        .collect();
+    table_right_gap(f, body, &names, rows, widths, Some(app.selected()), t, &right, 1);
 }
-
-/// Top tools needs this many columns for its first entry (`apply_patch 40`) and the ` +N` after it (N under 10).
-const TOP_TOOLS_FIRST_W: usize = 17;
 
 /// Seconds after which a context percent is old: the screen marks it.
 pub const CTX_OLD_SECS: i64 = 10 * 60;
@@ -4164,8 +4296,19 @@ mod render_tests {
         assert!(wide.iter().any(|r| r.contains("4e1c9a2")), "detached sha missing");
     }
 
-    /// Top tools: at 120 columns the first tool is whole (demo Codex row: `apply_patch 40`). At 80 it does not fit the
-    /// 9 free columns, so the name is cut and its count kept, with no stray `…` after it. The last screen column is
+    /// Health is the state column: at 60 columns it stays and Provider goes first (order: SESSION_DROP).
+    #[test]
+    fn sessions_health_is_shown_at_60_columns() {
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, 60, 34, false);
+        let head = rows.iter().find(|r| r.contains("Turns")).expect("sessions header");
+        assert!(head.contains("Health"), "60 columns: Health header missing: {head:?}");
+        assert!(!head.contains("Provider"), "60 columns: Provider should go before Health: {head:?}");
+        let row = rows.iter().find(|r| r.contains("7f3a9c21")).expect("demo row");
+        assert!(row.contains("alive") && row.contains("148.2 k"), "60 columns: {row:?}");
+    }
+
+    /// Top tools: at 120 columns the first tool is whole (demo Codex row: `apply_patch 40`). At 80 the column has 10
+    /// cells: the name is cut with `…` and its count kept, with no stray `…` after it. The last screen column is
     /// blank on every row at both widths.
     #[test]
     fn sessions_top_tools_keep_the_first_name_whole_and_leave_a_right_margin() {
@@ -4175,7 +4318,7 @@ mod render_tests {
             if cols == 120 {
                 assert!(row.contains("apply_patch 40"), "120 columns: first tool cut or missing: {row:?}");
             } else {
-                assert!(row.trim_end().ends_with("apply… 40"), "80 columns: cut shape wrong: {row:?}");
+                assert!(row.trim_end().ends_with("apply_pat… 40"), "80 columns: cut shape wrong: {row:?}");
             }
             for r in &rows {
                 assert!(r.ends_with(' '), "{cols} columns: last column not blank: {r:?}");
@@ -4185,7 +4328,7 @@ mod render_tests {
 
     /// More tools than fit: the cell ends in ` +N`, N is whole and counts the tools not shown, and the shown entries
     /// are the first ones in order (demo row 4d91b6e7 has six tools, most used first). The last column is blank.
-    /// At 80 columns the Top tools cell has 9 columns: `Bash 49 +5` needs 10, so the first entry shows alone.
+    /// At 80 columns the Top tools cell has 10 columns: `Bash 49 +5` fits whole.
     #[test]
     fn sessions_top_tools_mark_more_tools_with_plus_n() {
         let order = ["Bash 49", "Edit 39", "Glob 31", "Grep 23", "Read 15", "TodoWrite 7"];
@@ -4197,7 +4340,7 @@ mod render_tests {
         assert!(row.ends_with(' '), "120 columns: last column not blank: {row:?}");
         let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, 80, 24, false);
         let row = rows.iter().find(|r| r.contains("4d91b6e7")).expect("demo row with six tools");
-        assert!(row.trim_end().ends_with("Bash 49"), "80 columns: first entry not shown alone: {row:?}");
+        assert!(row.trim_end().ends_with("Bash 49 +5"), "80 columns: whole first entry and count not shown: {row:?}");
         assert!(row.ends_with(' '), "80 columns: last column not blank: {row:?}");
     }
 

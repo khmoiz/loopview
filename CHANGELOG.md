@@ -16,6 +16,7 @@ One line per change. Issue and PR numbers are in brackets.
 - Fixed: the footer lists only the keys that work on the current page (Sessions `f`, and `s` or `f` on Health, Fails, Tokens, CVs and the Sessions detail view, are gone). `? keys` and `q quit` stay on the footer at 60, 80 and 120 columns. Issues #296, #301, #305.
 - Fixed: Esc goes back from a card or page that a jump opened (Fails, Enter on a finding), so it no longer quits the app. Esc still quits after a Tab or a page key. Issue #294.
 - Fixed: `--demo` never reads your `actions.toml` (no actions or alerts), and its privacy test covers every source with markers. Issue #313.
+- Fixed: Cards gives the card title the width its First pass column does not need. The Sessions, Cards and Fails tables fill their last column to the edge. Issue #302.
 - Fixed: the footer shows `Esc/Bksp back` on a page that a jump opened at 80 columns (`f filter` drops first), and Esc follows the jump history of Backspace, so a nested jump's second Esc returns to the first page. Issue #324.
 
 ## v0.14.0
