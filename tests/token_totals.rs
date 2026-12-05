@@ -122,13 +122,24 @@ fn subagent_total_includes_every_response() {
     assert_eq!(input_sum(s), s.tokens_in);
 }
 
-/// A response recorded at a compaction, with no running total after it, is not in Codex's total. The total wins.
+/// A response at a compaction (the record before `compacted`) is in no running total. It adds on top of the total,
+/// in the middle of a file.
 #[test]
-fn response_at_a_compaction_is_outside_the_running_total() {
+fn response_at_a_compaction_adds_on_top_in_the_middle() {
     let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_compaction_response")));
     let s = session(&i.sessions, "cr-0001");
-    // Responses sum to 850 (800 input, 50 output). The running total is 300 input and 30 output.
-    assert_eq!((s.tokens_in, s.tokens_out), (300, 30));
+    // Running total 300 input and 30 output; the compaction response is 500 input and 20 output.
+    assert_eq!((s.tokens_in, s.tokens_out), (300 + 500, 30 + 20));
+    assert_eq!(input_sum(s), s.tokens_in);
+}
+
+/// The same rule at the end of a file: the compaction response adds on top once, not twice.
+#[test]
+fn response_at_a_compaction_adds_on_top_at_the_end() {
+    let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_compaction_end")));
+    let s = session(&i.sessions, "ce-0001");
+    // Running total 100 input and 10 output; the compaction response is 500 input and 20 output.
+    assert_eq!((s.tokens_in, s.tokens_out), (100 + 500, 10 + 20));
     assert_eq!(input_sum(s), s.tokens_in);
 }
 
@@ -140,4 +151,26 @@ fn response_after_the_last_total_adds_on_top() {
     // Total 100 input and 10 output, then a response of 50 input and 5 output with no total after it.
     assert_eq!((s.tokens_in, s.tokens_out), (150, 15));
     assert_eq!(input_sum(s), s.tokens_in);
+}
+
+/// The `codex parse` line names the sessions with a compaction call, counted from the files. None at 0.
+#[test]
+fn parse_line_names_the_compaction_sessions() {
+    use loopview::usage_check::{parity_lines, Parity};
+    let count = |dir: &str| {
+        let i = codex::read_dir(Path::new(&format!("{ROOT}/{dir}")));
+        i.sessions.iter().filter(|s| s.compaction_calls > 0).count() as u64
+    };
+    let (mid, end, live) =
+        (count("codex_compaction_response"), count("codex_compaction_end"), count("codex_live_tail"));
+    assert_eq!((mid, end, live), (1, 1, 0));
+    let p = Parity { compared: 2, within: 0, compaction: mid + end, ..Default::default() };
+    let line = parity_lines(&p).remove(0);
+    println!("{line}");
+    assert_eq!(
+        line,
+        "codex parse: 0/2 sessions within 1% of Codex tokens_used (0.0%), 2 sessions add a compaction call that tokens_used leaves out, same source, not independent"
+    );
+    let p = Parity { compared: 2, within: 2, ..Default::default() };
+    assert!(!parity_lines(&p)[0].contains("compaction"));
 }
