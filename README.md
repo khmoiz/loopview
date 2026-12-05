@@ -27,7 +27,7 @@ loopview --demo
 
 `--demo` needs no data files. It writes three small JSON files to a new folder in your temp directory, opens them, and deletes the folder at exit. Press `?` for the keys and `q` to quit.
 
-In a terminal, `loopview --help` and `loopview --version` print the banner above their text. The dashboard shows the banner for one second when it opens. Any key ends it. Setting `NO_COLOR` to a non-empty value gives the plain banner.
+In a terminal, `loopview --help` and `loopview --version` print the banner above their text. The dashboard shows the banner for one second when it opens. Any key ends it. Setting `NO_COLOR` to a non-empty value suppresses the banner and splash.
 
 To run from a clone instead:
 
@@ -47,9 +47,9 @@ cargo run --release -- --demo
 
 Colour: loopview uses 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour entry otherwise. Set `NO_COLOR` to a non-empty value to turn off colour. Every state also has a symbol and a word, so nothing is lost.
 
-Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` and subagent files `DIR/*/<session>/subagents/*.jsonl` (default `~/.claude/projects`). Alone, it reads no metrics file. The `S` key opens the Sessions page: model, turns, tool calls, tool errors, peak prompt tokens, health and top tools per session. Enter lists the requests of a session. It shows tool names only, never prompt or tool text. Health is `alive` or `stalled` when an agent process runs in the session's folder, and `gone` when none does. With `--file`, the metrics file wins on a conflict. `--check` prints the count of malformed lines for each source, and exits 1 with one `looping` line when a session loops.
+Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` and subagent files `DIR/*/<session>/subagents/*.jsonl` (default `~/.claude/projects`). Alone, it reads no metrics file. The `S` key opens the Sessions page: model, turns, tool calls, tool errors, peak prompt tokens, health and top tools per session. Enter lists the requests of a session. It shows tool names only, never prompt or tool text. Health uses agent processes and readable working folders, with the fallback described under [Limits](#limits). With `--file`, exporter peak-token values take precedence over transcript peaks. `--check` prints the count of malformed lines for each source, and exits 1 with one `looping` line when a session loops.
 
-Codex CLI transcripts: `loopview --codex [DIR]` reads `DIR/**/*.jsonl` (default `~/.codex/sessions`) the same way. Prompt tokens are `input_tokens`, which already holds cached input. Give both flags to read both sources. A process named `codex` counts as an agent for session health.
+Codex CLI transcripts: `loopview --codex [DIR]` reads JSONL files under `DIR` (default `~/.codex/sessions`), through at most four subdirectory levels. It skips symlinks. Prompt tokens are `input_tokens`, which already holds cached input. Give both flags to read both sources. A process named `codex` counts as an agent for session health.
 
 Subagent sessions show under the session that started them. The parent row shows `+N`, where N counts all its descendants (children, grandchildren, and so on). Each child row starts with `├` or `└`. Each level below the first indents 2 columns more. `--plain` adds `children N` (all descendants, the same count as `+N`) to a parent line and `parent <id>` to a child line. `--json` gives each child its `parent_id`. Each session keeps its own usage and health. A request id in both a parent and a child file counts once, with the parent. Symlinked `subagents` folders and files are skipped.
 
@@ -68,9 +68,9 @@ Agent sessions as JSON: add a session source to `--json`. The output gains `sche
 loopview --json --claude-code --codex --session 3f9a
 ```
 
-Session changes as a stream: `loopview --watch --json --claude-code --codex` stays open and prints one JSON line for each change, and nothing when nothing changes. Events: `session_started`, `health_changed`, `session_gone`. Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. Shape: `docs/schema/events.schema.json`. Pipe it into your script (`loopview --watch --json --codex | your-script`). A closed pipe ends the watch with exit 0.
+Session changes as a stream: `loopview --watch --json --claude-code --codex` stays open after an initial baseline read. It emits session presence, health and reached-limit changes, not token, model or context-only changes. Events: `session_started`, `health_changed`, `session_gone`, `looping`, `rate_limit_reached`. Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. Shape: `docs/schema/events.schema.json`. Pipe it into your script (`loopview --watch --json --codex | your-script`). A closed pipe ends the watch with exit 0 on the next event write.
 
-Agents as tools: `loopview --mcp --claude-code [DIR]` (or `--codex`, or `--demo`) runs a stdio MCP server with four read-only tools. `list_sessions` (optional `source`, `limit` 1 to 200, default 20) and `get_session` (`id` prefix, at most 5 sessions with requests) return the `--json` session schema. `recent_errors` (`hours`, default 2, and `limit`) returns sessions in the `--json` schema. `health` returns its own shape: counts per health state (key `none` = no health value), and the ids of looping and stalled sessions. The three session tools also return `total` (all matches) and `returned`. Requests carry token counts and tool names, never prompt or output text. Input lines over 1 MiB get an error reply. The server reads the transcripts again on every call, so each call costs one read of the transcript dirs. The flag is `--mcp`, not a `loopview mcp` subcommand, to keep the CLI flags-only.
+Agents as tools: `loopview --mcp --claude-code [DIR]` (or `--codex`, or `--demo`) runs a stdio MCP server with four read-only tools. `list_sessions` (optional `source`, `limit` 1 to 200, default 20) and `get_session` (`id` prefix, at most 5 sessions with requests) return the `--json` session schema. `recent_errors` (`hours`, default 2, and `limit`) returns sessions in the `--json` schema. `health` returns its own shape: counts per health state (key `none` = no health value), and the ids of looping and stalled sessions. The three session tools also return `total` (all matches) and `returned`. Requests carry token counts and tool names, never prompt or output text. Input lines over 1 MiB get an error reply. Each tool call rescans source directories and reads changed transcript data through retained caches. The flag is `--mcp`, not a `loopview mcp` subcommand, to keep the CLI flags-only.
 
 ```sh
 claude mcp add loopview -- loopview --mcp --claude-code
@@ -96,7 +96,7 @@ args = ["--mcp", "--codex"]
 | `sessions[].peak_prompt_tokens` | integer | Largest prompt of one model call. Output does not count. |
 | `sessions[].health` | `looping`, `waiting`, `alive`, `stalled`, `gone`, `no data` or null | From the live agent processes and the hook sink. `looping` wins: one tool failed 3 times or more in a row at the end of a session with a record in the last 2 hours. `waiting` comes next: see [Agent hooks](#agent-hooks-opt-in). |
 | `sessions[].top_tools` | array of `{name, calls}` | Up to 5 tools, most used first. |
-| `sessions[].parent_id`, `repo`, `branch` | string or null | Null until subagent, repo and branch support land. |
+| `sessions[].parent_id`, `repo`, `branch` | string or null | Parent session id, repository name and branch. Null when unavailable. |
 | `sessions[].card` | string or null | Card id the session works on. Rule: the first known card id (Flow or metrics cards) that is a whole token in the worktree folder name, else in the branch. Examples: `t143`, `t-143`, `feat/x-t143`. A number that is no loaded card id never matches. Null when none matches. |
 | `sessions[].context_percent` | number or null | Context fill in percent from the newest `--statusline` snapshot of the session. Null without one. |
 | `sessions[].context_time` | integer or null | Epoch seconds of that snapshot. The newest snapshot by time wins. Null without one. |
@@ -114,7 +114,7 @@ Events file: `LOOPVIEW_EVENTS` (a full file path), else `$XDG_STATE_HOME/loopvie
 What loopview does with the lines (only the newest line at or after the session's last transcript record counts):
 
 - `PermissionRequest`, or `Notification` with `notification_type` `permission_prompt`: an `alive` or `stalled` session is `waiting` (amber row). `looping` still wins. Other notification types (such as `idle_prompt`) do not set `waiting`.
-- `SessionEnd`: the session is `gone`. `--watch` prints `session_gone` at once, not at the next age check. `Stop` fires after every turn, so loopview does not use it.
+- `SessionEnd`: a session with a health value becomes `gone`, unless it is `looping`. `--watch` emits the transition when it reads the hook event. `Stop` fires after every turn, so loopview does not use it.
 - `StopFailure`, `PostToolUseFailure`, `PreCompact`, `PostCompact`: a `Hooks:` line at the foot of the session's request list (Enter on the Sessions page).
 
 loopview never edits your agent config. Add the hooks yourself. Claude Code, in `~/.claude/settings.json`:
@@ -162,7 +162,7 @@ Add it yourself in `~/.claude/settings.json`:
 }
 ```
 
-To keep your own statusline script, put it in `LOOPVIEW_STATUSLINE_CMD`. loopview then runs it with `sh -c`, gives it the same stdin, and prints its output instead of its own line. After 2 s loopview stops it and prints its own line. `--statusline` must be the first argument:
+To keep your own statusline script, put it in `LOOPVIEW_STATUSLINE_CMD`. loopview then runs it with `sh -c`, gives it the same stdin, and prints its output instead of its own line. At the two-second deadline, loopview kills the child. It uses its own line unless stdout already completed, in which case it keeps that output. `--statusline` must be the first argument:
 
 ```json
 {
@@ -170,7 +170,7 @@ To keep your own statusline script, put it in `LOOPVIEW_STATUSLINE_CMD`. loopvie
 }
 ```
 
-CI runs on Linux for every change. Pull requests into `release/*` and tags `v*` also build on macOS and Windows.
+PR CI runs on Linux and checks Windows code with cross-target clippy. Manual runs, `release/*` builds and tags `v*` also build and test on macOS and Windows.
 
 ## What it is for
 
@@ -193,16 +193,16 @@ loopview answers these on one screen. It is read only by default: it starts, sto
 | Key | Page | Shows |
 |---|---|---|
 | `1` | Flow | One lane per card group, from queued to done. Running, stuck and owner-queue cards are marked on the lane and listed below with the reason and the next step. |
-| `2` | Health | Each health metric with its value, its threshold and its state, worst first. Time to complete per role. |
+| `2` | Health | Each health metric with its value, its threshold and its state, worst first. Time to complete for cards and profiles. |
 | `3` | Cards | Every card with its tries and first-pass result. The selected card shows its trail, models, tokens and cost. |
 | `4` | Roles | Workers and reviewers, and tokens per model. |
 | `5` | Fails | Rejection causes as a bar chart, fault counts, and the list of findings. |
-| `6` | Tokens | The most expensive cards, mean tokens per role and model, and tokens per try. |
+| `6` | Tokens | Top cards by tokens, mean tokens per role and model, and tokens per try. Transcript-only input shows session peaks. |
 | `7` | CVs | Specific to the project loopview was built for (see Limits). |
 | `8` | Apps | Specific to the project loopview was built for (see Limits). |
 | `9` | Models | One row per model that ran: runs, cache hit rate, estimated cost, and a flag when it was a fallback. |
-| `0` | Queue | The owner queue, the depth and age of each role queue, and every open card. |
-| `S` | Sessions | Shown with `--claude-code`, `--codex` or `--demo`. One row per transcript session: model, turns, tool calls, tool errors, peak prompt, health and top tools. Health is `looping` (one tool failed 3 times or more in a row at the end). A looping row is red, and `rep` marks its failed requests. Next is `waiting` (amber: a hook says it waits for you). Else health is `alive`, `stalled` (no record for 10 minutes or more), `gone`, `no data` (no process list, as on Windows) or `-` (no record in the last 2 hours). Enter opens its requests. |
+| `0` | Queue | The owner queue, role queue depth and age, and open cards that fit. A count reports hidden cards. |
+| `S` | Sessions | Shown when at least one session loads from `--claude-code`, `--codex` or `--demo`. One row per transcript session: model, turns, tool calls, tool errors, peak prompt, health and top tools. Health is `looping` (one tool failed 3 times or more in a row at the end). A looping row is red, and `rep` marks its failed requests. Next is `waiting` (amber: a hook says it waits for you). Else health is `alive`, `stalled` (no record for more than 10 minutes), `gone`, `no data` (no process list, as on Windows) or `-` (no record in the last 2 hours). Enter opens its requests. |
 
 <table>
 <tr>
@@ -211,7 +211,7 @@ loopview answers these on one screen. It is read only by default: it starts, sto
 </tr>
 <tr>
 <td width="50%"><a href="docs/screens/fails.png"><img src="docs/screens/fails.png" alt="Fails page: rejection causes as a bar chart, fault counts and findings"></a><br><b>Fails</b>: why reviews reject work</td>
-<td width="50%"><a href="docs/screens/tokens.png"><img src="docs/screens/tokens.png" alt="Tokens page: the most expensive cards, mean tokens per role and model, and tokens per try"></a><br><b>Tokens</b>: where the spend goes</td>
+<td width="50%"><a href="docs/screens/tokens.png"><img src="docs/screens/tokens.png" alt="Tokens page: top cards by tokens, mean tokens per role and model, and tokens per try"></a><br><b>Tokens</b>: where the spend goes</td>
 </tr>
 </table>
 
@@ -226,34 +226,41 @@ Click a screen for full size.
 
 ## Keys
 
+`--filter <text>` filters Cards and Flow by case-insensitive terms. A row matches any term. Other pages and JSON output ignore this filter.
+
 | Key | Action |
 |---|---|
 | `1` to `9`, `0` | Jump to a page |
 | `S` | Jump to Sessions (with transcript data) |
 | `Tab` / `Shift-Tab` | Next or previous page |
 | `Up` / `Down`, `j` / `k` | Move the selection |
-| `Enter` | Open the selected row |
-| `Backspace` | Clear the filter, else go back |
+| `Enter` | Open a selected card, actor, job or session row |
+| `Backspace` | Clear the text filter, else return to the previous view |
 | `g` (Flow) | Show one lane, then the next, then all |
 | `d` (Flow) | Show or hide the done list |
 | `s` (Cards) | Sort by worst state or by card id |
-| `s` (Sessions) | Sort by newest, peak prompt, errors or turns |
+| `s` (Sessions list) | Sort by newest, peak prompt, errors or turns. Children stay under parents |
 | `f` (Cards) | Cycle the filter: all, red, amber, green, open, then each worker and reviewer by name |
-| `r` | Reload the files |
+| `r` | Reload metrics, Flow and queue files |
 | `?` | Show the keys |
-| `q` or `Esc` | Quit |
-| `Ctrl-C` | Quit from any page |
+| `q` or `Esc` | Quit. Esc first closes help or clears the text filter. During action confirmation, Esc always cancels. `q` cancels ordinary confirmation but enters text during typed confirmation |
+| `Ctrl-C` | Quit. During action confirmation, the first press cancels confirmation |
 
 ## How it works
+
+The TUI takes a startup snapshot of transcripts, request lists, session health, hook marks, statusline context, rate limits and git fields.
+Timed refresh and `r` reload only metrics, Flow and queue files. They preserve loaded sessions and rate-limit snapshots.
+Restart the TUI for fresh session data. Use `--watch` for supported state transitions, or `--mcp` for repeated source reads.
+Context age uses the metrics generation time when available, otherwise the screen clock.
 
 [![Architecture: the loop writes three JSON files. loopview reads them and draws the pages. The orchestrator reads the JSON back](docs/architecture.png)](docs/architecture.png)
 
 Click the diagram for full size.
 
-The loop writes JSON files and loopview reads them. That is the whole interface, so the viewer cannot break what it watches.
+The exporter interface consists of JSON files. loopview reads these files without changing them.
 
-- **`data.rs`** parses the three files into plain structs. Every field is optional. A missing section becomes an empty page with one line that says what is missing, not a crash.
-- **`app.rs`** holds the state: the page, the selection, the filter. It checks the files every 2 seconds and reloads when one changes. If a reload fails, it keeps the last good read and says so on screen.
+- **`data.rs`** parses the three files into plain structs. Metrics requires `health.overall`. Optional missing sections produce empty views with a fix line.
+- **`app.rs`** holds the state: the page, the selection, the filter. It checks metrics, Flow and queue files every 2 seconds and reloads changed files. Failed metrics reads retain data and log the error. Failed Flow reads retain data with a screen warning. Failed queue reads clear stale data.
 - **`ui.rs`** draws the pages with [ratatui](https://ratatui.rs). The Flow layout is computed from the terminal width, so it works from 80 columns up.
 - **`claude.rs`** and **`codex.rs`** read the transcripts for `--claude-code` and `--codex` into one session model.
 - **`procs.rs`** reads the process list and gives each session its health.
@@ -264,10 +271,10 @@ The loop writes JSON files and loopview reads them. That is the whole interface,
 
 Design choices:
 
-- **Read only by default, no network.** Without an actions config, the viewer changes nothing in the loop. Its own writes are an error log next to the flow file, and one log line for each action run.
+- **Read only by default, no network.** Without an actions config, the viewer changes nothing in the loop. Reload errors go to `runs/loop/flow/loopview.log`, including with custom `--flow`. Demo writes temporary files. Watch creates the events directory. Explicit hook and statusline modes append events. Configured actions run user commands and attempt to log each run.
 - **Files, not a socket.** The loop already kept its state on disk. Reading files lets the viewer work on a finished run as well as a live one, and the tests need no server.
 - **Colour never carries meaning alone.** Each state is a symbol, a word and a colour: `● green`, `▲ amber`, `✕ red`. Missing data is `· unknown` in dim text, never a warning.
-- **Six dependencies, pinned.** ratatui, crossterm, clap, serde_json, toml, notify. notify gives `--watch` the file events of the operating system (FSEvents, inotify, ReadDirectoryChangesW), so loopview does not read files again on a timer.
+- **Pinned dependencies.** See `Cargo.toml`. notify gives `--watch` operating system file events (FSEvents, inotify, ReadDirectoryChangesW). Watch also schedules session-age checks. The TUI separately polls exporter files.
 
 ## Use it on your own loop
 
@@ -328,12 +335,12 @@ Each action table takes these keys:
 - `command`: required. A list of strings, run with no shell. Placeholders: `{card}`, `{code}`, `{board}`. Any other brace is refused.
 - `cost`: text shown before the run.
 - `confirm`: `"type the card code"`, or left out. `stop` always needs the card code typed.
-- `timeout_s`: from 1 to 600. The command is killed at the timeout.
+- `timeout_s`: from 1 to 600. The direct child is killed at the timeout. Descendants can survive.
 - `states`: the flow states where the action shows.
 
-Before a run, loopview shows the exact argv and the cost. Enter runs the action. Any other key cancels. If the action needs a typed card code, the code must match before Enter runs.
+Before a run, loopview shows the exact argv and the cost. For ordinary confirmation, Enter runs the action and any other key cancels. Typed confirmation accepts characters and Backspace. Enter runs only when the code matches. Other keys cancel.
 
-The command gets no input, and its output is not shown. Each run adds one line to the actions log (path order below): the time, the card, the action, the argv and the result. The log never holds command output.
+The command gets no input, and its output is not shown. Each run attempts to append one line to the actions log (path order below). Log-write failures are ignored. Fields: the time, the card, the action, the argv and the result. The log never holds command output.
 
 Log path order: `LOOPVIEW_ACTIONS_LOG` (a full file path), else `$XDG_STATE_HOME/loopview/actions.log` when `XDG_STATE_HOME` is set and absolute, else `~/.local/state/loopview/actions.log`.
 
@@ -350,11 +357,15 @@ A config that does not parse turns all actions off, and the screen shows the rea
 
 ## Check the files
 
-`loopview --check` reads the same three files, with the same flags, and prints one line per problem:
+`loopview --check` checks the three exporter files and an existing actions config. It prints findings, schema references and a summary:
 
 ```
 error metrics API-1 (total-tokens): total_tokens 111 is not tokens_in 100 + tokens_out 10 = 110
 ```
+
+With transcript sources, `--check` reports ingest counts, malformed-line counts and session health, including looping failures.
+Without `--file`, source-only checks return before exporter and actions-config checks, even with `--flow` or `--queue`.
+`--check` does not check statusline snapshots. Health checks read hook events, but skip statusline events.
 
 The stage and format rules are warnings, except `stage-known`:
 
@@ -380,22 +391,22 @@ Next, recount tokens from the Claude Code and Codex transcripts as a second sour
 
 It was built as the monitor for one system: my own agent loop.
 
-- The JSON format is that loop's export format. It has no version number. The schema is in [`docs/schema/`](docs/schema), and the demo files and `tests/fixtures/` are the reference.
+- Exporter JSON follows that loop's format. Flow has an optional `format`. JSON output, watch events and MCP session responses use `schema_version: 1`. The schema is in [`docs/schema/`](docs/schema), and the demo files and `tests/fixtures/` are the reference.
 - The CVs and Apps pages show resume and job-application data, because that is what the loop was building. On any other project they stay empty.
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.
-- Session health matches agent processes by working folder, on macOS and Linux. On Windows it shows `no data`.
-- `--watch` reacts to file changes. An agent that exits writes no file. Without the [agent hooks](#agent-hooks-opt-in), its `session_gone` event can come up to 10 minutes late, at the next age check.
-- `--watch` reads the process list at most once every 5 s. A process start or exit can show up to 5 s late. A new session id reads the list at once.
+- On macOS and Linux, session health matches readable agent working folders. If none is readable, any agent process marks all recent sessions alive or stalled. Without a process list, health defaults to `no data`. Looping and hooks can still affect health on Windows.
+- `--watch` reacts to file changes. An agent that exits writes no file. Without the [agent hooks](#agent-hooks-opt-in), process changes wait for a file event or scheduled age check.
+- `--watch` caches the process list for 5 seconds between triggered reads. This is no polling deadline. A new session id forces a fresh read.
 - A run of failing test commands while you write tests can show `looping`. It clears on the next success.
 
 What it does not do:
 
-- **It does not find your agents by itself.** It reads Claude Code and Codex transcripts only with `--claude-code` or `--codex`. If your loop does not write the three files, loopview shows nothing.
-- **It cannot act.** You can see that a card is stuck and what the next step is, but you retry or stop it in another terminal.
+- **It does not find your agents by itself.** It reads Claude Code and Codex transcripts only with `--claude-code` or `--codex`. Transcript sources work without exporter files. Without a transcript source, loopview requires a metrics file. Flow and queue files are optional.
+- **Actions are off by default.** User configuration can enable nudge, retry and stop commands with confirmation.
 - **No chat.** You cannot talk to an agent or the orchestrator from it.
 - **No process data beyond session health.** No CPU, memory, child processes or leftover MCP servers.
-- **No live context view.** Context fill comes from the exporter's fields, not from the agents' transcripts.
+- **Context sources differ.** Session context percent comes from Claude statusline snapshots. Model fill can use transcript peaks and exporter context-window fields.
 - **No price table.** Cost is the number your loop wrote into the file. loopview does not price tokens.
 - **No history.** It shows the latest export, not a trend over days.
 - **No alerts.** It tells you nothing while it is closed.
