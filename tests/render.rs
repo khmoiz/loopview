@@ -1853,8 +1853,9 @@ fn failures_chart_labels_are_whole_or_short_at_80_columns() {
     let mut app = flow_app();
     app.handle_key(key('5'));
     let rows = page(&app, 80, 24);
+    // Three causes have a value here (spec has none), so the bars are wide enough for `executor` whole.
     let r = &rows[row_with(&rows, &["exec", "orch", "unknown"])];
-    assert!(!r.contains("execut") && !r.contains("orches"), "{r}");
+    assert!(!r.contains('…') && !r.contains("orches"), "{r}");
 }
 
 #[test]
@@ -2440,12 +2441,41 @@ fn cut_detector_handles_units_times_dates_and_wraps() {
     assert!(!check(&["Open cards: 7 = owner 1 + in…"]).is_empty());
 }
 
-/// Fails at 40 columns: each cause bar has its own label (`exec`, `orch`, `spec`, `unk`).
+/// The Fails chart rows from the rendered buffer: the label row (the row above the Findings rule) and the row above it
+/// (the bars' bottom row), cut to the left half (the chart panel).
+fn fails_chart_rows(w: u16) -> (String, String) {
+    let rows = page(&demo_app(Page::Failures, false), w, 40);
+    let rule = rows.iter().position(|r| r.contains("Findings")).unwrap();
+    let half = |r: &String| -> String { r.chars().take(w as usize / 2).collect() };
+    (half(&rows[rule - 1]), half(&rows[rule - 2]))
+}
+
+/// Fails at 40 columns: the chart label row holds four distinct labels: `exec`, `orch`, `spec`, `unk`.
 #[test]
 fn fails_bar_labels_are_distinct_at_40_columns() {
-    let text = page_text(&demo_app(Page::Failures, false), 40, 40);
-    for label in ["exec", "orch", "spec", "unk"] {
-        assert!(text.contains(label), "no {label} label:\n{text}");
+    let (labels, _) = fails_chart_rows(40);
+    assert_eq!(labels.split_whitespace().collect::<Vec<_>>(), ["exec", "orch", "spec", "unk"], "{labels:?}");
+}
+
+/// Fails: each label starts in its bar's start column, and the zero cause (`unk`) shows `0`.
+#[test]
+fn fails_bar_labels_line_up_with_their_bars() {
+    for w in [40, 60, 80, 120] {
+        let (labels, bars) = fails_chart_rows(w);
+        let starts = |r: &str, word: bool| -> Vec<usize> {
+            let c: Vec<char> = r.chars().collect();
+            (0..c.len())
+                .filter(|&i| {
+                    let on = |ch: char| if word { ch.is_alphanumeric() } else { ch != ' ' };
+                    on(c[i]) && (i == 0 || !on(c[i - 1]))
+                })
+                .collect()
+        };
+        let (l, b) = (starts(&labels, true), starts(&bars, false));
+        assert_eq!(l.len(), 4, "{w}: {labels:?}");
+        assert_eq!(l, b, "{w} columns:\n{bars}\n{labels}");
+        let unk = l[3];
+        assert_eq!(bars.chars().nth(unk), Some('0'), "{w}: unk shows no 0:\n{bars}");
     }
 }
 

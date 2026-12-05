@@ -1511,8 +1511,10 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let [top, bottom] = Layout::vertical([Constraint::Percentage(45), Constraint::Min(0)]).areas(area);
     let [left, right] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(top);
     let causes_body = section(f, left, "Rejection causes", t);
+    // One bar for every cause with a value, zero included, so bars and labels share one index.
+    let causes: Vec<(&str, u64)> = app.metrics.causes.iter().filter_map(|(name, v)| v.map(|n| (*name, n))).collect();
     // Bars are as wide as the space allows (at most 12, the longest cause name), so a label fits its bar.
-    let cause_count = app.metrics.causes.len().max(1);
+    let cause_count = causes.len().max(1);
     let mut gap = 3;
     let mut bar_w = ((causes_body.width as usize + gap) / cause_count).saturating_sub(gap).clamp(1, 12);
     if bar_w < 4 {
@@ -1520,22 +1522,32 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         gap = 1;
         bar_w = ((causes_body.width as usize + gap) / cause_count).saturating_sub(gap).clamp(1, 12);
     }
-    let bars: Vec<Bar> = app
-        .metrics
-        .causes
-        .iter()
-        .filter_map(|(name, v)| v.map(|n| Bar::default().value(n).label(Line::from(cause_label(name, bar_w)))))
-        .collect();
-    if bars.is_empty() {
+    if causes.is_empty() {
         no_data(f, causes_body, "No data. Causes are not in the metrics file.", t);
     } else {
+        // The chart takes all rows but the last; the labels go on the last row, each at its bar's start column.
+        let [chart_a, label_a] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(causes_body);
+        let bars: Vec<Bar> = causes.iter().map(|(_, n)| Bar::default().value(*n)).collect();
         let chart = BarChart::default()
             .data(BarGroup::default().bars(&bars))
             .bar_width(bar_w as u16)
             .bar_gap(gap as u16)
             .bar_style(t.dim())
             .value_style(t.text());
-        f.render_widget(chart, causes_body);
+        f.render_widget(chart, chart_a);
+        let buf = f.buffer_mut();
+        for (i, (name, n)) in causes.iter().enumerate() {
+            let x = causes_body.x + (i * (bar_w + gap)) as u16;
+            if x >= causes_body.right() {
+                break;
+            }
+            let room = (causes_body.right() - x) as usize;
+            buf.set_string(x, label_a.y, clip(&cause_label(name, bar_w), room), t.text());
+            // ratatui draws no number on a zero bar: write `0` on the bar's bottom row, so zero is not read as missing.
+            if *n == 0 && chart_a.height > 0 {
+                buf.set_string(x, chart_a.bottom() - 1, "0", t.text());
+            }
+        }
     }
     let audit_body = section(f, right, "Faults and audit", t);
     let s = &app.metrics.system;
