@@ -97,6 +97,16 @@ fn disk_low_event_validates_with_null_session_and_a_named_source() {
 }
 
 #[test]
+fn a_hermes_watch_event_and_a_db_only_disk_low_validate() {
+    let e = one_diff_event(Source::Hermes);
+    assert_eq!(e["source"], json!("hermes"));
+    check(&schema(), &e).expect("hermes event validates");
+    let mut low = false;
+    let d = disk_step(&mut low, Some(1 << 30), 10 << 30, Source::Hermes, 7).expect("one event");
+    check(&schema(), &d).expect("db-only disk_low validates");
+}
+
+#[test]
 fn an_existing_event_with_null_source_does_not_validate() {
     let mut e = one_diff_event(Source::Codex);
     check(&schema(), &e).expect("normal event validates");

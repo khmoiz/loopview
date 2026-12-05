@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.14.0)
 
+- Fixed: the events schema allows source hermes (sent since #250). Issue #228, PR #282.
 - Added: `--watch --json` event `disk_low` when free space on the disk that holds the agent data falls below the threshold: `LOOPVIEW_DISK_LOW_GB` (GB, default 10). Read at most once a minute, on a watch read, with no timer; hook lines reach it through the sink folder. `session` is null and `source` names the watched source. Once per downward crossing, re-armed 1 GB above the threshold. Fields `free_bytes` and `threshold_bytes`. Windows gives no reading. Additive, schema_version stays 1. Issue #228.
 - Changed: the session detail title says `stopped: rate limit` or `stopped: usage limit`, and the Health cell of a limit stop takes the warning colour. A looping row stays red. The text is unchanged. Issue #275.
 - Fixed: a burn rate needs 15 minutes of snapshots (the run's first and newest snapshots at least 900 s apart). A shorter span gives `null`, so `burn_percent_per_hour` and the header rate change for short spans. The forecast end is capped at 100, and the back-test skips a window with no 15 minute run. Issue #231.
