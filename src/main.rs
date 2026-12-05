@@ -357,6 +357,7 @@ fn view(cli: &Cli) -> ExitCode {
         metrics.sessions = claude::demo_sessions(DEMO_SESSIONS);
         metrics.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
         metrics.rate_limits = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v, now)).unwrap_or_default();
+        ratelimit::set_shares(&mut metrics.sessions, &metrics.rate_limits);
     } else {
         metrics.rate_limits = ingest.as_ref().map(|i| i.rate_limits.clone()).unwrap_or_default();
         metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
@@ -508,6 +509,7 @@ fn join_statusline(cli: &Cli, sessions: &mut [loopview::claude::Session], rates:
     if cli.claude_code.is_some() {
         hooks::join_statusline(sessions, rates, &hooks::read_statusline(&hooks::events_path()));
     }
+    ratelimit::set_shares(sessions, rates);
 }
 
 /// `--watch --json`: watches the transcript dirs given by --claude-code and --codex, and the Hermes db given by --hermes.

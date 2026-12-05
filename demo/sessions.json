@@ -1,7 +1,7 @@
 {
   "rate_limits": {
     "claude": {"age_s": 30, "plan_type": null, "rate_limit_reached_type": null,
-      "primary": {"used_percent": 30.0, "window_minutes": 300, "resets_in_seconds": 7200},
+      "primary": {"used_percent": 30.0, "window_minutes": 300, "resets_in_seconds": 7200, "prior_used_percent": 20.0, "prior_age_s": 1830},
       "secondary": {"used_percent": 12.0, "window_minutes": 10080, "resets_in_seconds": 259200}},
     "codex": {"age_s": 1200, "plan_type": "plus", "rate_limit_reached_type": null,
       "primary": {"used_percent": 42.0, "window_minutes": 300, "resets_in_seconds": 10800},

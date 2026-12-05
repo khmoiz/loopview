@@ -684,6 +684,7 @@ mod tests {
             tool: None,
             observed_at: None,
             age_s: None,
+            prior: None,
         }
     }
 

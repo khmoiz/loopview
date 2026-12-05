@@ -65,6 +65,9 @@ pub struct Session {
     pub context_pct: Option<f64>,
     /// Epoch seconds of the snapshot that gave `context_pct`. None without one.
     pub context_time: Option<i64>,
+    /// Share of the window's tokens this session used: its tokens in the window span over all sessions of its tool.
+    /// None without a window, a total of 0, or a tool with no limit windows (Hermes). Set by `ratelimit::set_shares`.
+    pub window_share: Option<f64>,
     /// Card id from the newest hook line (`LOOPVIEW_CARD`). Not checked here: cardlink uses it only
     /// when a loaded card has that id. None without hooks.
     pub card_hint: Option<String>,
@@ -214,6 +217,7 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     .collect(),
                 context_pct: o.get("context_pct").and_then(Value::as_f64),
                 context_time: o.get("context_time").and_then(Value::as_i64),
+                window_share: None,
                 requests: requests
                     .iter()
                     .map(|r| Request {

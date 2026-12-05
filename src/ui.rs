@@ -188,8 +188,13 @@ fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
         }
         r
     };
-    let one = |source: &str, r: &crate::ratelimit::RateLimits, full: bool, with_age: bool| -> Vec<Span<'static>> {
-        let segs = crate::ratelimit::segments(&without_age(r), generated, full);
+    let one = |source: &str,
+               r: &crate::ratelimit::RateLimits,
+               full: bool,
+               with_age: bool,
+               rate: bool|
+     -> Vec<Span<'static>> {
+        let segs = crate::ratelimit::segments_with_rate(&without_age(r), generated, full, rate);
         let age = crate::ratelimit::age_label(rate_now - r.time).filter(|_| with_age);
         let mut out = Vec::new();
         for (i, (text, reached)) in segs.into_iter().enumerate() {
@@ -206,10 +211,12 @@ fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
         out
     };
     loop {
-        // Full (reset times, source age), short (source age), then short without the age: the age is the first thing
-        // dropped, so an old value still shows its age whenever the source fits.
-        for (full, with_age) in [(true, true), (false, true), (false, false)] {
-            let spans: Vec<Span<'static>> = sources.iter().flat_map(|(k, r)| one(k, r, full, with_age)).collect();
+        // Full with the burn rate, full (reset times, source age), short (source age), then short without the age: the
+        // rate goes first, then the age, so an old value still shows its age whenever the source fits.
+        for (full, with_age, rate) in
+            [(true, true, true), (true, true, false), (false, true, false), (false, false, false)]
+        {
+            let spans: Vec<Span<'static>> = sources.iter().flat_map(|(k, r)| one(k, r, full, with_age, rate)).collect();
             if !spans.is_empty() && Line::from(spans.clone()).width() <= room {
                 return spans;
             }
@@ -1651,7 +1658,12 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     // An old value gets its age, as an old limit snapshot does: `ctx 74% (12m ago)`.
     let age = ctx_age(s, app).and_then(crate::ratelimit::age_label).map(|a| format!(" {a}")).unwrap_or_default();
     let ctx = s.context_pct.map(|p| format!(" · ctx {p:.0}%{age}")).unwrap_or_default();
-    let title = format!("Session {} requests{ctx} (Bksp back)", s.id.chars().take(8).collect::<String>());
+    // The share of the window's tokens this session used. `no data` when it has no value.
+    let share = s.window_share.map_or("no data".to_string(), |p| format!("{:.0}%", p * 100.0));
+    let title = format!(
+        "Session {} requests · window share {share}{ctx} (Bksp back)",
+        s.id.chars().take(8).collect::<String>()
+    );
     let mut body = section(f, area, &title, t);
     // Hook marks (failures, compaction) take the last body line, newest first so a cut drops the oldest.
     if !s.marks.is_empty() && body.height > 2 {

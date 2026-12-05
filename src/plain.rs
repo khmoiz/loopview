@@ -158,6 +158,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
         "card": card,
         "context_percent": s.context_pct,
         "context_time": s.context_time,
+        "window_share": s.window_share,
         "requests": requests,
     })
 }
