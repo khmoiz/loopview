@@ -446,30 +446,33 @@ fn clip(s: &str, max: usize) -> String {
     }
 }
 
-/// The Top tools cell of a Sessions row, most used first: whole `name count` entries while they fit in `w` columns,
-/// with `…` after the last one shown. A later tool is dropped before an earlier one is cut. A name is cut (its
-/// count kept, no `…` after) only when the first tool alone, with its `…`, does not fit.
+/// The Top tools cell of a Sessions row, most used first: whole `name count` entries while they fit in `w` columns.
+/// When some do not fit, the cell ends in ` +N` (N = tools not shown), and a later tool is dropped before the mark
+/// is. If the first entry fits alone but not with its mark, it is shown alone. A name is cut (its count kept, `…`
+/// inside the name) only when the first entry alone does not fit.
 fn top_tools(tools: &[(&String, &u64)], w: usize) -> String {
     let Some(&(name, count)) = tools.first() else { return String::new() };
-    let entry = |n: &str, c: &u64| format!("{n} {c}");
-    let first = entry(name, count);
-    if first.chars().count() + usize::from(tools.len() > 1) > w {
-        let count = count.to_string();
-        let room = w.saturating_sub(count.len() + 1);
-        return if room == 0 { clip(&first, w) } else { format!("{} {count}", clip(name, room)) };
+    let all: Vec<String> = tools.iter().map(|(n, c)| format!("{n} {c}")).collect();
+    let whole = all.join(", ");
+    if whole.chars().count() <= w {
+        return whole;
     }
-    let mut shown = first;
-    for (i, (n, c)) in tools.iter().enumerate().skip(1) {
-        let e = entry(n, c);
-        let more = usize::from(i + 1 < tools.len());
-        if shown.chars().count() + 2 + e.chars().count() + more > w {
-            shown.push('…');
-            break;
+    for k in (1..all.len()).rev() {
+        let line = format!("{} +{}", all[..k].join(", "), all.len() - k);
+        if line.chars().count() <= w {
+            return line;
         }
-        shown += ", ";
-        shown += &e;
     }
-    shown
+    if all[0].chars().count() <= w {
+        return all[0].clone();
+    }
+    let count = count.to_string();
+    let room = w.saturating_sub(count.len() + 1);
+    if room == 0 {
+        clip(&all[0], w)
+    } else {
+        format!("{} {count}", clip(name, room))
+    }
 }
 
 /// Like `clip`, but a cut text ends after a whole word, so a reason never breaks mid-word. One long word is cut hard.
@@ -1829,8 +1832,8 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     table_right_gap(f, body, &names, rows, widths, Some(app.selected()), t, right, gap);
 }
 
-/// Top tools needs this many columns for its first entry (`apply_patch 40`) and the `…` after it.
-const TOP_TOOLS_FIRST_W: usize = 15;
+/// Top tools needs this many columns for its first entry (`apply_patch 40`) and the ` +N` after it (N under 10).
+const TOP_TOOLS_FIRST_W: usize = 17;
 
 /// Seconds after which a context percent is old: the screen marks it.
 pub const CTX_OLD_SECS: i64 = 10 * 60;
@@ -3934,6 +3937,24 @@ mod render_tests {
                 assert!(r.ends_with(' '), "{cols} columns: last column not blank: {r:?}");
             }
         }
+    }
+
+    /// More tools than fit: the cell ends in ` +N`, N is whole and counts the tools not shown, and the shown entries
+    /// are the first ones in order (demo row 4d91b6e7 has six tools, most used first). The last column is blank.
+    /// At 80 columns the Top tools cell has 9 columns: `Bash 49 +5` needs 10, so the first entry shows alone.
+    #[test]
+    fn sessions_top_tools_mark_more_tools_with_plus_n() {
+        let order = ["Bash 49", "Edit 39", "Glob 31", "Grep 23", "Read 15", "TodoWrite 7"];
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, 120, 34, false);
+        let row = rows.iter().find(|r| r.contains("4d91b6e7")).expect("demo row with six tools");
+        let hit = (1..order.len())
+            .find(|&n| row.trim_end().ends_with(&format!("{} +{n}", order[..order.len() - n].join(", "))));
+        assert!(hit.is_some(), "120 columns: no whole entries with a ` +N` mark: {row:?}");
+        assert!(row.ends_with(' '), "120 columns: last column not blank: {row:?}");
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, 80, 24, false);
+        let row = rows.iter().find(|r| r.contains("4d91b6e7")).expect("demo row with six tools");
+        assert!(row.trim_end().ends_with("Bash 49"), "80 columns: first entry not shown alone: {row:?}");
+        assert!(row.ends_with(' '), "80 columns: last column not blank: {row:?}");
     }
 
     #[test]
