@@ -333,7 +333,7 @@
             },
             "stale": {
               "type": "boolean",
-              "description": "True when resets_at is at or before the time of the view (the window has reset: used_percent is 0), or when observed_at is more than 15 minutes before it (used_percent is kept)."
+              "description": "Do not act on this percent as current. True when the window has reset (resets_at is at or before the time of the view: used_percent is 0), or when the value is older than 15 minutes (observed_at is more than 15 minutes before the time of the view: used_percent is kept; age = now - observed_at)."
             },
             "observed_at": {
               "type": [

@@ -5,6 +5,7 @@ One line per change. Issue and PR numbers are in brackets.
 ## Unreleased (v0.13.0)
 
 - Added: each rate-limit window has `provider`, `tool` and `window_kind` (`5h`, `weekly` or null) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Issue #217.
+- Added: each rate-limit window has `observed_at`, and `stale` is also true past 15 minutes, with the age shown in the header. Additive, schema_version stays 1. Issue #218, PR #244.
 
 ## v0.12.0
 

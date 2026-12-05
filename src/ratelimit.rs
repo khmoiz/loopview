@@ -23,6 +23,8 @@ pub struct Window {
     /// Epoch seconds of the source record that held the window (statusline snapshot time, Codex record time).
     /// None when the source has no time.
     pub observed_at: Option<i64>,
+    /// Seconds since `observed_at` when `at` marked the window stale by age (`stale` and not reset). None otherwise.
+    pub age_s: Option<i64>,
 }
 
 /// Past this age (seconds) a window's value is stale. Shortcut: a fixed 15 minutes, no rules config yet, upgrade
@@ -69,6 +71,7 @@ fn build(v: &Value, time: i64, observed: Option<i64>) -> Option<RateLimits> {
             provider: None,
             tool: None,
             observed_at: observed,
+            age_s: None,
         })
     };
     let (primary, secondary) = (window("primary"), window("secondary"));
@@ -99,10 +102,10 @@ impl RateLimits {
         let fix = |w: &Option<Window>| {
             w.as_ref().map(|w| {
                 if reset(w) {
-                    Window { used_percent: 0.0, stale: true, ..w.clone() }
+                    Window { used_percent: 0.0, stale: true, age_s: None, ..w.clone() }
                 } else {
-                    let old = w.observed_at.is_some_and(|o| now - o > MAX_AGE_S);
-                    Window { stale: old, ..w.clone() }
+                    let age_s = w.observed_at.map(|o| now - o).filter(|a| *a > MAX_AGE_S);
+                    Window { stale: age_s.is_some(), age_s, ..w.clone() }
                 }
             })
         };
@@ -161,15 +164,19 @@ pub fn label(minutes: Option<u64>, slot: &str) -> String {
     }
 }
 
-/// The header pieces, one per window, each with a flag for a reached limit. `full` adds the reset times. A stale
-/// window shows `0%` and no reset time. The reset clock uses the wall-clock offset of `generated` (the metrics time),
+/// The header pieces, one per window, each with a flag for a reached limit. `full` adds the reset times. A window
+/// that reset shows `0%` and no reset time. An old value shows its age, e.g. `5h 42% (18m ago)`. The reset clock uses the wall-clock offset of `generated` (the metrics time),
 /// so no process starts.
 pub fn segments(r: &RateLimits, generated: &str, full: bool) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for (slot, w) in [("primary", &r.primary), ("secondary", &r.secondary)] {
         let Some(w) = w else { continue };
         let mut text = format!("{} {:.0}%", label(w.window_minutes, slot), w.used_percent);
-        if full && !w.stale {
+        if let Some(age) = w.age_s.and_then(age_label) {
+            text.push_str(&format!(" {age}"));
+        }
+        // A window that reset shows no reset time. An old value still shows its reset time.
+        if full && (!w.stale || w.age_s.is_some()) {
             if let Some(t) = w.resets_at {
                 text.push_str(&format!(" resets {}", reset_text(t, generated, w.window_minutes)));
             }
@@ -407,6 +414,16 @@ mod tests {
         let json = json_value(&old);
         assert_eq!(json["primary"]["stale"], json!(true));
         assert_eq!(json["primary"]["used_percent"], json!(42.0), "an old value keeps its share, it did not reset");
+    }
+
+    #[test]
+    fn window_past_max_age_shows_its_age_and_keeps_its_reset() {
+        let now = 1_000_000 - 3600;
+        let r = timed(Some(now - 1200)).at(now);
+        let segs = segments(&r, "2026-12-04T14:00:00Z", true);
+        assert!(segs[0].0.starts_with("5h 42% (20m ago) resets "), "{:?}", segs[0].0);
+        let short = segments(&r, "2026-12-04T14:00:00Z", false);
+        assert_eq!(short[0].0, "5h 42% (20m ago)");
     }
 
     #[test]

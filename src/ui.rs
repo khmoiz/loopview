@@ -178,6 +178,14 @@ fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
         .filter_map(|k| Some((k.to_string(), app.metrics.rate_limits.get(*k)?.at(rate_now))))
         .collect();
     // One source's spans: `· codex 5h 42% resets 15:40 · wk 13% (12m ago)`. Empty when it has no window.
+    // A copy of the snapshot with no per-window age: the fallback when the ages do not fit.
+    let without_age = |r: &crate::ratelimit::RateLimits| {
+        let mut r = r.clone();
+        for w in [r.primary.as_mut(), r.secondary.as_mut()].into_iter().flatten() {
+            w.age_s = None;
+        }
+        r
+    };
     let one = |source: &str, r: &crate::ratelimit::RateLimits, full: bool| -> Vec<Span<'static>> {
         let segs = crate::ratelimit::segments(r, generated, full);
         let mut out = Vec::new();
@@ -187,15 +195,22 @@ fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
             out.push(Span::styled(text, if reached { paint(t, STUCK_C) } else { t.text() }));
         }
         // An old snapshot is still within its window but can be low: usage only grows until the reset.
-        if let (false, Some(age)) = (out.is_empty(), crate::ratelimit::age_label(rate_now - r.time)) {
+        // A window that shows its own age (`segments`) does not repeat the source age.
+        let shown = [r.primary.as_ref(), r.secondary.as_ref()].into_iter().flatten().any(|w| w.age_s.is_some());
+        if let (false, false, Some(age)) = (out.is_empty(), shown, crate::ratelimit::age_label(rate_now - r.time)) {
             out.push(Span::raw(" "));
             out.push(Span::styled(age, data_age(rate_now - r.time, t).1));
         }
         out
     };
     loop {
-        for full in [true, false] {
-            let spans: Vec<Span<'static>> = sources.iter().flat_map(|(k, r)| one(k, r, full)).collect();
+        // Full (reset times, windows' ages), short (windows' ages), then short without the windows' ages: the
+        // source age (one `(Nm ago)` after the windows) stays, so an old value still shows its age.
+        for (full, with_age) in [(true, true), (false, true), (false, false)] {
+            let spans: Vec<Span<'static>> = sources
+                .iter()
+                .flat_map(|(k, r)| if with_age { one(k, r, full) } else { one(k, &without_age(r), full) })
+                .collect();
             if !spans.is_empty() && Line::from(spans.clone()).width() <= room {
                 return spans;
             }
@@ -3567,6 +3582,30 @@ mod render_tests {
         let head = rows[0].trim_end();
         let (codex, claude) = (head.find("codex 5h 42%"), head.find("claude 5h 30%"));
         assert!(codex.is_some() && claude.is_some() && codex < claude, "both sources, codex first: {head:?}");
+    }
+
+    #[test]
+    fn header_shows_age_of_an_old_window_at_80_and_120_columns() {
+        for cols in [80u16, 120] {
+            let mut app = demo_with_limits(false);
+            app.metrics.rate_limits.remove("claude");
+            let now = app.metrics.generated_epoch.unwrap_or(app.now);
+            let r = app.metrics.rate_limits.get_mut("codex").expect("codex");
+            r.time = now - 1080;
+            for w in [r.primary.as_mut(), r.secondary.as_mut()].into_iter().flatten() {
+                w.observed_at = Some(now - 1080);
+            }
+            let (rows, _) = rows_of(app, Page::Cards, cols, 24, false);
+            let head = rows[0].trim_end();
+            // 120 columns: the window shows its age. 80 columns: the rate block does not fit and is dropped whole,
+            // so no cut age is left behind.
+            if cols == 120 {
+                assert!(head.contains("5h 42% (18m ago)"), "{cols} columns, window age missing: {head:?}");
+            } else {
+                assert!(!head.contains("ago") || head.contains("(18m ago)"), "{cols} columns, age cut: {head:?}");
+            }
+            assert!(head.chars().count() <= cols as usize, "{cols} columns: header wider: {head:?}");
+        }
     }
 
     /// Only one fits: the older snapshot (demo Codex, 20 min old) goes, the newer Claude one stays.
