@@ -126,34 +126,58 @@ fn remove_demo_dir(dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A demo folder older than this is swept when no process list exists (Windows, no `ps`).
+const SWEEP_AGE: Duration = Duration::from_secs(24 * 3600);
+
 /// Deletes the demo folders that dead runs left behind. A run killed by a signal or SIGKILL skips Drop, so its
-/// folder stays until the next demo run. Only real folders (not symlinks) named for a pid that is not running go.
-/// Without a process list (Windows, no `ps`) nothing is swept. Errors on one entry are ignored.
+/// folder stays until the next demo run. Only real folders (not symlinks) are deleted, and see `sweep_decision`.
 // shortcut: cleanup happens at the next demo run, not at the signal. Upgrade to a signal handler only if a user
 // needs the folder gone at once.
 fn sweep_dead_demo_dirs(tmp: &Path) {
-    let Some(procs) = procs::list() else { return };
-    let live: std::collections::HashSet<u32> = procs.iter().map(|p| p.pid).collect();
+    // An empty list is no list: a working `ps` always lists at least one process.
+    let live: Option<Vec<u32>> = procs::list().filter(|p| !p.is_empty()).map(|p| p.iter().map(|x| x.pid).collect());
     let me = std::process::id();
     let Ok(entries) = std::fs::read_dir(tmp) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(demo_dir_pid) else { continue };
-        if pid == me || live.contains(&pid) {
-            continue;
-        }
+        let Some(name) = name.to_str() else { continue };
         let path = entry.path();
         // symlink_metadata: a symlink is never followed, so its target is never touched.
-        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if !meta.is_dir() {
+            continue;
+        }
+        let age = meta.modified().ok().and_then(|t| t.elapsed().ok()).unwrap_or(Duration::ZERO);
+        if sweep_decision(live.as_deref(), name, age, me) {
             let _ = std::fs::remove_dir_all(&path);
         }
     }
 }
 
-/// The pid in a demo folder name `loopview-demo-<pid>-<nanos>`. None for any other name.
+/// Whether the sweep deletes the entry `name`. `live` is the process list, None when none is available.
+/// With a list, a pid not in it is dead. Without one, the folder is swept when older than `SWEEP_AGE`.
+/// `me` (our own pid) and any name that is not an exact demo folder name are never swept.
+// shortcut: no process list (Windows), so age decides; a demo running over 24 h there can lose its folder;
+// upgrade with a Windows process list.
+fn sweep_decision(live: Option<&[u32]>, name: &str, age: Duration, me: u32) -> bool {
+    let Some(pid) = demo_dir_pid(name) else { return false };
+    if pid == me {
+        return false;
+    }
+    match live {
+        Some(list) if !list.is_empty() => !list.contains(&pid),
+        _ => age > SWEEP_AGE,
+    }
+}
+
+/// The pid in a demo folder name `loopview-demo-<pid>-<nanos>`. Both parts must be ASCII digits only.
+/// None for any other name (a sign such as `+12`, an empty part, or a space is refused).
 fn demo_dir_pid(name: &str) -> Option<u32> {
     let (pid, nanos) = name.strip_prefix("loopview-demo-")?.split_once('-')?;
-    nanos.parse::<u32>().ok()?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(pid) || !digits(nanos) {
+        return None;
+    }
     pid.parse().ok()
 }
 
@@ -541,4 +565,49 @@ impl ProcSnap {
 fn apply_health(sessions: &mut [loopview::claude::Session], snap: &ProcSnap, now: i64) {
     procs::set_health(sessions, snap.list.as_deref(), &snap.cwds, now);
     hooks::apply(sessions, &hooks::read(&hooks::events_path()));
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    use super::*;
+
+    const OLD: Duration = Duration::from_secs(25 * 3600);
+    const YOUNG: Duration = Duration::from_secs(60);
+
+    fn name(pid: &str) -> String {
+        format!("loopview-demo-{pid}-1")
+    }
+
+    #[test]
+    fn dead_pid_is_swept_and_live_pid_is_kept() {
+        let live = [100u32, 200];
+        assert!(sweep_decision(Some(&live), &name("300"), YOUNG, 1));
+        assert!(!sweep_decision(Some(&live), &name("100"), OLD, 1));
+    }
+
+    #[test]
+    fn own_pid_is_never_swept() {
+        assert!(!sweep_decision(Some(&[100]), &name("1"), OLD, 1));
+        assert!(!sweep_decision(None, &name("1"), OLD, 1));
+    }
+
+    #[test]
+    fn empty_list_is_no_list_so_age_decides() {
+        assert!(!sweep_decision(Some(&[]), &name("300"), YOUNG, 1));
+        assert!(sweep_decision(Some(&[]), &name("300"), OLD, 1));
+    }
+
+    #[test]
+    fn no_list_uses_age() {
+        assert!(sweep_decision(None, &name("300"), OLD, 1));
+        assert!(!sweep_decision(None, &name("300"), YOUNG, 1));
+    }
+
+    #[test]
+    fn bad_names_are_never_swept() {
+        assert!(!sweep_decision(Some(&[100]), "loopview-demo-+12-+5", OLD, 1));
+        assert!(!sweep_decision(None, "loopview-demo--1", OLD, 1));
+        assert!(!sweep_decision(None, "loopview-demo-12- 5", OLD, 1));
+        assert!(!sweep_decision(None, "other-12-5", OLD, 1));
+    }
 }

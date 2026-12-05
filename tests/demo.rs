@@ -117,3 +117,12 @@ fn kill_9_leaves_a_folder_that_the_next_run_sweeps() {
     let left: Vec<_> = entries(&tmp).into_iter().filter(|n| n.starts_with(&prefix)).collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[test]
+fn sweep_keeps_names_that_are_not_exact_demo_names() {
+    let tmp = temp_for("badnames");
+    let odd = tmp.join("loopview-demo-+12-+5");
+    std::fs::create_dir_all(&odd).unwrap();
+    assert!(run_demo(&tmp, &["--plain"]).success());
+    assert!(odd.exists(), "a name with a sign was swept");
+}
