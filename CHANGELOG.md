@@ -4,6 +4,8 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.14.0)
 
+- Fixed: `--demo --check --usage` no longer reads real agent data. It prints `usage check: no demo data` and exits 0. Issue #293, PR #TBD.
+
 - Fixed: `--watch --json` event `waiting_on_human` now fires for a wait already past the deadline when the watch starts (on the first read), and for a hook time later than now (counted as the first read that sees it, so it is not delayed). Issue #287.
 
 - Added: health `blocked` for a live or stalled session whose newest hook line is Claude Code's `PermissionDenied` (auto mode denied a tool call). It ends with the next transcript record. `looping` and `limit_stopped` still win. Sessions gain `blocked_reason` (`permission_denied` or null) and `permission_denials` (count of PermissionDenied hook lines; null with no hook line). The `--watch --json` event `permission_denied` fires once per such line, whatever the health. The TUI Health cell `blocked` takes the warning colour. Additive, schema_version stays 1. Issue #226.

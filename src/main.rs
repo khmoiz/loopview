@@ -303,6 +303,11 @@ fn view(cli: &Cli) -> ExitCode {
     let ingest_only = ingest.is_some() && cli.file.is_none();
     if cli.check {
         if cli.usage {
+            // The usage check reads the real agent folders and events file, so --demo never runs it.
+            if cli.demo {
+                println!("usage check: no demo data");
+                return ExitCode::SUCCESS;
+            }
             return usage_check::run(now_epoch());
         }
         if let Some(i) = &ingest {
