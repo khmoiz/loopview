@@ -277,6 +277,7 @@ impl App {
             Ok(mut m) => {
                 // shortcut: transcripts are read once at start, not on reload; re-read them on reload when asked.
                 m.sessions = std::mem::take(&mut self.metrics.sessions);
+                m.rate_limits = std::mem::take(&mut self.metrics.rate_limits);
                 self.metrics = m;
                 true
             }
@@ -334,7 +335,7 @@ impl App {
         self.reloaded_at = Some(self.now);
     }
 
-    /// Re-reads the metrics and flow files whose modification time changed since their last read.
+    /// Reads metrics, flow and queue files whose modification time changed since their last read.
     /// True when one was read. The screen then shows the reload time.
     pub fn refresh_changed(&mut self) -> bool {
         let metrics_changed = data::mtime(&self.path) != self.seen_metrics;
@@ -448,7 +449,7 @@ impl App {
                 .metrics
                 .cards
                 .iter()
-                .filter(|c| c.escalations > 0 || (c.done && !c.acked))
+                .filter(|c| c.escalations > 0 || c.done_without_ack == Some(true))
                 .map(|c| Target::Card(c.id.clone()))
                 .collect(),
             Page::Tokens => self
@@ -490,7 +491,7 @@ impl App {
         self.sel[self.page.index()].min(self.selectable().len().saturating_sub(1))
     }
 
-    /// The `r` key: re-reads both files whether or not they changed.
+    /// The `r` key: reads metrics, flow and queue files whether or not they changed.
     pub fn reload(&mut self) {
         self.reloads += 1;
         self.runs.clear();
