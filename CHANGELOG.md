@@ -2,6 +2,10 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
+## Unreleased (v0.15.0)
+
+- Fixed: `--demo` moves its times to the run's clock, so its Health data age reads 0 h (no Fix line), `--json` and `--plain` agree, `--mcp --demo` `recent_errors` lists its sessions, and a demo session's context percent and context time are set together. Issues #297, #298, #308.
+
 ## v0.14.0
 
 - Added: health `blocked` for a live or stalled session whose newest hook line is Claude Code's `PermissionDenied` (auto mode denied a tool call). It ends with the next transcript record. `looping` and `limit_stopped` still win. Sessions gain `blocked_reason` (`permission_denied` or null) and `permission_denials` (count of PermissionDenied hook lines; null with no hook line). The `--watch --json` event `permission_denied` fires once per such line, whatever the health. The TUI Health cell `blocked` takes the warning colour. Additive, schema_version stays 1. Issue #226, PR #285.
