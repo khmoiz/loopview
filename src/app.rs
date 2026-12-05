@@ -214,6 +214,8 @@ pub struct App {
     pub actions_log: PathBuf,
     sel: [usize; PAGES],
     history: Vec<(Page, usize)>,
+    /// The page the last jump opened. Esc goes back only while the user is still on it. A Tab, a page key or Backspace ends it.
+    jump: Option<Page>,
     /// The session whose requests the Sessions page shows; None shows the session list.
     pub session: Option<String>,
     /// Local UTC offset in seconds for request times. 0 is UTC; main sets the real one.
@@ -262,6 +264,7 @@ impl App {
             tick: 0,
             sel: [0; PAGES],
             history: Vec::new(),
+            jump: None,
             session: None,
             utc_offset: 0,
         }
@@ -719,6 +722,7 @@ impl App {
 
     fn go(&mut self, page: Page) {
         self.history.push((self.page, self.selected()));
+        self.jump = Some(page);
         self.session = None;
         self.page = page;
         self.sel[page.index()] = 0;
@@ -776,11 +780,7 @@ impl App {
             KeyCode::Esc if self.show_help => self.show_help = false,
             KeyCode::Esc if !self.text.is_empty() => self.text.clear(),
             // Only a view open on this page goes back: a detail, or a jump that started here. A Tab leaves the jump behind.
-            KeyCode::Esc
-                if self.session.is_some() || self.history.last().is_some_and(|(from, _)| *from == self.page) =>
-            {
-                self.go_back()
-            }
+            KeyCode::Esc if self.esc_goes_back() => self.go_back(),
             KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = !self.show_help,
             _ if self.show_help => {}
@@ -848,9 +848,16 @@ impl App {
         }
     }
 
+    /// True when Esc goes back: a session detail is open, or the user is still on the page the last jump opened.
+    /// Esc quits otherwise.
+    pub fn esc_goes_back(&self) -> bool {
+        self.session.is_some() || self.jump == Some(self.page)
+    }
+
     /// Closes the open session detail, then returns to the page the last jump came from (Backspace and Esc).
     fn go_back(&mut self) {
         self.session = None;
+        self.jump = None;
         if let Some((page, sel)) = self.history.pop() {
             self.page = page;
             self.sel[page.index()] = sel;
@@ -860,5 +867,6 @@ impl App {
     fn set_page(&mut self, page: Page) {
         self.page = page;
         self.session = None;
+        self.jump = None;
     }
 }

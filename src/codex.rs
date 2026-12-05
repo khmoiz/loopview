@@ -253,6 +253,10 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLi
     let mut total: Option<(u64, Option<u64>, u64)> = None;
     // Responses after the newest total: Codex has not written their total yet, so they add on top of it.
     let mut tail: (u64, Option<u64>, u64) = (0, None, 0);
+    // Responses at a compaction: Codex's running total never includes them, so they add on top of it.
+    let mut compaction: (u64, Option<u64>, u64) = (0, None, 0);
+    // The count of responses in the tail.
+    let mut tail_n = 0u64;
     let bad = for_each_object::<Rec>(r, |v| {
         let p = v.payload.get();
         // A text field of the payload; None when it or the payload is missing or not text.
@@ -366,6 +370,7 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLi
                     if let (Some(input), Some(output)) = (tu.input_tokens.0, tu.output_tokens.0) {
                         total = Some((input, tu.cached_input_tokens.0, output));
                         tail = (0, None, 0);
+                        tail_n = 0;
                     }
                 }
                 let snap = p
@@ -374,6 +379,16 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLi
                 if let Some(snap) = snap {
                     rates.push(snap);
                 }
+            }
+            // Codex writes the compaction response before this record. The responses since the newest running total
+            // are that call: no later running total includes them, so they move out of the tail and add on top.
+            "compacted" => {
+                compaction.0 = compaction.0.saturating_add(tail.0);
+                compaction.1 = sum_known(compaction.1, tail.1);
+                compaction.2 = compaction.2.saturating_add(tail.2);
+                tail = (0, None, 0);
+                s.compaction_calls += tail_n;
+                tail_n = 0;
             }
             // One record per response; cumulative totals in `token_count` events repeat this, so they are not counted.
             "token_usage_record" => {
@@ -403,6 +418,7 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLi
                 tail.0 = tail.0.saturating_add(prompt);
                 tail.1 = sum_known(tail.1, cache_read);
                 tail.2 = tail.2.saturating_add(output_n);
+                tail_n += 1;
                 s.requests.push(Request {
                     time,
                     model,
@@ -436,16 +452,19 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLi
         }
         r.error |= pending.1;
     }
-    // Codex's running total is the thread's count, plus the responses after its newest record. The per-response sums
-    // miss history before a compaction and count a response at a compaction that no running total includes.
+    // Codex's running total is the thread's count, plus the responses at a compaction (in any position: no running
+    // total includes them) and the responses after its newest record. The per-response sums miss history before a
+    // compaction.
     if let Some((input, cached, output)) = total {
         let cached = cached.map(|c| c.min(input));
         let (tail_in, tail_cache, tail_out) = tail;
-        let tokens_in = input + tail_in;
-        let cache_read = sum_known(cached, tail_cache);
-        (s.tokens_in, s.tokens_out) = (tokens_in, output + tail_out);
+        let (cmp_in, cmp_cache, cmp_out) = compaction;
+        let tokens_in = input + tail_in + cmp_in;
+        let cache_read = sum_known(sum_known(cached, tail_cache), cmp_cache);
+        let tokens_out = output + tail_out + cmp_out;
+        (s.tokens_in, s.tokens_out) = (tokens_in, tokens_out);
         s.input_tokens = Some(tokens_in - cache_read.unwrap_or(0));
-        (s.cache_read_tokens, s.output_tokens) = (cache_read, Some(output + tail_out));
+        (s.cache_read_tokens, s.output_tokens) = (cache_read, Some(tokens_out));
     }
     streak.apply(&mut s);
     s.requests.shrink_to_fit();

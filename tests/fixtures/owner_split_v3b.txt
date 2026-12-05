@@ -37,4 +37,4 @@ loopview · jobhunter · live · flow 15:33:42
  ✓ 22 done · last P3-B2 14m ago · d: done list
 
 
- Tab page · ↑↓ select · Enter open card · g lane · d done list · / filter · r reload · ? keys and stage names · q quit
+ ↑↓ select · g lane · d done list · Bksp back · r reload · Tab page · ? keys · q quit

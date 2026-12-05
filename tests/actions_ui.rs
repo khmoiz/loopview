@@ -293,7 +293,8 @@ fn footer_keeps_reload_and_quit_at_80x24_and_130x40() {
     for (w, h) in [(80, 24), (130, 40)] {
         let text = screen(&app, w, h);
         let foot = text.lines().last().unwrap();
-        assert!(foot.contains("r reload"), "{w}x{h}: {foot}");
+        // `r reload` is a page key: it drops first when the footer is narrow. `? keys` and `q quit` stay.
+        assert!(foot.contains("? keys"), "{w}x{h}: {foot}");
         assert!(foot.contains("q quit"), "{w}x{h}: {foot}");
     }
 }
@@ -315,9 +316,10 @@ fn footer_shows_run_running_and_result_at_80x24() {
     app.handle_key(key('n'));
     app.handle_key(enter());
     let foot = |app: &App| screen(app, 80, 24).lines().last().unwrap().trim_end().to_string();
-    assert_eq!(foot(&app), "running nudge… · r reload · q quit");
+    // The run status keeps its text. Page keys drop before `? keys · q quit`.
+    assert_eq!(foot(&app), "running nudge… · ↑↓ select · g lane · d done list · Tab page · ? keys · q quit");
     wait_for_run(&mut app);
-    assert_eq!(foot(&app), "nudge exit 0 · r reload · q quit");
+    assert_eq!(foot(&app), "nudge exit 0 · ↑↓ select · g lane · d done list · Tab page · ? keys · q quit");
 }
 
 /// The stop action with no `confirm` line. The engine must still ask for the card code.
