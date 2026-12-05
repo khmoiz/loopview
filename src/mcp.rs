@@ -227,7 +227,6 @@ fn tools_call(
             let at = now();
             list_sessions(args, &sessions, &ids).map(|mut v| {
                 v["rate_limits"] = crate::plain::rates_json(&rates, at);
-                v["rate_limit_accounts"] = crate::plain::accounts_json_of(&rates, at);
                 v["generated_at"] = json!(at);
                 v
             })

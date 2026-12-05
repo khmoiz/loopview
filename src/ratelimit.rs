@@ -23,8 +23,6 @@ pub struct Window {
     /// Epoch seconds of the source record that held the window (statusline snapshot time, Codex record time).
     /// None when the source has no time.
     pub observed_at: Option<i64>,
-    /// The account the window belongs to. None when the source gives no account key (Codex and Claude do not today).
-    pub account: Option<String>,
     /// Seconds since `observed_at` when `at` marked the window stale by age (`stale` and not reset). None otherwise.
     pub age_s: Option<i64>,
 }
@@ -78,7 +76,6 @@ fn build(v: &Value, time: i64, observed: Option<i64>) -> Option<RateLimits> {
             provider: None,
             tool: None,
             observed_at: observed,
-            account: None,
             age_s: None,
         })
     };
@@ -230,7 +227,6 @@ pub fn json_value(r: &RateLimits) -> Value {
                 "provider": w.provider,
                 "tool": w.tool,
                 "window_kind": window_kind(w.window_minutes),
-                "account": w.account,
                 "plan": r.plan,
             })
         })
@@ -243,47 +239,6 @@ pub fn json_value(r: &RateLimits) -> Value {
         "secondary": win(&r.secondary),
     })
 }
-
-/// `rate_limit_accounts`: one entry per provider, tool and account, the newest snapshot of each. Entries with no
-/// account share one entry (the "unknown account") and never join a known account. `list` pairs each source key
-/// (`claude`, `codex`) with its snapshot.
-pub fn accounts_json(list: &[(&str, &RateLimits)], now: i64) -> Value {
-    let mut newest: BTreeMap<(&str, &str, Option<&str>), &RateLimits> = BTreeMap::new();
-    for &(source, r) in list {
-        let Some(tool) = source_tool(source) else { continue };
-        let e = newest.entry((tool.0, tool.1, account_of(r))).or_insert(r);
-        if r.time > e.time {
-            *e = r;
-        }
-    }
-    Value::Array(
-        newest
-            .into_iter()
-            .map(|((provider, tool, account), r)| {
-                let mut v = json_value(&r.at(now));
-                v["provider"] = json!(provider);
-                v["tool"] = json!(tool);
-                v["account"] = json!(account);
-                v
-            })
-            .collect(),
-    )
-}
-
-/// The account of a snapshot: the account of its windows (both windows of one snapshot share it).
-fn account_of(r: &RateLimits) -> Option<&str> {
-    r.primary.as_ref().or(r.secondary.as_ref())?.account.as_deref()
-}
-
-/// The LLM provider and the agent tool of a source key.
-fn source_tool(source: &str) -> Option<(&'static str, &'static str)> {
-    match source {
-        "claude" => Some(("anthropic", "claude-code")),
-        "codex" => Some(("openai", "codex")),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -496,23 +451,10 @@ mod tests {
     }
 
     #[test]
-    fn accounts_keep_each_account_apart_and_unknown_apart_from_known() {
-        let with = |account: Option<&str>, time: i64| {
-            let mut r = timed(Some(time));
-            if let Some(w) = r.primary.as_mut() {
-                w.account = account.map(str::to_string);
-            }
-            r.time = time;
-            r
-        };
-        let (a, b, unknown, a_new) =
-            (with(Some("acct-a"), 100), with(Some("acct-b"), 100), with(None, 100), with(Some("acct-a"), 200));
-        let v = accounts_json(&[("codex", &a), ("codex", &b), ("codex", &unknown), ("codex", &a_new)], 300);
-        let arr = v.as_array().expect("list");
-        assert_eq!(arr.len(), 3, "{v}");
-        assert_eq!(arr.iter().filter(|e| e["account"].is_null()).count(), 1, "unknown is its own entry");
-        let acct_a = arr.iter().find(|e| e["account"] == "acct-a").expect("acct-a");
-        assert_eq!(acct_a["time"], json!(200), "the newest snapshot of one account");
-        assert_eq!((acct_a["provider"].clone(), acct_a["tool"].clone()), (json!("openai"), json!("codex")));
+    fn window_carries_the_codex_plan_and_null_without_one() {
+        let codex = from_payload(&json!({"plan_type": "plus", "primary": {"used_percent": 1.0}}), 1).expect("codex");
+        assert_eq!(json_value(&codex)["primary"]["plan"], "plus");
+        let claude = from_payload(&json!({"primary": {"used_percent": 1.0}}), 1).expect("claude");
+        assert_eq!(json_value(&claude)["primary"]["plan"], Value::Null);
     }
 }

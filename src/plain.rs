@@ -34,7 +34,6 @@ pub fn json(app: &App, sessions: Option<&[Session]>, session: Option<&str>) -> R
     // Windows whose reset has passed read 0 and `stale: true`, as the header shows them.
     let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
     doc.insert("rate_limits".into(), rates_json(&app.metrics.rate_limits, rate_now));
-    doc.insert("rate_limit_accounts".into(), accounts_json_of(&app.metrics.rate_limits, rate_now));
     // The view time the window ages are measured from: age = generated_at - observed_at.
     doc.insert("generated_at".into(), json!(rate_now));
     if let Some(Value::Object(flow)) = flow_json(app) {
@@ -108,12 +107,6 @@ pub fn rates_json(rates: &BTreeMap<String, ratelimit::RateLimits>, now: i64) -> 
         .map(|k| (k, rates.get(k).map_or(Value::Null, |r| ratelimit::json_value(&r.at(now)))))
         .collect();
     json!(out)
-}
-
-/// `rate_limit_accounts` of `--json` and `--mcp` `list_sessions`: see `ratelimit::accounts_json`.
-pub fn accounts_json_of(rates: &BTreeMap<String, ratelimit::RateLimits>, now: i64) -> Value {
-    let list: Vec<(&str, &ratelimit::RateLimits)> = rates.iter().map(|(k, r)| (k.as_str(), r)).collect();
-    ratelimit::accounts_json(&list, now)
 }
 
 /// One session of `--json`. Null, not missing, for a value the transcript does not give. `requests` is null

@@ -4,7 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.13.0)
 
-- Added: each rate-limit window has `account` and `plan`, and `--json` and MCP `list_sessions` have `rate_limit_accounts`: one entry per provider, tool and account, with null account as one "unknown account" entry. `rate_limits.<source>` is unchanged. Sources give no account key yet, so today the list has one unknown-account entry per source. Additive, schema_version stays 1. Issue #219.
+- Added: each rate-limit window has `plan` (Codex `plan_type`, null for Claude) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Part of issue #219.
 - Added: each session has `input_tokens`, `cache_read_tokens`, `cache_write_tokens` and `output_tokens` in `--json` and MCP. A source that does not report a kind gives null. Additive, schema_version stays 1. Issue #238.
 - Added: `--hermes [DB]` reads Hermes sessions read only through sqlite3. `source` gains `hermes` and sessions gain `provider`. Additive, schema_version stays 1. Issue #222.
 - Added: each rate-limit window has `provider`, `tool` and `window_kind` (`5h`, `weekly` or null) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Issue #217.
