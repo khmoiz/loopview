@@ -3115,6 +3115,12 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
     // Enter opens a row in the list. In a Sessions detail view it does nothing.
     let opens = moves && app.page != Page::Flow && app.session.is_none();
     let mut keys = Vec::new();
+    let back = if app.esc_goes_back() { "Esc/Bksp" } else { "Bksp" };
+    // After a jump the back key goes first: the footer drops keys from the right, and Esc/Bksp back must show at 80 columns.
+    let back_first = app.esc_goes_back();
+    if back_first {
+        keys.push((back, "back"));
+    }
     if moves {
         keys.push(("↑↓", "select"));
     }
@@ -3127,8 +3133,9 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
         Page::Sessions if app.session.is_none() => keys.push(("s", "sort")),
         _ => {}
     }
-    let back = if app.esc_goes_back() { "Esc/Bksp" } else { "Bksp" };
-    keys.push((back, "back"));
+    if !back_first {
+        keys.push((back, "back"));
+    }
     keys.push(("r", "reload"));
     keys
 }
@@ -4325,6 +4332,16 @@ mod render_tests {
         assert_eq!(app.page, Page::Cards, "Enter on a failed card jumps to Cards");
         let rows = screen_app(&app, 120, 24);
         assert!(rows[23].contains("Esc/Bksp back"), "jump from Failures: {:?}", rows[23]);
+    }
+
+    #[test]
+    fn jump_footer_shows_esc_back_at_80_columns() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = footer_app(Page::Failures, false);
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.page, Page::Cards);
+        let rows = screen_app(&app, 80, 24);
+        assert!(rows[23].contains("Esc/Bksp back"), "jump from Failures at 80: {:?}", rows[23]);
     }
 
     #[test]
