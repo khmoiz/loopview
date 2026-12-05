@@ -28,6 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0  # the schema-lock check diffs against the base branch
       # rustup reads rust-toolchain.toml (exact version, rustfmt and clippy) on first cargo call.
       - name: fmt
         run: cargo fmt --check
@@ -41,6 +42,18 @@ jobs:
         run: cargo clippy --locked --all-targets --target x86_64-pc-windows-gnu -- -D warnings
       - name: test
         run: cargo test --locked
+      # Schema locks are append-only: a PR may add vN.lock, never change, rename or delete one. A bump adds a new file.
+      - name: schema locks append-only
+        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          changed=$(git diff --diff-filter=MDR --name-only "origin/${BASE_REF}...HEAD" -- 'docs/schema/v*.lock')
+          if [ -n "$changed" ]; then
+            echo "A frozen schema lock changed. Bump SCHEMA_VERSION and add a new vN.lock instead:"
+            echo "$changed"
+            exit 1
+          fi
 
   cargo-deny:
     runs-on: ubuntu-latest

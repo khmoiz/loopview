@@ -10,10 +10,9 @@ use notify::{RecursiveMode, Watcher};
 use serde_json::{json, Value};
 
 use crate::claude::{Session, Source};
+use crate::plain::SCHEMA_VERSION;
 use crate::procs::{RECENT_SECS, STALLED_SECS};
 use crate::ratelimit::RateLimits;
-
-pub const SCHEMA_VERSION: u64 = 1;
 
 /// Every event name the schema allows.
 pub const EVENTS: [&str; 5] = ["session_started", "health_changed", "session_gone", "looping", "rate_limit_reached"];

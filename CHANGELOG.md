@@ -1,0 +1,46 @@
+# Changelog
+
+One line per change. Issue and PR numbers are in brackets.
+
+## Unreleased (v0.12.0)
+
+- Fixed: the sweep of page, key and flag bugs. Issue #197, PR #204.
+- Fixed: Enter on a Fails row opens the card shown under a text filter. Issue #208, PR #210.
+- Frozen: schema_version 1 for `--json`, `--watch` events and MCP replies. A field change needs a version bump, a new lock file and a line here. Refs #157.
+
+## v0.11.1
+
+- Faster: transcripts parse on up to 8 threads, with stable output order. Issue #200, PR #202.
+- Process: secret scans run on release-branch pushes. Issue #205, PR #206.
+
+## v0.11.0
+
+- Faster: transcript lines parse into typed structs. #175, PR #188.
+- Faster: `--watch` and `--mcp` read only new bytes per file. #174, PR #189.
+- Faster: `--watch` reads at once after a file event, and checks processes at most every 5 s. #190, PRs #194 and #198.
+- Faster: the subagent tree takes one pass. #176, PRs #182 and #195.
+- Added: `scripts/bench.sh` and a CI budget test. #177, PR #184.
+- Fixed: the subagent tree lists grandchildren. PR #182.
+- Fixed: grandchild rows show their depth. #185, PR #191.
+- Fixed: a wrapped status line command on Windows no longer holds the line past 2 s. #187, PR #192.
+
+## v0.10.0
+
+- Added: `--mcp`, a stdio MCP server with four tools. #154, PR #164.
+- Added: `--hook`, an agent hook sink for session start, wait, failure and end. #152, PR #167.
+- Added: `--statusline` for Claude Code, with context percent and limits. #153, PR #170.
+- Added: statusline snapshots feed `--watch` and `--mcp`. #171, PR #172.
+- Added: sessions link to board cards by card id in the folder or branch. #155, PR #166.
+- Added: `LOOPVIEW_CARD` names the card in the hook sink. #168, PR #169.
+
+## v0.9.0
+
+- Added: `--json` with `schema_version` 1 and `docs/schema/sessions.schema.json`. #159.
+- Added: `--json --session <prefix>` adds the requests of matching sessions. #159.
+- Added: `--watch --json` prints one line per change. #163, #161.
+- Added: `looping` health for a tool that fails 3 times in a row. #162.
+- Added: subagents show under the session that started them. #160.
+- Added: Codex rate limits in the header. #161.
+- Added: repo and branch per session, read from `.git/HEAD`. #161.
+- Added: `--demo` with invented sessions in every health state. #144.
+- Docs: ADR 0001, Hermes sessions through the `sqlite3` CLI. #158.
