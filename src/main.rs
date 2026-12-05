@@ -343,7 +343,14 @@ fn view(cli: &Cli) -> ExitCode {
                 );
                 if !ingest_only {
                     // Its own findings print too; the exit is 1 either way.
-                    let _ = check::run(cli.file.clone(), cli.flow.clone(), cli.queue.clone(), &cli.board, now_epoch());
+                    let _ = check::run(
+                        cli.file.clone(),
+                        cli.flow.clone(),
+                        cli.queue.clone(),
+                        &cli.board,
+                        now_epoch(),
+                        cli.demo,
+                    );
                 }
                 return ExitCode::FAILURE;
             }
@@ -351,7 +358,7 @@ fn view(cli: &Cli) -> ExitCode {
                 return ExitCode::SUCCESS;
             }
         }
-        return check::run(cli.file.clone(), cli.flow.clone(), cli.queue.clone(), &cli.board, now_epoch());
+        return check::run(cli.file.clone(), cli.flow.clone(), cli.queue.clone(), &cli.board, now_epoch(), cli.demo);
     }
     let (file, mut metrics) = if ingest_only {
         (PathBuf::new(), data::empty())
@@ -428,7 +435,7 @@ fn view(cli: &Cli) -> ExitCode {
         app.page = app::Page::Sessions;
     }
     // Actions are opt-in: only the user's config file turns them on. Read here, not in App::new.
-    app.actions = actions::load(&actions::config_path());
+    app.actions = actions::load_config(&actions::config_path(), cli.demo);
     if let Some(flow) = cli.flow.clone() {
         app.flow_path = flow;
     }
@@ -648,7 +655,7 @@ fn watch(cli: &Cli) -> ExitCode {
         .filter(|d| std::fs::create_dir_all(d).is_ok());
     let deadline = watch::waiting_deadline(std::env::var("LOOPVIEW_WAITING_MINUTES").ok().as_deref());
     // Alert commands come from `[alerts]` in the actions config. None unless the user wrote that table.
-    let alerts = actions::alerts_from(&actions::config_path());
+    let alerts = if cli.demo { actions::Alerts::default() } else { actions::alerts_from(&actions::config_path()) };
 
     let events_path = hooks::events_path();
     match watch::run(
