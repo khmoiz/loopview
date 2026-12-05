@@ -274,6 +274,22 @@ fn main() -> ExitCode {
     view(&cli)
 }
 
+/// Next steps when no metrics file loads: `--demo`, then each agent folder that exists here (names only, no paths).
+fn next_steps() -> Vec<String> {
+    let mut steps = vec!["next step: try loopview --demo".to_string()];
+    let folders = [
+        ("Claude Code", "claude-code", claude::default_dir()),
+        ("Codex", "codex", codex::default_dir()),
+        ("Hermes", "hermes", hermes::default_db().parent().map(Path::to_path_buf).unwrap_or_default()),
+    ];
+    for (tool, flag, dir) in folders {
+        if dir.is_dir() {
+            steps.push(format!("found {tool} data: try loopview --{flag}"));
+        }
+    }
+    steps
+}
+
 /// The `--hermes` source: the db's sessions. A db that cannot be read gives one stderr line and an empty source, like a missing codex dir.
 fn hermes_ingest(db: &std::path::Path) -> Option<claude::Ingest> {
     Some(hermes::read_db(db).unwrap_or_else(|e| {
@@ -361,6 +377,16 @@ fn view(cli: &Cli) -> ExitCode {
             Ok(m) => (file, m),
             Err(e) => {
                 eprintln!("loopview: {e}");
+                if cli.file.is_none()
+                    && !cli.demo
+                    && cli.claude_code.is_none()
+                    && cli.codex.is_none()
+                    && cli.hermes.is_none()
+                {
+                    for step in next_steps() {
+                        eprintln!("loopview: {step}");
+                    }
+                }
                 return ExitCode::from(1);
             }
         }
