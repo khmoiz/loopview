@@ -2,6 +2,11 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
+## Unreleased
+
+- Added: `--hermes [DB]` reads Hermes sessions from `~/.hermes/state.db`, read only through the sqlite3 command. Issue #222.
+- Frozen: schema_version 2 for `--json`, `--watch` events and MCP replies. `source` gains `hermes` and sessions gain `provider`. Issue #222.
+
 ## v0.12.0
 
 - Fixed: the sweep of page, key and flag bugs. Issue #197, PR #204.

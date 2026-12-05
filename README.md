@@ -57,6 +57,8 @@ Claude Code transcripts: `loopview --claude-code [DIR]` reads `DIR/*/*.jsonl` an
 
 Codex CLI transcripts: `loopview --codex [DIR]` reads JSONL files under `DIR` (default `~/.codex/sessions`), through at most four subdirectory levels. It skips symlinks. Prompt tokens are `input_tokens`, which already holds cached input. Give both flags to read both sources. A process named `codex` counts as an agent for session health.
 
+Hermes sessions: `loopview --hermes [DB]` reads the Hermes state database (default `~/.hermes/state.db`) through the `sqlite3` command, read only (`mode=ro`), and selects ids, numbers, timestamps, provider and model only, never text columns. Tokens are input plus cache read plus cache write. The provider is `billing_provider`. When that is blank, the model prefix sets it (`claude-` is anthropic, `gpt-` and `codex` are openai), else it is null. A missing `sqlite3`, a missing db or a locked db prints one `loopview:` line and no session source. It needs no crate.
+
 Subagent sessions show under the session that started them. The parent row shows `+N`, where N counts all its descendants (children, grandchildren, and so on). Each child row starts with `├` or `└`. Each level below the first indents 2 columns more. `--plain` adds `children N` (all descendants, the same count as `+N`) to a parent line and `parent <id>` to a child line. `--json` gives each child its `parent_id`. Each session keeps its own usage and health. A request id in both a parent and a child file counts once, with the parent. Symlinked `subagents` folders and files are skipped.
 
 ```sh
@@ -68,7 +70,7 @@ loopview --claude-code --plain --session <id-prefix>   # one session's requests,
 
 No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits. `loopview --demo --json` prints the flow data as one JSON object. With `--plain`, `--session <ID_PREFIX>` prints the request rows of each session whose id starts with that prefix.
 
-Agent sessions as JSON: add a session source to `--json`. The output gains `schema_version` (1) and a `sessions` array. Shape: `docs/schema/sessions.schema.json`.
+Agent sessions as JSON: add a session source to `--json`. The output gains `schema_version` (2) and a `sessions` array. Shape: `docs/schema/sessions.schema.json`.
 
 ```sh
 loopview --json --claude-code --codex --session 3f9a
@@ -92,9 +94,9 @@ args = ["--mcp", "--codex"]
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | integer | `1`. Bumped only when a field is dropped or changes meaning. |
+| `schema_version` | integer | `2`. Bumped when a field is added or dropped, or changes meaning. |
 | `sessions[].id` | string | Session id from the transcript. |
-| `sessions[].source` | `claude_code` or `codex` | The agent that wrote it. |
+| `sessions[].source` | `claude_code`, `codex` or `hermes` | The agent that wrote it. |
 | `sessions[].model` | string or null | Last model seen. |
 | `sessions[].cwd` | string or null | Project folder from the transcript. |
 | `sessions[].started`, `last_record` | UTC time or null | Oldest and newest record. |
@@ -397,7 +399,7 @@ Next, recount tokens from the Claude Code and Codex transcripts as a second sour
 
 It was built as the monitor for one system: my own agent loop.
 
-- Exporter JSON follows that loop's format. Flow has an optional `format`. JSON output, watch events and MCP session responses use `schema_version: 1`. The schema is in [`docs/schema/`](docs/schema), and the demo files and `tests/fixtures/` are the reference.
+- Exporter JSON follows that loop's format. Flow has an optional `format`. JSON output, watch events and MCP session responses use `schema_version: 2`. The schema is in [`docs/schema/`](docs/schema), and the demo files and `tests/fixtures/` are the reference.
 - The CVs and Apps pages show resume and job-application data, because that is what the loop was building. On any other project they stay empty.
 - Some pages leave empty space on a tall terminal.
 - I have used it daily on macOS only. Linux and Windows are covered by the test suite in CI, not by daily use.

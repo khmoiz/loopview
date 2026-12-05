@@ -14,7 +14,7 @@ use crate::ratelimit;
 const LANES: [&str; 6] = ["queued", "plan", "worker", "reviewer", "done", "advisor"];
 
 /// Schema version of `--json`. Bump it only when a field is removed or changes meaning (docs/schema/sessions.schema.json).
-pub const SCHEMA_VERSION: u64 = 1;
+pub const SCHEMA_VERSION: u64 = 2;
 /// Tools listed per session in `top_tools`.
 const TOP_TOOLS: usize = 5;
 
@@ -116,6 +116,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
     let source = match s.source {
         crate::claude::Source::Claude => "claude_code",
         crate::claude::Source::Codex => "codex",
+        crate::claude::Source::Hermes => "hermes",
     };
     let requests = requests.map(|rs| {
         rs.iter()
@@ -135,6 +136,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
         "id": s.id,
         "source": source,
         "model": s.model,
+        "provider": s.provider,
         "cwd": s.cwd,
         "started": s.first_record.map(data::iso_utc),
         "last_record": s.last_record.map(data::iso_utc),

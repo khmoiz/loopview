@@ -116,7 +116,7 @@ fn assert_valid(doc: &Value) {
 #[test]
 fn demo_json_validates_against_the_schema() {
     let doc = json_out(&["--demo", "--json"]);
-    assert_eq!(doc["schema_version"], 1);
+    assert_eq!(doc["schema_version"], 2);
     // --demo is a session source: its invented sessions are in the array, and validate.
     assert_eq!(doc["sessions"].as_array().unwrap().len(), 9, "{doc}");
     assert_valid(&doc);
@@ -173,7 +173,7 @@ fn session_prefix_that_matches_nothing_exits_one() {
 #[test]
 fn flow_json_gains_schema_version_and_no_sessions_key_without_a_session_source() {
     let doc = json_out(&["--json", "--file", GOOD, "--flow", FLOW]);
-    assert_eq!(doc["schema_version"], 1);
+    assert_eq!(doc["schema_version"], 2);
     assert!(doc.get("sessions").is_none(), "{doc}");
     assert_eq!(doc["board"], "main");
 }

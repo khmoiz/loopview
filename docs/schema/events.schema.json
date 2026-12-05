@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": ["schema_version", "time", "event", "session", "source", "from", "to"],
   "properties": {
-    "schema_version": { "const": 1 },
+    "schema_version": { "const": 2 },
     "time": { "type": "integer", "description": "Unix time in seconds when loopview saw the change." },
     "event": {
       "enum": ["session_started", "health_changed", "session_gone", "looping", "rate_limit_reached"],

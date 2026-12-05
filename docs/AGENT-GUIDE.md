@@ -48,10 +48,12 @@ With a session source, the output gains `schema_version` and a `sessions` array.
 
 ```
 $ loopview --json --claude-code tests/fixtures/claude_code | python3 -c 'import json,sys; d=json.load(sys.stdin); print(sorted(d), d["schema_version"], len(d["sessions"]))'
-['rate_limits', 'schema_version', 'sessions'] 1 4
+['rate_limits', 'schema_version', 'sessions'] 2 4
 ```
 
-Each session object has these keys: `id`, `source`, `model`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `health`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time` and `requests`. Unknown values are `null`, never missing. The output holds counts and tool names only. It never holds prompt or output text.
+Each session object has these keys: `id`, `source`, `model`, `provider`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `health`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time` and `requests`. Unknown values are `null`, never missing. The output holds counts and tool names only. It never holds prompt or output text.
+
+Hermes sessions (`--hermes`) have `source` `hermes`. Each subagent keeps its own row and tokens. Its parent does not add them, and `parent_id` names the parent. Count each row once when you total tokens per `provider`.
 
 `health` is one of `looping`, `waiting`, `alive`, `stalled`, `gone`, `no data`, or `null`. `looping` wins over the other states.
 
@@ -100,7 +102,7 @@ Start the server with `loopview --mcp --claude-code` (or `--codex`, or `--demo`)
 Real reply to `health` on `--demo`:
 
 ```
-{"counts":{"alive":2,"gone":2,"looping":1,"none":1,"stalled":2,"waiting":1},"looping":["5e2d7a90-3c61-4f0b-8d47-a19e6b3c2f05"],"schema_version":1,"stalled":["4d91b6e7-2c05-4f8a-a3e9-71b0d4c6e852","e1b7c4a9-0f52-4e83-b6d1-9a2c75f08e3d"]}
+{"counts":{"alive":2,"gone":2,"looping":1,"none":1,"stalled":2,"waiting":1},"looping":["5e2d7a90-3c61-4f0b-8d47-a19e6b3c2f05"],"schema_version":2,"stalled":["4d91b6e7-2c05-4f8a-a3e9-71b0d4c6e852","e1b7c4a9-0f52-4e83-b6d1-9a2c75f08e3d"]}
 ```
 
 Client setup:
@@ -165,7 +167,7 @@ Both snippets read `--json` only. They need no write access and no config.
 
 ## Rules for your agent
 
-- Read `schema_version`. Stop when it is not `1`.
+- Read `schema_version`. Stop when it is not `2`.
 - Treat `null` as unknown, not as zero.
 - Treat `no data` as a platform gap. It is not a healthy state.
 - Do not parse the `--plain` text. Use `--json` or `--mcp`.

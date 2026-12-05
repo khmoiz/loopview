@@ -8,6 +8,7 @@ pub mod claude;
 pub mod codex;
 pub mod data;
 pub mod gitinfo;
+pub mod hermes;
 pub mod hooks;
 mod lax;
 pub mod mcp;

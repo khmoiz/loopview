@@ -1,0 +1,106 @@
+//! Reads Hermes sessions from its state DB (`~/.hermes/state.db`) through the sqlite3 command. Read only: the db
+//! opens with `mode=ro`, and the query selects ids, numbers, timestamps, the provider and the model. No text column.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::Deserialize;
+
+use crate::claude::{Ingest, Session, Source};
+
+pub fn default_db() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join(".hermes/state.db")
+}
+
+/// One row per session. Tokens come from `session_model_usage` (summed per session), never from the session's
+/// own totals, so a subagent's counts are not added to its parent. Prompt is input plus cache read plus cache write.
+const QUERY: &str = "SELECT s.id AS id, s.parent_session_id AS parent, s.started_at AS started, s.ended_at AS ended, \
+s.model AS model, s.billing_provider AS provider, s.tool_call_count AS tools, \
+COALESCE(SUM(u.input_tokens + u.cache_read_tokens + u.cache_write_tokens), 0) AS prompt, \
+COALESCE(SUM(u.output_tokens), 0) AS output \
+FROM sessions s LEFT JOIN session_model_usage u ON u.session_id = s.id GROUP BY s.id";
+
+/// Fixed model-prefix table (owner decision on #222), used only when `billing_provider` is blank.
+const PREFIXES: [(&str, &str); 3] = [("claude-", "anthropic"), ("gpt-", "openai"), ("codex", "openai")];
+
+#[derive(Deserialize)]
+struct Row {
+    id: String,
+    parent: Option<String>,
+    started: Option<f64>,
+    ended: Option<f64>,
+    model: Option<String>,
+    provider: Option<String>,
+    tools: Option<u64>,
+    prompt: u64,
+    output: u64,
+}
+
+/// Reads every session in the db at `db`. A missing db, a missing sqlite3 or a locked db gives one line, never a panic.
+pub fn read_db(db: &Path) -> Result<Ingest, String> {
+    if !db.is_file() {
+        return Err(format!("no Hermes db at {}: pass --hermes DB", db.display()));
+    }
+    // A file: URI: escape the characters that would end or change the path.
+    let path = db.display().to_string().replace('%', "%25").replace('?', "%3F").replace('#', "%23").replace(' ', "%20");
+    let out = Command::new("sqlite3")
+        .args(["-readonly", "-json"])
+        .arg(format!("file:{path}?mode=ro"))
+        .arg(QUERY)
+        .output()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => "--hermes needs the sqlite3 command on PATH".to_string(),
+            _ => format!("cannot run sqlite3: {e}"),
+        })?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        let first = why.lines().next().unwrap_or("").trim();
+        return Err(format!("cannot read Hermes db {} ({first}); is it locked?", db.display()));
+    }
+    // sqlite3 prints nothing for zero rows.
+    let rows: Vec<Row> = if out.stdout.iter().all(u8::is_ascii_whitespace) {
+        Vec::new()
+    } else {
+        serde_json::from_slice(&out.stdout).map_err(|e| format!("unreadable Hermes rows: {e}"))?
+    };
+    let mut sessions: Vec<Session> = rows
+        .into_iter()
+        .map(|r| Session {
+            id: r.id,
+            parent_id: r.parent.filter(|p| !p.is_empty()),
+            source: Source::Hermes,
+            provider: provider_for(r.provider.as_deref(), r.model.as_deref()),
+            model: r.model,
+            tool_calls: r.tools.unwrap_or(0),
+            tokens_in: r.prompt,
+            tokens_out: r.output,
+            first_record: r.started.map(|t| t as i64),
+            last_record: r.ended.or(r.started).map(|t| t as i64),
+            ..Default::default()
+        })
+        .collect();
+    sessions.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(Ingest { sessions, files: 1, ..Default::default() })
+}
+
+/// The provider of a Hermes session: `billing_provider` when set, else the model prefix. None when neither gives one.
+pub fn provider_for(billing: Option<&str>, model: Option<&str>) -> Option<String> {
+    if let Some(b) = billing.map(str::trim).filter(|b| !b.is_empty()) {
+        return Some(b.to_string());
+    }
+    let m = model?;
+    PREFIXES.iter().find(|(p, _)| m.starts_with(p)).map(|(_, v)| (*v).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::provider_for;
+
+    #[test]
+    fn provider_comes_from_billing_then_the_model_prefix() {
+        assert_eq!(provider_for(Some(""), Some("claude-x")).as_deref(), Some("anthropic"));
+        assert_eq!(provider_for(None, Some("gpt-5")).as_deref(), Some("openai"));
+        assert_eq!(provider_for(Some("acme"), Some("claude-x")).as_deref(), Some("acme"));
+        assert_eq!(provider_for(None, Some("mystery")), None);
+        assert_eq!(provider_for(Some(" "), None), None);
+    }
+}
