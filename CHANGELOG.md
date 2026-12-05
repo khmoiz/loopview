@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.14.0)
 
+- Added: an `[alerts]` table in the actions config runs one user command per `--watch` event name. Argv only, no shell, no placeholders, the event line on stdin, output discarded, 30 s timeout, one log line per run. Off unless the table exists. Issue #229.
 - Added: a Codex `usage_limit` stop stays `limit_stopped` until the reset of a window whose last snapshot is at 100% (the hold), not only for 2 h. The `--watch --json` event `limit_stopped` gains `resets_at`: that reset time, else null. Claude 429 is unchanged. Additive, schema_version stays 1. Issue #274.
 - Changed: the session detail title says `stopped: rate limit` or `stopped: usage limit`, and the Health cell of a limit stop takes the warning colour. A looping row stays red. The text is unchanged. Issue #275.
 - Fixed: a burn rate needs 15 minutes of snapshots (the run's first and newest snapshots at least 900 s apart). A shorter span gives `null`, so `burn_percent_per_hour` and the header rate change for short spans. The forecast end is capped at 100, and the back-test skips a window with no 15 minute run. Issue #231.
