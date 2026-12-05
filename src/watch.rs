@@ -9,11 +9,11 @@ use std::time::Duration;
 use notify::{RecursiveMode, Watcher};
 use serde_json::{json, Value};
 
-use crate::actions;
 use crate::claude::{Session, Source};
 use crate::plain::SCHEMA_VERSION;
 use crate::procs::{RECENT_SECS, STALLED_SECS};
 use crate::ratelimit::{window_kind, RateLimits, Window};
+use crate::{actions, hooks};
 
 /// Every event name the schema allows.
 pub const EVENTS: [&str; 10] = [
@@ -278,25 +278,52 @@ fn denial_event(time: i64, id: &str, src: Source) -> Value {
     e
 }
 
-/// The PermissionDenied line count per session id, from the last read.
-pub type Denials = BTreeMap<String, u64>;
+/// Seen PermissionDenied lines: session id -> hook line time -> how many lines with that time were seen. A line has
+/// no id, so two lines in the same second are told apart only by their count: the second one is a new line when the
+/// count for that second grows. Kept for the whole watch, also for a session that left the list.
+pub type Denials = BTreeMap<String, BTreeMap<i64, u64>>;
 
-pub fn denials(sessions: &[Session]) -> Denials {
-    sessions.iter().filter_map(|s| Some((s.id.clone(), s.permission_denials?))).collect()
+fn times(s: &Session) -> BTreeMap<i64, u64> {
+    let mut m = BTreeMap::new();
+    for t in &s.denial_times {
+        *m.entry(*t).or_insert(0) += 1;
+    }
+    m
 }
 
-/// The `permission_denied` events for the lines each session gained. A session missing from `old` had none. A count that
-/// fell (the sink rotated) gives no event.
-pub fn diff_denials(old: &Denials, sessions: &[Session], time: i64) -> Vec<Value> {
+pub fn denials(sessions: &[Session]) -> Denials {
+    sessions.iter().filter(|s| s.permission_denials.is_some()).map(|s| (s.id.clone(), times(s))).collect()
+}
+
+/// The `permission_denied` events for the lines each session gained, and the next seen state. A line is new when its
+/// time has more lines in the sink than were seen. Rotation drops old lines, which only lowers a count: the new line
+/// still gives one event. A session missing from `sessions` keeps its seen state.
+pub fn diff_denials(old: &Denials, sessions: &[Session], time: i64) -> (Vec<Value>, Denials) {
     let mut out = Vec::new();
-    for s in sessions {
-        let Some(new) = s.permission_denials else { continue };
-        let before = old.get(&s.id).copied().unwrap_or(0);
-        for _ in 0..new.saturating_sub(before) {
-            out.push(denial_event(time, &s.id, s.source));
+    let mut next = old.clone();
+    for s in sessions.iter().filter(|s| s.permission_denials.is_some()) {
+        let now = times(s);
+        let before = old.get(&s.id);
+        for (t, n) in &now {
+            let seen = before.and_then(|b| b.get(t)).copied().unwrap_or(0);
+            for _ in 0..n.saturating_sub(seen) {
+                out.push(denial_event(time, &s.id, s.source));
+            }
         }
+        next.insert(s.id.clone(), now);
     }
-    out
+    (out, next)
+}
+
+/// Drops seen lines older than the oldest PermissionDenied line still in the sink: those lines are gone and cannot
+/// come back, so their keys are no longer needed. With no such line left, all state goes. Keeps the state at most as
+/// big as the sink.
+pub fn prune_denials(d: &mut Denials, oldest: Option<i64>) {
+    let floor = oldest.unwrap_or(i64::MAX);
+    for m in d.values_mut() {
+        m.retain(|t, _| *t >= floor);
+    }
+    d.retain(|_, m| !m.is_empty());
 }
 
 /// The events that turn `old` into `new`. A new id is `session_started`. A health change to `gone`, or an id
@@ -367,6 +394,7 @@ fn drain(rx: &mpsc::Receiver<()>) {
 pub fn run(
     sources: &[(&str, PathBuf)],
     extra: Option<&std::path::Path>,
+    sink: Option<&std::path::Path>,
     db: Option<&std::path::Path>,
     alerts: &actions::Alerts,
     mut read: impl FnMut() -> (Vec<Session>, BTreeMap<String, RateLimits>),
@@ -443,8 +471,12 @@ pub fn run(
         let next_reached = reached(&rates, t);
         let mut events = diff(&last, &next, t);
         events.extend(diff_reached(&last_reached, &next_reached, &sessions, t));
-        events.extend(diff_denials(&last_denials, &sessions, t));
-        last_denials = denials(&sessions);
+        let (denial_events, next_denials) = diff_denials(&last_denials, &sessions, t);
+        events.extend(denial_events);
+        last_denials = next_denials;
+        if let Some(p) = sink {
+            prune_denials(&mut last_denials, hooks::oldest_denial(p));
+        }
         // A limit hit while its source has no session is not marked seen, so the first session that appears gets it.
         last_reached = remember(&last_reached, next_reached, &sessions);
         let (usage_events, next_usage) = usage_crossings(&last_usage, &rates, &sessions, t);
@@ -486,10 +518,18 @@ pub fn run(
 mod tests {
     use super::*;
 
+    fn denied(id: &str, times: &[i64]) -> Session {
+        Session {
+            id: id.into(),
+            permission_denials: Some(times.len() as u64),
+            denial_times: times.to_vec(),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn two_denials_in_one_read_give_two_events() {
-        let s = vec![Session { id: "a".into(), permission_denials: Some(2), ..Default::default() }];
-        let ev = diff_denials(&Denials::new(), &s, 5);
+        let (ev, _) = diff_denials(&Denials::new(), &[denied("a", &[5, 6])], 9);
         assert_eq!(ev.len(), 2);
         assert!(ev.iter().all(|e| e["event"] == "permission_denied" && e["reason"] == "permission_denied"));
     }
@@ -497,25 +537,49 @@ mod tests {
     #[test]
     fn denial_and_next_record_in_one_read_give_one_event() {
         // The record after the denial ends the blocked health, but the line still counts once.
-        let s = vec![Session {
-            id: "a".into(),
-            health: Some("alive"),
-            last_record: Some(9),
-            permission_denials: Some(1),
-            ..Default::default()
-        }];
-        let ev = diff_denials(&Denials::new(), &s, 5);
+        let s = vec![Session { id: "a".into(), health: Some("alive"), last_record: Some(9), ..denied("a", &[5]) }];
+        let (ev, seen) = diff_denials(&Denials::new(), &s, 5);
         assert_eq!(ev.len(), 1);
         assert!(diff(&State::new(), &state(&s), 5).iter().all(|e| e["event"] != "permission_denied"));
-        // The next read with the same count gives nothing.
-        assert!(diff_denials(&denials(&s), &s, 6).is_empty());
+        // The next read with the same lines gives nothing.
+        assert!(diff_denials(&seen, &s, 6).0.is_empty());
     }
 
+    /// Rotation drops the old lines (times 100 and 101) and a new denial (102) lands in the same read: one event.
     #[test]
-    fn a_falling_count_gives_no_event() {
-        let s = vec![Session { id: "a".into(), permission_denials: Some(1), ..Default::default() }];
-        let old = Denials::from([("a".to_string(), 3)]);
-        assert!(diff_denials(&old, &s, 5).is_empty());
+    fn rotation_with_new_denial_in_same_read_gives_one_event() {
+        let (_, seen) = diff_denials(&Denials::new(), &[denied("a", &[100, 101])], 101);
+        // Old count was 2, new count is 1: the old code gave no event here.
+        let (ev, mut seen) = diff_denials(&seen, &[denied("a", &[102])], 103);
+        assert_eq!(ev.len(), 1);
+        prune_denials(&mut seen, Some(102));
+        assert_eq!(seen, Denials::from([("a".to_string(), BTreeMap::from([(102, 1)]))]));
+    }
+
+    /// A session that leaves the list keeps its seen lines, so when it comes back its old lines give no event.
+    #[test]
+    fn session_leaving_and_returning_gives_no_repeat_events() {
+        let (ev, seen) = diff_denials(&Denials::new(), &[denied("a", &[100])], 101);
+        assert_eq!(ev.len(), 1);
+        let (ev, seen) = diff_denials(&seen, &[], 102);
+        assert!(ev.is_empty());
+        let (ev, seen) = diff_denials(&seen, &[denied("a", &[100])], 103);
+        assert!(ev.is_empty());
+        // Once the sink has no line older than 100 (none left at all), the state goes.
+        let mut seen = seen;
+        prune_denials(&mut seen, None);
+        assert!(seen.is_empty());
+    }
+
+    /// Two lines with the same second: each is one event, told apart by count (the 2nd line at that second).
+    /// Limit: if rotation drops one of those lines and a new one arrives in the same read, that new line is missed.
+    #[test]
+    fn two_lines_in_the_same_second_are_two_events_then_none() {
+        let (ev, seen) = diff_denials(&Denials::new(), &[denied("a", &[100, 100])], 101);
+        assert_eq!(ev.len(), 2);
+        assert!(diff_denials(&seen, &[denied("a", &[100, 100])], 102).0.is_empty());
+        let (ev, _) = diff_denials(&seen, &[denied("a", &[100, 100, 100])], 103);
+        assert_eq!(ev.len(), 1);
     }
 
     fn st(items: &[(&str, Option<&'static str>)]) -> State {
@@ -902,6 +966,7 @@ mod tests {
             };
             run(
                 &dirs,
+                None,
                 None,
                 None,
                 &actions::Alerts::default(),
