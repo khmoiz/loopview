@@ -32,6 +32,19 @@ fn no_data_names_demo_and_no_source_lines() {
 }
 
 #[test]
+fn empty_hermes_folder_gives_no_hermes_line() {
+    let home = temp("hermes-empty");
+    let cwd = temp("hermes-empty-cwd");
+    std::fs::create_dir_all(home.join(".hermes")).unwrap();
+    let (code, err) = run(&cwd, &home);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("try loopview --demo"), "{err}");
+    assert!(!err.contains("--hermes"), "{err}");
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
+#[test]
 fn fake_codex_folder_names_codex() {
     let home = temp("codex");
     let cwd = temp("codex-cwd");

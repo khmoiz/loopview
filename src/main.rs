@@ -277,13 +277,13 @@ fn main() -> ExitCode {
 /// Next steps when no metrics file loads: `--demo`, then each agent folder that exists here (names only, no paths).
 fn next_steps() -> Vec<String> {
     let mut steps = vec!["next step: try loopview --demo".to_string()];
-    let folders = [
-        ("Claude Code", "claude-code", claude::default_dir()),
-        ("Codex", "codex", codex::default_dir()),
-        ("Hermes", "hermes", hermes::default_db().parent().map(Path::to_path_buf).unwrap_or_default()),
+    let found = [
+        ("Claude Code", "claude-code", claude::default_dir().is_dir()),
+        ("Codex", "codex", codex::default_dir().is_dir()),
+        ("Hermes", "hermes", hermes::default_db().is_file()),
     ];
-    for (tool, flag, dir) in folders {
-        if dir.is_dir() {
+    for (tool, flag, here) in found {
+        if here {
             steps.push(format!("found {tool} data: try loopview --{flag}"));
         }
     }
