@@ -187,6 +187,50 @@ fn demo_watch_creates_no_events_folder() {
     assert!(!events.parent().unwrap().exists(), "demo --watch created the events folder");
 }
 
+/// A session id from demo/sessions.json (health `alive`). A hook line for it must not reach a demo run.
+const DEMO_ID: &str = "7f3a9c21-4b8e-4d2a-9e61-0c5d8b2f1a47";
+
+/// The first object in `v` (depth first) whose `id` is `id`.
+fn find_session<'a>(v: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+    match v {
+        serde_json::Value::Object(m) if m.get("id").and_then(|x| x.as_str()) == Some(id) => Some(v),
+        serde_json::Value::Object(m) => m.values().find_map(|x| find_session(x, id)),
+        serde_json::Value::Array(a) => a.iter().find_map(|x| find_session(x, id)),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_demo_run_ignores_hook_events_for_its_sessions() {
+    // A PermissionDenied hook line for a demo session, in LOOPVIEW_EVENTS and in the default events path under HOME.
+    // A demo run must show the demo values: no permission denial, and the demo health.
+    let home = fake_home("demo-hooks");
+    let line = format!(
+        "{{\"time\": 1796000000, \"event\": \"PermissionDenied\", \"session\": \"{DEMO_ID}\", \"tool\": \"Bash\"}}\n"
+    );
+    std::fs::write(home.join("events.jsonl"), &line).unwrap();
+    std::fs::create_dir_all(home.join("state/loopview")).unwrap();
+    std::fs::write(home.join("state/loopview/events.jsonl"), &line).unwrap();
+
+    let (json, ok) = run(&home, &["--demo", "--json"], "");
+    assert!(ok, "demo --json must run: {json}");
+    let v: serde_json::Value = serde_json::from_str(&json).expect("demo --json is JSON");
+    let s = find_session(&v, DEMO_ID).expect("the demo session is in --json");
+    assert!(s["permission_denials"].is_null(), "demo --json read the hook line: {s}");
+    assert_eq!(s["health"], "alive", "demo --json health must be the demo value: {s}");
+
+    let call = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"get_session\",\"arguments\":{{\"id\":\"{DEMO_ID}\"}}}}}}\n"
+    );
+    let (mcp, _) = run(&home, &["--demo", "--mcp"], &call);
+    let reply: serde_json::Value = serde_json::from_str(mcp.lines().next().unwrap_or("")).expect("an MCP reply");
+    let text = reply["result"]["content"][0]["text"].as_str().expect("MCP text");
+    let inner: serde_json::Value = serde_json::from_str(text).expect("MCP text is JSON");
+    let s = find_session(&inner, DEMO_ID).expect("the demo session is in get_session");
+    assert!(s["permission_denials"].is_null(), "demo --mcp read the hook line: {s}");
+    assert_eq!(s["health"], "alive", "demo --mcp health must be the demo value: {s}");
+}
+
 #[test]
 fn every_demo_mode_leaves_the_fake_sources_out() {
     let home = fake_home("modes");
