@@ -312,11 +312,16 @@ fn run_with_input(argv: &[String], timeout: Duration, stop: &AtomicBool, input: 
         Ok(child) => child,
         Err(e) => return Outcome::Failed(e.to_string()),
     };
-    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
-        // A short event line fits the pipe buffer, so this write does not wait; a child that quit early gives an error we ignore.
-        let _ = pipe.write_all(text.as_bytes());
-    }
+    // The clock starts before the write: a child that never reads stdin must not block past the timeout.
     let deadline = Instant::now() + timeout;
+    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
+        // A thread does the write. A full pipe blocks it, and the loop below kills the child at the deadline,
+        // which ends the write with an error we ignore. Dropping the pipe closes stdin.
+        let text = text.to_string();
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(text.as_bytes());
+        });
+    }
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Outcome::Exited(status.code()),
@@ -395,11 +400,6 @@ fn result_text(outcome: &Outcome) -> String {
     }
 }
 
-/// Runs one alert with the event line on stdin, at the default timeout. Logs one line. See `run_alert_with`.
-pub fn run_alert(name: &str, argv: &[String], line: &str, log: &Path, now: i64) -> Outcome {
-    run_alert_with(name, argv, line, log, now, Duration::from_secs(DEFAULT_TIMEOUT_S as u64))
-}
-
 /// Runs one alert: argv as configured (no placeholders, no shell), `line` on stdin, output discarded, killed at
 /// `timeout`. Appends one log line with the event name, the result and the run time in ms. Never logs output.
 pub fn run_alert_with(name: &str, argv: &[String], line: &str, log: &Path, now: i64, timeout: Duration) -> Outcome {
@@ -413,6 +413,25 @@ pub fn run_alert_with(name: &str, argv: &[String], line: &str, log: &Path, now: 
         &format!("{}\talert\t{}\t{}\t{ms} ms\n", data::iso_utc(now), clean(name), clean(&result_text(&outcome))),
     );
     outcome
+}
+
+/// Total time for all alerts of one `--watch` read. Alerts left when it is spent are skipped.
+pub const ALERT_BUDGET: Duration = Duration::from_secs(DEFAULT_TIMEOUT_S as u64);
+
+/// Runs the alerts of one read in order, one at a time. Each gets its timeout, cut to the time left in `budget`.
+/// An alert that starts after the budget is spent is not run: it logs `skipped` with its event name.
+/// `runs` holds (event name, argv, event line).
+pub fn run_alerts(runs: &[(&str, &[String], &str)], log: &Path, now: i64, budget: Duration) {
+    let start = Instant::now();
+    let timeout = Duration::from_secs(DEFAULT_TIMEOUT_S as u64);
+    for (name, argv, line) in runs {
+        let left = budget.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            let _ = append_log(log, &format!("{}\talert\t{}\tskipped\t0 ms\n", data::iso_utc(now), clean(name)));
+            continue;
+        }
+        run_alert_with(name, argv, line, log, now, timeout.min(left));
+    }
 }
 
 fn clean(s: &str) -> String {
