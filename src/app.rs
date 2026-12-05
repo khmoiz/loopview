@@ -16,18 +16,9 @@ pub const PAGES: usize = 11;
 /// Seconds the footer shows "reloaded HH:MM:SS" after a reload.
 pub const RELOAD_SHOWN_SECS: i64 = 3;
 
-/// The clock of a UTC epoch: the fallback when no generated time is known.
-const UTC_BASE: &str = "1970-01-01T00:00:00+00:00";
-
 /// Epoch seconds now.
 fn wall_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
-}
-
-/// `HH:MM:SS` of an epoch in the clock `offset` seconds east of UTC.
-pub fn clock_hms(epoch: i64, offset: i64) -> String {
-    let s = (epoch + offset).rem_euclid(86_400);
-    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,8 +210,10 @@ pub struct App {
     jump: Option<Page>,
     /// The session whose requests the Sessions page shows; None shows the session list.
     pub session: Option<String>,
-    /// Local UTC offset in seconds for request times. 0 is UTC; main sets the real one.
+    /// Local UTC offset in seconds for every human-facing time. 0 is UTC; main sets the real one.
     pub utc_offset: i64,
+    /// The local zone's short name (`EST`), shown once next to the header time. `UTC` until main sets it.
+    pub zone: String,
 }
 
 impl App {
@@ -268,6 +261,7 @@ impl App {
             jump: None,
             session: None,
             utc_offset: 0,
+            zone: "UTC".to_string(),
         }
     }
 
@@ -348,10 +342,9 @@ impl App {
         }
     }
 
-    /// The footer's "reloaded HH:MM:SS", in the clock of the flow file (or UTC when there is none).
+    /// The footer's "reloaded HH:MM:SS", in the local clock like every other human time.
     fn mark_reloaded(&mut self) {
-        let base = self.flow.as_ref().map_or(self.metrics.generated.as_str(), |f| f.generated.as_str());
-        let clock = data::clock_at(base, self.now).or_else(|| data::clock_at(UTC_BASE, self.now)).unwrap_or_default();
+        let clock = crate::claude::hms(Some(self.now), self.utc_offset);
         self.status = Some(format!("reloaded {clock}"));
         self.reloaded_at = Some(self.now);
     }

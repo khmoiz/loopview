@@ -108,14 +108,17 @@ fn split_response_is_one_request_row() {
 #[test]
 fn plain_lists_requests_one_line_each_under_a_header() {
     let i = claude::read_dir(Path::new(DIR));
-    let text = loopview::plain::requests(&i.sessions, 0, None).unwrap();
+    let text = loopview::plain::requests(&i.sessions, 0, "UTC", None).unwrap();
     let mut lines = text.lines();
-    assert!(lines.next().unwrap().starts_with("Requests of the newest 4 sessions: session time"), "{text}");
+    assert!(
+        lines.next().unwrap().starts_with("Requests of the newest 4 sessions, times in UTC: session time"),
+        "{text}"
+    );
     let want: u64 = i.sessions.iter().map(|s| s.turns).sum();
     assert_eq!(lines.clone().count() as u64, want, "{text}");
     assert!(lines.all(|l| l.split(' ').count() == 7), "{text}");
     assert!(text.contains("b0000334 10:00:00 model-b 1053 9 err Read,Grep\n"), "{text}");
-    assert_eq!(loopview::plain::requests(&[], 0, None).unwrap(), "");
+    assert_eq!(loopview::plain::requests(&[], 0, "UTC", None).unwrap(), "");
 }
 
 /// The provider comes from the model prefix: a `claude-` model gives anthropic, and a model with no known prefix stays None.

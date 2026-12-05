@@ -187,18 +187,17 @@ pub fn summary(m: &Metrics, now: i64) -> String {
 }
 
 fn age(min: Option<f64>) -> String {
+    // The same formatter as the Flow page, so one value reads the same on both (API-20: `4d 14h`).
     match min {
         None => "-".to_string(),
-        Some(m) if m < 90.0 => format!("{m:.0}m"),
-        Some(m) if m < 2880.0 => format!("{:.0}h", m / 60.0),
-        Some(m) => format!("{:.0}d", m / 1440.0),
+        Some(_) => crate::ui::age_text(min),
     }
 }
 
 fn card_row(c: &QueueCard) -> String {
     let name = visible(c.code.as_deref().unwrap_or(&c.id));
     let (queue, state, title) = (visible(&c.queue), visible(&c.state), visible(&c.title));
-    format!("  {name:<24} {queue:<16} {state:<7} {:>4}  {title}", age(c.age_min))
+    format!("  {name:<24} {queue:<16} {state:<7} {:>6}  {title}", age(c.age_min))
 }
 
 // The Queue page as lines, owner queue first. Lines that start in column 0 are headings.
@@ -286,7 +285,7 @@ fn field(s: &str) -> String {
 
 /// One line per request, under a header. With `session`, the sessions whose id starts with it (all of them);
 /// else the newest PLAIN_REQUEST_SESSIONS. Err when the prefix matches none. Names and numbers only.
-pub fn requests(list: &[Session], offset: i64, session: Option<&str>) -> Result<String, String> {
+pub fn requests(list: &[Session], offset: i64, zone: &str, session: Option<&str>) -> Result<String, String> {
     if session.is_none() && list.is_empty() {
         return Ok(String::new());
     }
@@ -299,7 +298,8 @@ pub fn requests(list: &[Session], offset: i64, session: Option<&str>) -> Result<
         Some(p) => format!("Requests of sessions starting with {}", field(p)),
         None => format!("Requests of the newest {} sessions", picked.len()),
     };
-    let mut out = format!("{head}: session time model prompt output error tools\n");
+    // The time column is local; the zone is named once, here.
+    let mut out = format!("{head}, times in {}: session time model prompt output error tools\n", field(zone));
     for s in picked {
         let id: String = visible(&s.id).chars().take(8).collect();
         for r in &s.requests {
@@ -341,20 +341,20 @@ mod tests {
     #[test]
     fn session_prefix_lists_every_match_and_none_is_an_error() {
         let list = vec![session("aa11", "m", "Read"), session("bb22", "m", "Read"), session("aa99", "m", "Read")];
-        let out = requests(&list, 0, Some("aa")).unwrap();
-        assert!(out.starts_with("Requests of sessions starting with aa:"), "{out}");
+        let out = requests(&list, 0, "UTC", Some("aa")).unwrap();
+        assert!(out.starts_with("Requests of sessions starting with aa, times in UTC:"), "{out}");
         assert_eq!(out.lines().count(), 3, "header plus one row per matching session\n{out}");
         assert!(!out.contains("bb22"));
-        let err = requests(&list, 0, Some("zz")).unwrap_err();
+        let err = requests(&list, 0, "UTC", Some("zz")).unwrap_err();
         assert_eq!(err, "No session id starts with zz.\n");
-        assert!(requests(&[], 0, Some("aa")).is_err());
+        assert!(requests(&[], 0, "UTC", Some("aa")).is_err());
     }
 
     #[test]
     fn without_session_only_the_newest_five_are_listed() {
         let list: Vec<Session> = (0..7).map(|i| session(&format!("s{i}"), "m", "Read")).collect();
-        let out = requests(&list, 0, None).unwrap();
-        assert!(out.starts_with("Requests of the newest 5 sessions:"), "{out}");
+        let out = requests(&list, 0, "UTC", None).unwrap();
+        assert!(out.starts_with("Requests of the newest 5 sessions, times in UTC:"), "{out}");
         assert_eq!(out.lines().count(), 6);
         assert!(!out.contains("s5 "));
     }
@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn spaces_in_model_and_tool_names_become_underscores() {
         let list = vec![session("aa11", "gpt 4o mini", "Web Search")];
-        let out = requests(&list, 0, None).unwrap();
+        let out = requests(&list, 0, "UTC", None).unwrap();
         let row = out.lines().nth(1).unwrap();
         assert_eq!(row.split(' ').count(), 7, "{row}");
         assert!(row.contains(" gpt_4o_mini ") && row.ends_with(" Web_Search"), "{row}");
