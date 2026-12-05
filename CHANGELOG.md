@@ -12,6 +12,7 @@ One line per change. Issue and PR numbers are in brackets.
 - Fixed: MCP tools refuse an unknown argument name with `isError: true` that names it (`unknown argument: limt`), not ignore it. Issue #303.
 - Fixed: `--demo` moves its times to the run's clock, so its Health data age reads 0 h (no Fix line), `--json` and `--plain` agree, `--mcp --demo` `recent_errors` lists its sessions, and a demo session's context percent and context time are set together. Issues #297, #298, #308.
 - Fixed: the footer lists only the keys that work on the current page (Sessions `f`, and `s` or `f` on Health, Fails, Tokens, CVs and the Sessions detail view, are gone). `? keys` and `q quit` stay on the footer at 60, 80 and 120 columns. Issues #296, #301, #305.
+- Fixed: Esc goes back from a card or page that a jump opened (Fails, Enter on a finding), so it no longer quits the app. Esc still quits after a Tab or a page key. Issue #294.
 
 ## v0.14.0
 

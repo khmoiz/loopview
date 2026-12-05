@@ -4316,7 +4316,7 @@ mod render_tests {
         ));
         let rows = screen_app(&app, 120, 24);
         assert!(rows[23].contains("Esc/Bksp back"), "card detail: {:?}", rows[23]);
-        // A card opened from Failures: Esc quits there (#322), so the footer does not offer it.
+        // A card opened from Failures: Esc goes back to Failures, so the footer offers it.
         let mut app = footer_app(Page::Failures, false);
         app.handle_key(crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Enter,
@@ -4324,7 +4324,7 @@ mod render_tests {
         ));
         assert_eq!(app.page, Page::Cards, "Enter on a failed card jumps to Cards");
         let rows = screen_app(&app, 120, 24);
-        assert!(!rows[23].contains("Esc"), "jump from Failures: {:?}", rows[23]);
+        assert!(rows[23].contains("Esc/Bksp back"), "jump from Failures: {:?}", rows[23]);
     }
 
     #[test]

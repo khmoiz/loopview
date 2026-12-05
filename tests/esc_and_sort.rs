@@ -143,3 +143,43 @@ fn esc_after_a_jump_then_tab_to_a_top_page_quits() {
     assert!(app.quit, "Esc quits on a top page after a jump and a Tab");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// The demo metrics: Failures lists cards, so Enter on a finding jumps to Cards.
+fn demo_app() -> App {
+    let metrics = data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+    App::new(metrics, PathBuf::from("demo.json"), "demo".into(), 0)
+}
+
+#[test]
+fn enter_on_a_finding_then_esc_goes_back_to_fails() {
+    let mut app = demo_app();
+    app.page = Page::Failures;
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.page, Page::Cards, "Enter on a finding opens its card on Cards");
+    esc(&mut app);
+    assert_eq!(app.page, Page::Failures, "Esc goes back to the page the jump came from");
+    assert!(!app.quit, "the app keeps running");
+}
+
+#[test]
+fn esc_after_a_jump_then_tab_quits() {
+    let mut app = demo_app();
+    app.page = Page::Failures;
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Tab);
+    esc(&mut app);
+    assert!(app.quit, "a Tab ends the jump: Esc quits on a top page");
+}
+
+#[test]
+fn esc_after_a_jump_and_tab_back_to_origin_quits() {
+    let mut app = demo_app();
+    app.page = Page::Failures;
+    key(&mut app, KeyCode::Enter);
+    // Tab order runs Cards, Roles, Failures: two Tabs land on the origin page.
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.page, Page::Failures, "Tabs land back on the origin page");
+    esc(&mut app);
+    assert!(app.quit, "no forward move: Esc quits on the origin page after a Tab");
+}
