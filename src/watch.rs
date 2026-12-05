@@ -15,7 +15,7 @@ use crate::procs::{RECENT_SECS, STALLED_SECS};
 use crate::ratelimit::{window_kind, RateLimits, Window};
 
 /// Every event name the schema allows.
-pub const EVENTS: [&str; 7] = [
+pub const EVENTS: [&str; 8] = [
     "session_started",
     "health_changed",
     "session_gone",
@@ -23,7 +23,62 @@ pub const EVENTS: [&str; 7] = [
     "limit_stopped",
     "rate_limit_reached",
     "usage_threshold",
+    "waiting_on_human",
 ];
+
+/// Minutes a session may wait for a human before `waiting_on_human`, when `LOOPVIEW_WAITING_MINUTES` is unset.
+pub const WAITING_MINUTES: i64 = 10;
+
+/// The waiting deadline in seconds from `LOOPVIEW_WAITING_MINUTES`. A value that is not a whole number above 0 is
+/// refused with one line on stderr, and the default is used.
+pub fn waiting_deadline(raw: Option<&str>) -> i64 {
+    let Some(raw) = raw else { return WAITING_MINUTES * 60 };
+    match raw.trim().parse::<i64>() {
+        Ok(m) if m > 0 => m * 60,
+        _ => {
+            eprintln!(
+                "loopview: LOOPVIEW_WAITING_MINUTES must be a whole number of minutes above 0; using {WAITING_MINUTES}"
+            );
+            WAITING_MINUTES * 60
+        }
+    }
+}
+
+/// The sessions whose current spell of `waiting` is past the deadline, as session id to `waiting_since`. An entry
+/// for a spell means its event already fired, so a later read of the same spell gives none.
+pub type Waiting = BTreeMap<String, i64>;
+
+/// One `waiting_on_human` event per waiting spell that is longer than `deadline_s` (a spell is `waiting_since` to
+/// the next read in another health). A spell that ends before the deadline gives none. Sessions past the deadline
+/// are remembered, so the event fires once per spell.
+pub fn diff_waiting(old: &Waiting, sessions: &[Session], time: i64, deadline_s: i64) -> (Vec<Value>, Waiting) {
+    let (mut out, mut new) = (Vec::new(), Waiting::new());
+    for s in sessions {
+        let (Some(since), Some("waiting")) = (s.waiting_since, s.health) else { continue };
+        if time - since <= deadline_s {
+            continue;
+        }
+        if old.get(&s.id) != Some(&since) {
+            out.push(waiting_event(time, s, since, deadline_s));
+        }
+        new.insert(s.id.clone(), since);
+    }
+    (out, new)
+}
+
+fn waiting_event(time: i64, s: &Session, since: i64, deadline_s: i64) -> Value {
+    let mut e = event(time, "waiting_on_human", &s.id, s.source, None, Some("waiting"));
+    let (provider, tool) = match s.source {
+        Source::Claude => (json!("anthropic"), json!("claude-code")),
+        Source::Codex => (json!("openai"), json!("codex")),
+        Source::Hermes => (Value::Null, Value::Null),
+    };
+    e["provider"] = provider;
+    e["tool"] = tool;
+    e["waiting_since"] = json!(since);
+    e["deadline_s"] = json!(deadline_s);
+    e
+}
 
 /// Usage percents that fire `usage_threshold`, ascending. shortcut: fixed thresholds, no rules config yet; upgrade to config when #236 lands.
 pub const THRESHOLDS: [u32; 2] = [80, 95];
@@ -134,7 +189,8 @@ fn source(s: Source) -> &'static str {
 
 fn event(time: i64, name: &str, id: &str, src: Source, from: Option<&str>, to: Option<&str>) -> Value {
     json!({"schema_version": SCHEMA_VERSION, "time": time, "event": name, "session": id, "source": source(src), "from": from, "to": to,
-        "provider": null, "tool": null, "window_kind": null, "threshold": null, "percent": null, "resets_at": null, "reason": null})
+        "provider": null, "tool": null, "window_kind": null, "threshold": null, "percent": null, "resets_at": null, "reason": null,
+        "waiting_since": null, "deadline_s": null})
 }
 
 /// A `limit_stopped` event: the provider and tool of the source (Claude is anthropic, Codex is openai), the reason,
@@ -189,12 +245,16 @@ pub fn diff(old: &State, new: &State, time: i64) -> Vec<Value> {
     out
 }
 
-/// The next time after `now` when a health can change by age alone (alive to stalled, recent to finished).
-pub fn next_due(sessions: &[Session], now: i64) -> Option<i64> {
+/// The next time after `now` when a health can change by age alone (alive to stalled, recent to finished), or a
+/// waiting spell passes its deadline (`waiting_since` + `deadline_s` + 1). This is the only timer.
+pub fn next_due(sessions: &[Session], now: i64, deadline_s: i64) -> Option<i64> {
     sessions
         .iter()
-        .filter_map(|s| s.last_record)
-        .flat_map(|t| [t + STALLED_SECS + 1, t + RECENT_SECS + 1])
+        .flat_map(|s| {
+            let age = s.last_record.into_iter().flat_map(|t| [t + STALLED_SECS + 1, t + RECENT_SECS + 1]);
+            let waiting = (s.health == Some("waiting")).then_some(s.waiting_since).flatten();
+            age.chain(waiting.map(|w| w + deadline_s + 1))
+        })
         .filter(|t| *t > now)
         .min()
 }
@@ -219,6 +279,7 @@ pub fn run(
     db: Option<&std::path::Path>,
     mut read: impl FnMut() -> (Vec<Session>, BTreeMap<String, RateLimits>),
     now: impl Fn() -> i64,
+    deadline_s: i64,
     out: &mut impl Write,
 ) -> Result<(), String> {
     for (agent, d) in sources {
@@ -263,8 +324,10 @@ pub fn run(
     let mut last = state(&sessions);
     let mut last_reached = reached(&rates, now());
     let mut last_usage = usage_crossings(&Usage::new(), &rates, &sessions, now()).1;
+    // Waits already past the deadline at the start are not reported (the start is the baseline, as for the others).
+    let mut last_waiting = diff_waiting(&Waiting::new(), &sessions, now(), deadline_s).1;
     loop {
-        let wait = next_due(&sessions, now()).map(|t| Duration::from_secs((t - now()).max(0) as u64));
+        let wait = next_due(&sessions, now(), deadline_s).map(|t| Duration::from_secs((t - now()).max(0) as u64));
         let woke = match wait {
             Some(w) => rx.recv_timeout(w).map_err(|e| e == mpsc::RecvTimeoutError::Disconnected),
             None => rx.recv().map_err(|_| true),
@@ -286,6 +349,9 @@ pub fn run(
         let (usage_events, next_usage) = usage_crossings(&last_usage, &rates, &sessions, t);
         events.extend(usage_events);
         last_usage = next_usage;
+        let (waiting_events, next_waiting) = diff_waiting(&last_waiting, &sessions, t, deadline_s);
+        events.extend(waiting_events);
+        last_waiting = next_waiting;
         for e in events {
             // A closed reader (`| head -1`) is a normal end, not an error.
             if writeln!(out, "{e}").and_then(|()| out.flush()).is_err() {
@@ -526,9 +592,68 @@ mod tests {
     #[test]
     fn next_due_is_the_nearest_age_boundary() {
         let s = |t| Session { last_record: Some(t), ..Default::default() };
-        assert_eq!(next_due(&[s(100), s(50)], 100), Some(50 + STALLED_SECS + 1));
-        assert_eq!(next_due(&[s(0)], STALLED_SECS + 1), Some(RECENT_SECS + 1));
-        assert_eq!(next_due(&[s(0)], RECENT_SECS + 1), None);
+        assert_eq!(next_due(&[s(100), s(50)], 100, 600), Some(50 + STALLED_SECS + 1));
+        assert_eq!(next_due(&[s(0)], STALLED_SECS + 1, 600), Some(RECENT_SECS + 1));
+        assert_eq!(next_due(&[s(0)], RECENT_SECS + 1, 600), None);
+    }
+
+    /// A waiting session: `waiting_since` is the hook event time, `health` is `waiting`.
+    fn waiting(id: &str, since: i64) -> Session {
+        Session { id: id.into(), health: Some("waiting"), waiting_since: Some(since), ..Default::default() }
+    }
+
+    #[test]
+    fn waiting_past_the_deadline_fires_once_per_spell() {
+        let d = 600;
+        let mut last = Waiting::new();
+        let s = vec![waiting("a", 100)];
+        // At the deadline exactly: not yet. One second past: one event.
+        let (ev, next) = diff_waiting(&last, &s, 700, d);
+        assert!(ev.is_empty());
+        last = next;
+        let (ev, next) = diff_waiting(&last, &s, 701, d);
+        assert_eq!(ev.len(), 1);
+        assert_eq!(
+            (&ev[0]["event"], &ev[0]["session"], &ev[0]["to"], &ev[0]["waiting_since"], &ev[0]["deadline_s"]),
+            (&json!("waiting_on_human"), &json!("a"), &json!("waiting"), &json!(100), &json!(600))
+        );
+        assert_eq!((&ev[0]["provider"], &ev[0]["tool"]), (&json!("anthropic"), &json!("claude-code")));
+        last = next;
+        // Still waiting on the next read: no second event.
+        let (ev, next) = diff_waiting(&last, &s, 800, d);
+        assert!(ev.is_empty());
+        last = next;
+        // A new spell (waiting again from event time 900) fires again, once its own deadline passes.
+        assert!(diff_waiting(&last, &[waiting("a", 900)], 1500, d).0.is_empty());
+        let (ev, _) = diff_waiting(&last, &[waiting("a", 900)], 1501, d);
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0]["waiting_since"], json!(900));
+    }
+
+    #[test]
+    fn waiting_that_moves_on_before_the_deadline_gives_no_event() {
+        let d = 600;
+        let (_, kept) = diff_waiting(&Waiting::new(), &[waiting("a", 100)], 400, d);
+        let alive = vec![Session { id: "a".into(), health: Some("alive"), ..Default::default() }];
+        let (ev, _) = diff_waiting(&kept, &alive, 800, d);
+        assert!(ev.is_empty());
+        // Past the deadline by the clock, but it is no longer waiting: still none.
+        let (ev, _) = diff_waiting(&Waiting::new(), &alive, 5000, d);
+        assert!(ev.is_empty());
+    }
+
+    #[test]
+    fn next_due_includes_the_waiting_deadline() {
+        let s = waiting("a", 100);
+        assert_eq!(next_due(&[s], 100, 600), Some(701));
+    }
+
+    #[test]
+    fn deadline_env_value_is_checked() {
+        assert_eq!(waiting_deadline(None), 600);
+        assert_eq!(waiting_deadline(Some("3")), 180);
+        assert_eq!(waiting_deadline(Some("0")), 600);
+        assert_eq!(waiting_deadline(Some("soon")), 600);
     }
 
     #[test]
@@ -561,7 +686,7 @@ mod tests {
                 r.fetch_add(1, Ordering::SeqCst);
                 (Vec::new(), BTreeMap::new())
             };
-            run(&dirs, None, None, read, || 0, &mut std::io::sink())
+            run(&dirs, None, None, read, || 0, 600, &mut std::io::sink())
         });
         let wait_for = |n: usize| {
             let end = std::time::Instant::now() + Duration::from_secs(5);

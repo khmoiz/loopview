@@ -94,9 +94,11 @@ $ loopview --json --claude-code tests/fixtures/claude_code --session d0000001 | 
 
 `--watch` keeps the process open. It reads a baseline first, then prints one line for each change. It prints no line at start.
 
-Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping`, `limit_stopped`, `rate_limit_reached` and `usage_threshold`. `limit_stopped` fires once when health enters `limit_stopped`: `reason` (`usage_limit` or `rate_limit`), `provider` and `tool` are set. It fires again only after the session resumed and stopped again. `resets_at` is the hold-until time of a Codex `usage_limit` stop (null otherwise). Other events have `reason` null. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
+Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping`, `limit_stopped`, `rate_limit_reached`, `usage_threshold` and `waiting_on_human`. `limit_stopped` fires once when health enters `limit_stopped`: `reason` (`usage_limit` or `rate_limit`), `provider` and `tool` are set. It fires again only after the session resumed and stopped again. `resets_at` is the hold-until time of a Codex `usage_limit` stop (null otherwise). Other events have `reason` null. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
 
 `usage_threshold` fires when a rate-limit window's used percent crosses 80 or 95 upward. It fires once per threshold per window. It fires again only after the window resets: its reset time moves by more than 60 seconds. A drop below the threshold in the same window does not re-arm it. A stale window never fires. Two thresholds crossed in one step give two lines, lower first.
+
+`waiting_on_human` fires once when a session stays in health `waiting` (a permission prompt, from the hook sink) for longer than the deadline. The deadline is `LOOPVIEW_WAITING_MINUTES`, default 10. A value that is not a whole number above 0 is refused with one line, and the default is used. The wait starts at the hook event time, `waiting_since`. The event fires once per waiting spell. A session that leaves `waiting` before the deadline gives no event. A new spell can fire again. `deadline_s` is the deadline in seconds. Provider and tool are set for Claude and Codex, else null. The watch timer also wakes at the deadline.
 
 Fields of `usage_threshold`:
 
