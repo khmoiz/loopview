@@ -1907,10 +1907,10 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             } else {
                 shown
             };
-            // The Health cell takes the theme warning state for a limit stop and a loop. The text carries the state too.
+            // The Health cell of a limit stop takes the theme warning state. The text carries the state too.
             let health_at = cells.len();
             let health = match s.health {
-                Some("looping" | "limit_stopped") => Some((health_at, t.state(State::Amber))),
+                Some("limit_stopped") => Some((health_at, t.state(State::Amber))),
                 _ => None,
             };
             cells.extend([health_cell(s.health).to_string(), clip(&top, tools_w)]);
@@ -3760,16 +3760,23 @@ mod render_tests {
         assert_eq!(limit_label("other"), "stopped: limit");
     }
 
-    /// Style check: the looping Health cell takes the theme amber state (not the red row) and keeps its text.
-    /// Colour is not in the text render, so this test reads the cell style from the buffer.
+    /// Style check, read from the buffer (colour is not in the text render): a limit stop's Health cell is amber,
+    /// and a looping row keeps its red row style, cell included. Without colour, no fg is set.
     #[test]
-    fn health_cell_takes_the_amber_state_and_keeps_its_text() {
+    fn health_cell_style_limit_amber_looping_unchanged() {
+        let theme = Theme::new(true, false);
         let (rows, buf) = rows_of(demo_with_limits(false), Page::Sessions, 120, 40, true);
-        let y = rows.iter().position(|r| r.contains("looping")).expect("looping row");
-        let x = rows[y].split("looping").next().expect("prefix").chars().count() as u16;
-        assert_eq!(buf[(x, y as u16)].fg, Theme::new(true, false).state(State::Amber).fg.expect("amber fg"));
+        let cell = |word: &str| {
+            let y = rows.iter().position(|r| r.contains(word)).expect("row");
+            let x = rows[y].split(word).next().expect("prefix").chars().count() as u16;
+            (x, y as u16)
+        };
+        let (x, y) = cell("limit");
+        assert_eq!(buf[(x, y)].fg, theme.state(State::Amber).fg.expect("amber fg"));
+        let (x, y) = cell("looping");
+        assert_eq!(buf[(x, y)].fg, theme.state(State::Red).fg.expect("red fg"));
         let (_, plain) = rows_of(demo_with_limits(false), Page::Sessions, 120, 40, false);
-        assert_eq!(plain[(x, y as u16)].fg, ratatui::style::Color::Reset);
+        assert_eq!(plain[(x, y)].fg, ratatui::style::Color::Reset);
     }
 
     #[test]
