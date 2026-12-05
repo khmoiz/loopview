@@ -617,7 +617,7 @@ fn coverage_section(codex_sessions: &[Session], codex_dir: &Path, events: &Path,
 /// One back-test line for a provider, tool and window kind: the back-tested windows, the share within 5 points,
 /// the max error and the gate. Numbers only, no target. `no data` when no window was back-tested.
 pub fn backtest_line(label: &str, history: &[RateLimits], kind: &str) -> String {
-    let (n, within, max) = ratelimit::backtest(history, kind);
+    let (n, within, max, skipped) = ratelimit::backtest(history, kind);
     let g = ratelimit::gate(n, within, max);
     let share = if n == 0 { "no data".to_string() } else { format!("{:.1}%", within as f64 * 100.0 / n as f64) };
     let max_text = max.map_or("no data".to_string(), |m| format!("{m:.1} points"));
@@ -625,7 +625,7 @@ pub fn backtest_line(label: &str, history: &[RateLimits], kind: &str) -> String 
         None => "gate pass".to_string(),
         Some(why) => format!("gate fail: {why}"),
     };
-    format!("{label} backtest: windows = {n}, share within 5 points = {share}, max error = {max_text}, {verdict}")
+    format!("{label} backtest: windows = {n} (skipped {skipped}), share within 5 points = {share}, max error = {max_text}, {verdict}")
 }
 
 /// The back-test lines of one source: both window kinds, so a source with no history still shows its lines.

@@ -64,7 +64,7 @@ pub struct Forecast {
 }
 
 /// Projection at reset: `used_percent` now plus `burn_rate` times the hours to reset, from the snapshot time.
-/// Hand-worked (test `forecast_end_and_exhaust_by_hand`): 60% used, 30 %/h, 2 h left: end 60 + 30 × 2 = 120.
+/// Hand-worked (test `forecast_end_and_exhaust_by_hand`): 60% used, 30 %/h, 2 h left: 60 + 30 × 2 = 120, capped to 100.
 /// It crosses 100 after (100 - 60) / 30 = 1.333 h = 4800 s, before the 7200 s reset: exhausts_at = t + 4800.
 /// None when the gate did not pass, the window is stale, or there is no burn rate.
 pub fn forecast(w: &Window) -> Option<Forecast> {
@@ -77,7 +77,8 @@ pub fn forecast(w: &Window) -> Option<Forecast> {
         return None;
     }
     let hours = (resets - t1) as f64 / 3600.0;
-    let end_percent = w.used_percent + burn * hours;
+    // The end is capped at 100: a window cannot be more than full. `exhausts_at` still gives the crossing time.
+    let end_percent = (w.used_percent + burn * hours).min(100.0);
     let exhausts_at = if w.used_percent >= 100.0 {
         Some(t1)
     } else if burn > 0.0 {
@@ -96,7 +97,8 @@ pub fn forecast(w: &Window) -> Option<Forecast> {
 /// the newest snapshot in `history`.
 /// Hand-worked (test `backtest_projects_from_one_hour_before_reset`): 10% at 0 s, 20% at 3600 s (the target is 1 h before
 /// a reset at 7200 s), reset 7200 s. Burn = (20 - 10) / 1 = 10 %/h. Projection = 20 + 10 × 1 = 30. Last observed 33: error 3.
-pub fn backtest(history: &[RateLimits], kind: &str) -> (usize, usize, Option<f64>) {
+/// Returns (back-tested windows, within, max error, skipped closed windows).
+pub fn backtest(history: &[RateLimits], kind: &str) -> (usize, usize, Option<f64>, usize) {
     let mut snaps: Vec<(i64, f64, i64)> = Vec::new();
     for r in history {
         for w in [&r.primary, &r.secondary].into_iter().flatten() {
@@ -105,9 +107,10 @@ pub fn backtest(history: &[RateLimits], kind: &str) -> (usize, usize, Option<f64
             }
         }
     }
-    let Some(now) = history.iter().map(|r| r.time).max() else { return (0, 0, None) };
+    let Some(now) = history.iter().map(|r| r.time).max() else { return (0, 0, None, 0) };
     snaps.sort_by_key(|s| (s.2, s.0));
     let mut errors: Vec<f64> = Vec::new();
+    let mut skipped = 0usize;
     let mut i = 0;
     while i < snaps.len() {
         let mut j = i + 1;
@@ -121,23 +124,26 @@ pub fn backtest(history: &[RateLimits], kind: &str) -> (usize, usize, Option<f64
             continue;
         }
         let target = resets - 3600;
-        let Some(star) = group.iter().min_by_key(|s| ((s.0 - target).abs(), s.0)) else { continue };
+        let Some(star) = group.iter().min_by_key(|s| ((s.0 - target).abs(), s.0)) else {
+            skipped += 1;
+            continue;
+        };
         let upto: Vec<(i64, f64)> = group.iter().filter(|s| s.0 <= star.0).map(|s| (s.0, s.1)).collect();
-        if upto.len() < 2 {
+        // Skipped: fewer than 2 snapshots up to the point, no run, or a run shorter than `MIN_BURN_SPAN_S`.
+        let run = if upto.len() < 2 { None } else { run_start(upto) };
+        let Some((t0, p0)) = run.filter(|(t0, _)| star.0 - t0 >= MIN_BURN_SPAN_S) else {
+            skipped += 1;
             continue;
-        }
-        let Some((t0, p0)) = run_start(upto) else { continue };
-        if star.0 <= t0 {
-            continue;
-        }
+        };
         let burn = (star.1 - p0) / ((star.0 - t0) as f64 / 3600.0);
-        let projection = star.1 + burn * ((resets - star.0) as f64 / 3600.0);
+        // The projection is capped at 100, as `forecast` is.
+        let projection = (star.1 + burn * ((resets - star.0) as f64 / 3600.0)).min(100.0);
         let last = group.iter().max_by_key(|s| s.0).map_or(star.1, |s| s.1);
         errors.push((projection - last).abs());
     }
     let within = errors.iter().filter(|e| **e <= BACKTEST_TOL).count();
     let max = errors.iter().cloned().fold(None, |m: Option<f64>, e| Some(m.map_or(e, |m| m.max(e))));
-    (errors.len(), within, max)
+    (errors.len(), within, max, skipped)
 }
 
 /// The gate of a back-test: passes with at least `BACKTEST_MIN_WINDOWS` windows and `BACKTEST_SHARE` percent within.
@@ -158,19 +164,19 @@ pub fn with_gate(newest: &mut RateLimits, history: &[RateLimits]) {
     for slot in [&mut newest.primary, &mut newest.secondary] {
         let Some(w) = slot.as_mut() else { continue };
         let Some(kind) = window_kind(w.window_minutes) else { continue };
-        let (n, within, max) = backtest(history, kind);
+        let (n, within, max, _) = backtest(history, kind);
         w.gate = Some(gate(n, within, max));
     }
 }
 
 /// The window rate in percent per hour: (newest used_percent - prior used_percent) / hours between their times.
-/// None without a `prior`, with no `observed_at`, with zero or negative elapsed time, or when the window reset
+/// None without a `prior`, with no `observed_at`, with less than `MIN_BURN_SPAN_S` between the prior and the newest, or when the window reset
 /// between them (`resets_at` at or before the newest time).
 /// Hand-worked check (test `burn_rate_from_two_snapshots`): 10% at 1000 s, 25% at 4600 s gives 15 / (3600/3600) = 15.0.
 pub fn burn_rate(w: &Window) -> Option<f64> {
     let (t0, p0) = w.prior?;
     let t1 = w.observed_at?;
-    if t1 <= t0 {
+    if t1 <= t0 || t1 - t0 < MIN_BURN_SPAN_S {
         return None;
     }
     if w.resets_at.is_some_and(|r| r <= t1) {
@@ -180,6 +186,9 @@ pub fn burn_rate(w: &Window) -> Option<f64> {
     let rate = (w.used_percent - p0) / ((t1 - t0) as f64 / 3600.0);
     (rate >= 0.0).then_some(rate)
 }
+
+/// A burn rate needs snapshots at least this many seconds apart (15 minutes): a shorter span gives a rate from noise.
+pub const MIN_BURN_SPAN_S: i64 = 900;
 
 /// Reset times at most this far apart (seconds) are one window (decision loopview.threshold-rearm).
 pub const RESET_JITTER_S: i64 = 60;
@@ -926,19 +935,30 @@ mod forecast_tests {
     }
 
     /// Hand-worked: 60% used at 0 s, prior 30% at -3600 s: burn 30 %/h. Reset at 7200 s (2 h left).
-    /// End = 60 + 30 × 2 = 120. Crosses 100 after 40 / 30 h = 4800 s, before the reset: exhausts_at = 4800.
+    /// End = min(60 + 30 × 2, 100) = 100. Crosses 100 after 40 / 30 h = 4800 s, before the reset: exhausts_at = 4800.
     /// Second window: 40% used, burn 20 %/h: end = 40 + 20 × 2 = 80. Crossing would take 60 / 20 h = 10800 s > 7200: null.
     #[test]
     fn forecast_end_and_exhaust_by_hand() {
         let g = Some(gate(10, 10, Some(1.0)));
         let w = live(60.0, 0, 7200, (-3600, 30.0), g.clone());
         let f = forecast(&w).expect("forecast");
-        assert_eq!(f.end_percent, 120.0);
+        assert_eq!(f.end_percent, 100.0);
         assert_eq!(f.exhausts_at, Some(4800));
         let w2 = live(40.0, 0, 7200, (-3600, 20.0), g);
         let f2 = forecast(&w2).expect("forecast");
         assert_eq!(f2.end_percent, 80.0);
         assert_eq!(f2.exhausts_at, None);
+    }
+
+    /// Minimum span: 10% at 0 s and 20% at 300 s (5 min) give no rate. At 1200 s (20 min) the rate is 10 / (1200/3600) = 30.0.
+    #[test]
+    fn burn_rate_needs_fifteen_minutes() {
+        for (t1, want) in [(300, None), (1200, Some(30.0))] {
+            let mut newest = snap5(t1, 20.0, 20_000);
+            let hist = [snap5(0, 10.0, 20_000), newest.clone()];
+            with_prior(&mut newest, &hist);
+            assert_eq!(burn_rate(newest.primary.as_ref().expect("window")), want, "span {t1} s");
+        }
     }
 
     /// No forecast when the gate failed, even with a burn rate.
@@ -955,7 +975,7 @@ mod forecast_tests {
     #[test]
     fn backtest_projects_from_one_hour_before_reset() {
         let hist = [snap5(0, 10.0, 7200), snap5(3600, 20.0, 7200), snap5(6000, 25.0, 7200), snap5(7300, 33.0, 7200)];
-        let (n, within, max) = backtest(&hist, "5h");
+        let (n, within, max, _) = backtest(&hist, "5h");
         assert_eq!((n, within), (1, 1));
         assert!((max.expect("error") - 3.0).abs() < 1e-9);
     }
@@ -964,7 +984,7 @@ mod forecast_tests {
     #[test]
     fn backtest_skips_a_window_with_one_snapshot_before_the_point() {
         let hist = [snap5(3600, 20.0, 7200), snap5(7300, 33.0, 7200)];
-        assert_eq!(backtest(&hist, "5h"), (0, 0, None));
+        assert_eq!(backtest(&hist, "5h"), (0, 0, None, 1));
     }
 
     /// Demo-style closed windows: 10 windows with error 1 pass. One window at error 6 fails (9 of 10 is 90%).
@@ -972,14 +992,14 @@ mod forecast_tests {
     #[test]
     fn gate_both_ways() {
         let good = demo_closed(&json!({"5h": {"windows": 10, "bad": 0}}), 10_000_000);
-        let (n, within, max) = backtest(&good, "5h");
+        let (n, within, max, _) = backtest(&good, "5h");
         assert_eq!((n, within), (10, 10));
         assert!((max.expect("error") - 1.0).abs() < 1e-6);
         let g = gate(n, within, max);
         assert!(g.passed && g.reason.is_none());
 
         let one_bad = demo_closed(&json!({"5h": {"windows": 10, "bad": 1}}), 10_000_000);
-        let (n, within, max) = backtest(&one_bad, "5h");
+        let (n, within, max, _) = backtest(&one_bad, "5h");
         assert_eq!((n, within), (10, 9));
         assert!((max.expect("error") - 6.0).abs() < 1e-6);
         let g = gate(n, within, max);
@@ -987,7 +1007,7 @@ mod forecast_tests {
         assert_eq!(g.reason, Some("forecast error too high"));
 
         let few = demo_closed(&json!({"5h": {"windows": 9, "bad": 0}}), 10_000_000);
-        let (n, within, max) = backtest(&few, "5h");
+        let (n, within, max, _) = backtest(&few, "5h");
         assert_eq!(gate(n, within, max).reason, Some("not enough data"));
     }
 }

@@ -431,14 +431,14 @@
                 "number",
                 "null"
               ],
-              "description": "Window rate in percent per hour: (newest used_percent minus the oldest used_percent of the same window) divided by the hours between their observed_at. Null with one snapshot only, across a reset, with zero elapsed time, or when the window has no observed_at or no reset time. Null is shown as no data."
+              "description": "Window rate in percent per hour: (newest used_percent minus the oldest used_percent of the same window) divided by the hours between their observed_at. Null with one snapshot only, across a reset, with less than 15 minutes (900 s) between the snapshots, or when the window has no observed_at or no reset time. Null is shown as no data."
             },
             "forecast_end_percent": {
               "type": [
                 "number",
                 "null"
               ],
-              "description": "Projected used share at reset: used_percent plus burn_percent_per_hour times the hours to reset. Null unless the back-test gate of this window kind passed (at least 10 back-tested windows, 95% within 5 points), and null without a burn rate or when stale. Null is not zero risk."
+              "description": "Projected used share at reset, capped at 100: used_percent plus burn_percent_per_hour times the hours to reset. Null unless the back-test gate of this window kind passed (at least 10 back-tested windows, 95% within 5 points), and null without a burn rate or when stale. Null is not zero risk."
             },
             "exhausts_at": {
               "type": [
