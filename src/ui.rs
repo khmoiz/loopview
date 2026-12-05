@@ -389,16 +389,16 @@ fn row(cells: Vec<String>) -> Row<'static> {
 
 /// A row whose cells at the `right` indexes are right-aligned, so numbers line up.
 fn row_right(cells: Vec<String>, right: &[usize]) -> Row<'static> {
-    row_right_with(cells, right, None)
+    row_right_with(cells, right, Vec::new())
 }
 
-/// `row_right` with one cell (index) in its own style.
-fn row_right_with(cells: Vec<String>, right: &[usize], styled: Option<(usize, Style)>) -> Row<'static> {
+/// `row_right` with some cells in their own style.
+fn row_right_with(cells: Vec<String>, right: &[usize], styled: Vec<(usize, Style)>) -> Row<'static> {
     let cell = |(i, c): (usize, String)| {
         let cell = if right.contains(&i) { Cell::from(Line::from(c).right_aligned()) } else { Cell::from(c) };
-        match styled {
-            Some((at, st)) if at == i => cell.style(st),
-            _ => cell,
+        match styled.iter().find(|(at, _)| *at == i) {
+            Some((_, st)) => cell.style(*st),
+            None => cell,
         }
     };
     Row::new(cells.into_iter().enumerate().map(cell).collect::<Vec<_>>())
@@ -1645,6 +1645,15 @@ fn health_cell(h: Option<&str>) -> &str {
     }
 }
 
+/// The detail title for a limit stop: the reason in words. An unknown reason gets the plain `stopped: limit`.
+fn limit_label(reason: &str) -> &'static str {
+    match reason {
+        "rate_limit" => "stopped: rate limit",
+        "usage_limit" => "stopped: usage limit",
+        _ => "stopped: limit",
+    }
+}
+
 /// The entries joined by `, `, cut to `w` columns by whole entries, so no shown entry is cut; `…` marks dropped ones.
 fn whole_entries(entries: &[String], w: usize) -> String {
     let mut shown = String::new();
@@ -1740,7 +1749,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     let rate = session_window_rate(s, app).map(|(provider, label, burn)| format!(" · {provider} {label} {burn}"));
     let width = (area.width as usize).saturating_sub(2);
     // A limit stop names its reason here; the Health column shows only `limit`.
-    let limit = s.limit_reason.map(|r| format!(" · limit {r}")).unwrap_or_default();
+    let limit = s.limit_reason.map(|r| format!(" · {}", limit_label(r))).unwrap_or_default();
     let with = |rate: &str| format!("Session {id} requests · window share {share}{rate}{ctx}{limit} (Bksp back)");
     let full = with(rate.as_deref().unwrap_or(""));
     let title = if full.chars().count() <= width { full } else { with("") };
@@ -1898,8 +1907,14 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             } else {
                 shown
             };
+            // The Health cell takes the theme warning state for a limit stop and a loop. The text carries the state too.
+            let health_at = cells.len();
+            let health = match s.health {
+                Some("looping" | "limit_stopped") => Some((health_at, t.state(State::Amber))),
+                _ => None,
+            };
             cells.extend([health_cell(s.health).to_string(), clip(&top, tools_w)]);
-            let row = row_right_with(cells, right, old_ctx);
+            let row = row_right_with(cells, right, old_ctx.into_iter().chain(health).collect());
             // A looping session is the one to stop or nudge: the whole row takes the error colour.
             // A waiting session needs a human: amber.
             match s.health {
@@ -3736,6 +3751,25 @@ mod render_tests {
         let buf = term.backend().buffer().clone();
         let rows = (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect();
         (rows, buf)
+    }
+
+    #[test]
+    fn limit_label_names_the_reason_and_falls_back() {
+        assert_eq!(limit_label("rate_limit"), "stopped: rate limit");
+        assert_eq!(limit_label("usage_limit"), "stopped: usage limit");
+        assert_eq!(limit_label("other"), "stopped: limit");
+    }
+
+    /// Style check: the looping Health cell takes the theme amber state (not the red row) and keeps its text.
+    /// Colour is not in the text render, so this test reads the cell style from the buffer.
+    #[test]
+    fn health_cell_takes_the_amber_state_and_keeps_its_text() {
+        let (rows, buf) = rows_of(demo_with_limits(false), Page::Sessions, 120, 40, true);
+        let y = rows.iter().position(|r| r.contains("looping")).expect("looping row");
+        let x = rows[y].split("looping").next().expect("prefix").chars().count() as u16;
+        assert_eq!(buf[(x, y as u16)].fg, Theme::new(true, false).state(State::Amber).fg.expect("amber fg"));
+        let (_, plain) = rows_of(demo_with_limits(false), Page::Sessions, 120, 40, false);
+        assert_eq!(plain[(x, y as u16)].fg, ratatui::style::Color::Reset);
     }
 
     #[test]
