@@ -23,6 +23,6 @@
     "threshold": { "type": ["integer", "null"], "description": "usage_threshold: the percent crossed, 80 or 95. Null for other events. shortcut: fixed thresholds, no rules config yet; upgrade to config when #236 lands." },
     "percent": { "type": ["number", "null"], "description": "usage_threshold: the window's used percent at the crossing. May be over 100. Null for other events." },
     "reason": { "type": ["string", "null"], "enum": ["usage_limit", "rate_limit", null], "description": "limit_stopped: usage_limit (Codex UsageLimitExceeded) or rate_limit (Claude API error 429). Null for other events. Never the error text." },
-    "resets_at": { "type": ["integer", "null"], "description": "usage_threshold: Unix time in seconds when the window resets, so an agent knows until when to hold work. Null when the source sent no reset time, or for other events." }
+    "resets_at": { "type": ["integer", "null"], "description": "usage_threshold: Unix time in seconds when the window resets, so an agent knows until when to hold work. limit_stopped: for a Codex usage_limit stop, the time a window whose last snapshot is at 100% resets (hold until then); null for a Claude 429 or when no such window. Null when the source sent no reset time, or for other events." }
   }
 }

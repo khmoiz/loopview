@@ -59,7 +59,7 @@ Hermes sessions (`--hermes`) have `source` `hermes`. Each subagent keeps its own
 
 Limits: Hermes is read with the `sqlite3` command, read-only, so `sqlite3` must be on PATH. `--hermes` works with `--json`, `--plain`, `--watch --json`, `--mcp` and the TUI. A db locked by a Hermes write waits up to 2 s, then `--watch` keeps the last good Hermes read and prints one `loopview:` line. A db path that is not valid UTF-8 is refused with one line.
 
-`health` is one of `looping`, `limit_stopped`, `waiting`, `alive`, `stalled`, `gone`, `no data`, or `null`. `looping` wins over the other states. `limit_stopped` comes next: the agent stopped at a usage limit and no normal turn came after it. Its `limit_reason` is `usage_limit` (Codex) or `rate_limit` (Claude 429), else `null`. A later turn means the session resumed, so the normal rules apply again. The reason kind is the only text read: no error text is kept.
+`health` is one of `looping`, `limit_stopped`, `waiting`, `alive`, `stalled`, `gone`, `no data`, or `null`. `looping` wins over the other states. `limit_stopped` comes next: the agent stopped at a usage limit and no normal turn came after it. Its `limit_reason` is `usage_limit` (Codex) or `rate_limit` (Claude 429), else `null`. A later turn means the session resumed, so the normal rules apply again. The reason kind is the only text read: no error text is kept. A Codex `usage_limit` stop stays `limit_stopped` after 2 h, until the reset of a window whose last snapshot is at 100% (the hold). A Claude 429 keeps the 2 h rule.
 
 Read an unknown value of `health`, `limit_reason` or a `--watch` event kind as unknown. Do not fail on it. New values can come in a minor release. `schema_version` stays 1, because the change is additive.
 
@@ -94,7 +94,7 @@ $ loopview --json --claude-code tests/fixtures/claude_code --session d0000001 | 
 
 `--watch` keeps the process open. It reads a baseline first, then prints one line for each change. It prints no line at start.
 
-Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping`, `limit_stopped`, `rate_limit_reached` and `usage_threshold`. `limit_stopped` fires once when health enters `limit_stopped`: `reason` (`usage_limit` or `rate_limit`), `provider` and `tool` are set. It fires again only after the session resumed and stopped again. Other events have `reason` null. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
+Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping`, `limit_stopped`, `rate_limit_reached` and `usage_threshold`. `limit_stopped` fires once when health enters `limit_stopped`: `reason` (`usage_limit` or `rate_limit`), `provider` and `tool` are set. It fires again only after the session resumed and stopped again. `resets_at` is the hold-until time of a Codex `usage_limit` stop (null otherwise). Other events have `reason` null. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
 
 `usage_threshold` fires when a rate-limit window's used percent crosses 80 or 95 upward. It fires once per threshold per window. It fires again only after the window resets: its reset time moves by more than 60 seconds. A drop below the threshold in the same window does not re-arm it. A stale window never fires. Two thresholds crossed in one step give two lines, lower first.
 

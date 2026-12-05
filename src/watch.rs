@@ -33,11 +33,12 @@ pub type Usage = BTreeMap<String, (Option<i64>, Vec<u32>)>;
 
 use crate::ratelimit::RESET_JITTER_S;
 
-/// What a watch remembers per session id: source, health and the limit reason (set only while `limit_stopped`).
-pub type State = BTreeMap<String, (Source, Option<&'static str>, Option<&'static str>)>;
+/// What a watch remembers per session id: source, health, the limit reason (set only while `limit_stopped`) and the
+/// hold-until time of a Codex usage-limit stop (`resets_at`).
+pub type State = BTreeMap<String, (Source, Option<&'static str>, Option<&'static str>, Option<i64>)>;
 
 pub fn state(sessions: &[Session]) -> State {
-    sessions.iter().map(|s| (s.id.clone(), (s.source, s.health, s.limit_reason))).collect()
+    sessions.iter().map(|s| (s.id.clone(), (s.source, s.health, s.limit_reason, s.limit_until))).collect()
 }
 
 /// What a watch remembers per source: the limit its newest snapshot says was hit (`rate_limit_reached_type`).
@@ -136,8 +137,16 @@ fn event(time: i64, name: &str, id: &str, src: Source, from: Option<&str>, to: O
         "provider": null, "tool": null, "window_kind": null, "threshold": null, "percent": null, "resets_at": null, "reason": null})
 }
 
-/// A `limit_stopped` event: the provider and tool of the source (Claude is anthropic, Codex is openai) and the reason.
-fn limit_event(time: i64, id: &str, src: Source, from: Option<&str>, reason: Option<&str>) -> Value {
+/// A `limit_stopped` event: the provider and tool of the source (Claude is anthropic, Codex is openai), the reason,
+/// and `resets_at`: the hold-until time of a Codex usage-limit stop, else null.
+fn limit_event(
+    time: i64,
+    id: &str,
+    src: Source,
+    from: Option<&str>,
+    reason: Option<&str>,
+    until: Option<i64>,
+) -> Value {
     let mut e = event(time, "limit_stopped", id, src, from, Some("limit_stopped"));
     let (provider, tool) = match src {
         Source::Codex => ("openai", "codex"),
@@ -146,6 +155,7 @@ fn limit_event(time: i64, id: &str, src: Source, from: Option<&str>, reason: Opt
     e["provider"] = json!(provider);
     e["tool"] = json!(tool);
     e["reason"] = json!(reason);
+    e["resets_at"] = json!(until.filter(|_| src == Source::Codex && reason == Some("usage_limit")));
     e
 }
 
@@ -154,13 +164,13 @@ fn limit_event(time: i64, id: &str, src: Source, from: Option<&str>, reason: Opt
 /// `limit_stopped` is `limit_stopped` (once per stop: the health must leave it first). Any other is `health_changed`.
 pub fn diff(old: &State, new: &State, time: i64) -> Vec<Value> {
     let mut out = Vec::new();
-    for (id, (src, to, reason)) in new {
+    for (id, (src, to, reason, until)) in new {
         match old.get(id) {
-            None if *to == Some("limit_stopped") => out.push(limit_event(time, id, *src, None, *reason)),
+            None if *to == Some("limit_stopped") => out.push(limit_event(time, id, *src, None, *reason, *until)),
             None => out.push(event(time, "session_started", id, *src, None, *to)),
-            Some((_, from, _)) if from != to => {
+            Some((_, from, _, _)) if from != to => {
                 if *to == Some("limit_stopped") {
-                    out.push(limit_event(time, id, *src, *from, *reason));
+                    out.push(limit_event(time, id, *src, *from, *reason, *until));
                     continue;
                 }
                 let name = match *to {
@@ -173,7 +183,7 @@ pub fn diff(old: &State, new: &State, time: i64) -> Vec<Value> {
             Some(_) => {}
         }
     }
-    for (id, (src, from, _)) in old.iter().filter(|(id, _)| !new.contains_key(*id)) {
+    for (id, (src, from, _, _)) in old.iter().filter(|(id, _)| !new.contains_key(*id)) {
         out.push(event(time, "session_gone", id, *src, *from, None));
     }
     out
@@ -291,7 +301,7 @@ mod tests {
     use super::*;
 
     fn st(items: &[(&str, Option<&'static str>)]) -> State {
-        items.iter().map(|(id, h)| (id.to_string(), (Source::Claude, *h, None))).collect()
+        items.iter().map(|(id, h)| (id.to_string(), (Source::Claude, *h, None, None))).collect()
     }
 
     #[test]
@@ -316,7 +326,7 @@ mod tests {
     #[test]
     fn limit_stop_event_once_per_stop() {
         let st = |h: Option<&'static str>, r: Option<&'static str>| -> State {
-            [("a".to_string(), (Source::Claude, h, r))].into()
+            [("a".to_string(), (Source::Claude, h, r, None))].into()
         };
         let alive = st(Some("alive"), None);
         let stop = st(Some("limit_stopped"), Some("rate_limit"));
@@ -338,10 +348,10 @@ mod tests {
     fn looping_health_from_procs_reaches_the_watch() {
         let now = 10_000;
         let mut s = vec![Session { id: "a".into(), last_record: Some(now - 10), ..Default::default() }];
-        crate::procs::set_health(&mut s, Some(&[]), &Default::default(), now);
+        crate::procs::set_health(&mut s, Some(&[]), &Default::default(), None, now);
         let before = state(&s);
         s[0].looping = true;
-        crate::procs::set_health(&mut s, Some(&[]), &Default::default(), now);
+        crate::procs::set_health(&mut s, Some(&[]), &Default::default(), None, now);
         let ev = diff(&before, &state(&s), now);
         assert_eq!(ev.len(), 1);
         assert_eq!(ev[0]["event"], json!("looping"));

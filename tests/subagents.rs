@@ -41,9 +41,9 @@ fn parent_health_does_not_change_because_of_children() {
     let procs = loopview::procs::parse_ps(include_str!("fixtures/ps.txt"));
     let cwds = std::collections::HashMap::new();
     let mut all = i.sessions.clone();
-    loopview::procs::set_health(&mut all, Some(&procs), &cwds, now);
+    loopview::procs::set_health(&mut all, Some(&procs), &cwds, None, now);
     let mut alone: Vec<Session> = i.sessions.iter().filter(|s| s.parent_id.is_none()).cloned().collect();
-    loopview::procs::set_health(&mut alone, Some(&procs), &cwds, now);
+    loopview::procs::set_health(&mut alone, Some(&procs), &cwds, None, now);
     assert_eq!(get(&all, PARENT).health, alone[0].health);
 }
 
