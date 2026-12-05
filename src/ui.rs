@@ -81,12 +81,8 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         let at = keys.len() - 1;
         keys.splice(at..at, hints);
     }
-    // A run's own status (running or its result) keeps its full text and the core keys. Cutting it made `nudge…`.
-    let run_status = app.status.as_deref().filter(|s| app.runs.values().any(|v| v == s));
-    let foot_text = match run_status {
-        Some(s) if format!("{s} · {CORE_KEYS}").chars().count() <= foot.width as usize => format!("{s} · {CORE_KEYS}"),
-        _ => footer_text(app.status.as_deref(), &footer_tiers(&keys), foot.width as usize),
-    };
+    // A run's status (running or its result) shows in full when it fits. `? keys · q quit` always stays.
+    let foot_text = footer_text(app.status.as_deref(), &footer_tiers(&keys), foot.width as usize);
     f.render_widget(Paragraph::new(Span::styled(foot_text, t.dim())), foot);
     if let Some(pending) = &app.pending {
         confirm(f, body, pending, t);
@@ -3106,8 +3102,6 @@ fn why_detail(c: &FlowCard, done: &[&str], w: usize, t: &Theme) -> Vec<Line<'sta
         .collect()
 }
 
-/// Hints that always stay on the footer, whatever the status message is.
-const CORE_KEYS: &str = "r reload · q quit";
 /// The last footer line left at any width. `?` lists the keys, `q` quits.
 const CORE_TIER: &str = "? keys · q quit";
 
@@ -3133,7 +3127,8 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
         Page::Sessions if app.session.is_none() => keys.push(("s", "sort")),
         _ => {}
     }
-    keys.push(("Bksp", "back"));
+    let back = if app.esc_goes_back() { "Esc/Bksp" } else { "Bksp" };
+    keys.push((back, "back"));
     keys.push(("r", "reload"));
     keys
 }
@@ -4234,7 +4229,7 @@ mod render_tests {
     /// Everything a footer key can change. `r` and Backspace are global, so they are not sent here.
     fn footer_state(app: &App) -> String {
         format!(
-            "{:?} {:?} {} {} {} {} {:?} {:?} {:?} {} {:?}",
+            "{:?} {:?} {} {} {} {} {:?} {:?} {:?} {} {:?} {}",
             app.page,
             app.session,
             app.selected(),
@@ -4245,8 +4240,16 @@ mod render_tests {
             app.session_sort,
             app.filter(),
             app.show_help,
-            app.text
+            app.text,
+            app.esc_goes_back()
         )
+    }
+
+    fn screen_app(app: &App, w: u16, h: u16) -> Vec<String> {
+        let mut term = Terminal::new(TestBackend::new(w, h)).expect("terminal");
+        term.draw(|f| draw(f, app, &Theme::new(false, false))).expect("draw");
+        let buf = term.backend().buffer().clone();
+        (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect()
     }
 
     #[test]
@@ -4260,7 +4263,7 @@ mod render_tests {
                     "↑↓" => KeyCode::Down,
                     "Enter" => KeyCode::Enter,
                     "g" | "d" | "s" | "f" => KeyCode::Char(key.chars().next().expect("one char")),
-                    "Bksp" | "r" => continue,
+                    "Bksp" | "Esc/Bksp" | "r" => continue,
                     other => panic!("no key for footer entry {other} {label}"),
                 };
                 let mut app = footer_app(page, detail);
@@ -4270,16 +4273,52 @@ mod render_tests {
                 if key == "g" && app.group_options().len() < 2 {
                     continue;
                 }
-                // Enter on a Cards row opens the card on the same page. Only the Backspace history changes, and this state does not show it.
-                if key == "Enter" && app.page == page {
-                    continue;
-                }
                 assert_ne!(
                     footer_state(&app),
                     before,
                     "{page:?} detail={detail}: footer lists {key} {label}, but it does nothing"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn detail_footers_show_esc_back_and_top_pages_do_not() {
+        for w in [80u16, 120] {
+            let rows = screen_app(&footer_app(Page::Sessions, true), w, 24);
+            assert!(rows[23].contains("Esc/Bksp back"), "{w}: {:?}", rows[23]);
+            let rows = screen_app(&footer_app(Page::Sessions, false), w, 24);
+            assert!(!rows[23].contains("Esc"), "{w}: {:?}", rows[23]);
+        }
+        // Enter on a Cards row shows the Esc back key: the jump came from this page.
+        let mut app = footer_app(Page::Cards, false);
+        app.handle_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        let rows = screen_app(&app, 120, 24);
+        assert!(rows[23].contains("Esc/Bksp back"), "card detail: {:?}", rows[23]);
+        // A card opened from Failures: Esc quits there (#322), so the footer does not offer it.
+        let mut app = footer_app(Page::Failures, false);
+        app.handle_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert_eq!(app.page, Page::Cards, "Enter on a failed card jumps to Cards");
+        let rows = screen_app(&app, 120, 24);
+        assert!(!rows[23].contains("Esc"), "jump from Failures: {:?}", rows[23]);
+    }
+
+    #[test]
+    fn run_status_footer_keeps_help_and_quit() {
+        for w in [60u16, 80, 120] {
+            let mut app = footer_app(Page::Cards, false);
+            let status = "nudge: running on P2-RENDER";
+            app.status = Some(status.to_string());
+            app.runs.insert("P2-RENDER".to_string(), status.to_string());
+            let rows = screen_app(&app, w, 24);
+            let foot = rows[23].trim_end();
+            assert!(foot.contains("? keys") && foot.ends_with("q quit"), "{w}: {foot:?}");
         }
     }
 

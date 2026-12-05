@@ -776,11 +776,7 @@ impl App {
             KeyCode::Esc if self.show_help => self.show_help = false,
             KeyCode::Esc if !self.text.is_empty() => self.text.clear(),
             // Only a view open on this page goes back: a detail, or a jump that started here. A Tab leaves the jump behind.
-            KeyCode::Esc
-                if self.session.is_some() || self.history.last().is_some_and(|(from, _)| *from == self.page) =>
-            {
-                self.go_back()
-            }
+            KeyCode::Esc if self.esc_goes_back() => self.go_back(),
             KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = !self.show_help,
             _ if self.show_help => {}
@@ -846,6 +842,11 @@ impl App {
             KeyCode::Backspace => self.go_back(),
             _ => {}
         }
+    }
+
+    /// True when Esc goes back: a detail is open, or the last jump started on this page. Esc quits otherwise.
+    pub fn esc_goes_back(&self) -> bool {
+        self.session.is_some() || self.history.last().is_some_and(|(from, _)| *from == self.page)
     }
 
     /// Closes the open session detail, then returns to the page the last jump came from (Backspace and Esc).
