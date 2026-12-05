@@ -39,6 +39,7 @@ fn flow_app() -> App {
         "jobhunter".into(),
         NOW,
     );
+    app.utc_offset = -5 * 3600; // the flow fixture is written in EST (-05:00); the screen shows its own clock
     app.flow_path = PathBuf::from("tests/fixtures/flow_fixture.json");
     app.reload_flow();
     app
@@ -368,7 +369,9 @@ fn app_with_flow(json: &str) -> App {
 }
 
 fn flow_1533_app() -> App {
-    app_with_flow(FLOW_1533)
+    let mut app = app_with_flow(FLOW_1533);
+    app.utc_offset = -5 * 3600; // EST, as the fixture is written
+    app
 }
 
 /// The good metrics on the Health page, with an edit to the JSON first (no window: the series show their no-window line).
@@ -984,17 +987,19 @@ fn flow_header_shows_the_data_time_and_its_age_in_amber_and_red() {
 }
 
 #[test]
-fn clock_at_gives_the_local_clock_of_a_flow_time_and_wraps_at_midnight() {
-    assert_eq!(
-        data::clock_at("2026-11-16T15:33:42-05:00", data::parse_iso("2026-11-16T15:33:47-05:00").unwrap()).unwrap(),
-        "15:33:47"
-    );
-    assert_eq!(
-        data::clock_at("2026-11-16T23:59:50-05:00", data::parse_iso("2026-11-16T23:59:50-05:00").unwrap() + 20)
-            .unwrap(),
-        "00:00:10"
-    );
-    assert_eq!(data::clock_at("not a time", 0), None);
+fn clock_of_gives_the_local_clock_of_an_iso_time_and_wraps_at_midnight() {
+    // 20:33:47 UTC is 15:33:47 at UTC-5; the same zone rule as the header and --plain.
+    assert_eq!(data::clock_of("2026-11-16T20:33:47Z", -5 * 3600).unwrap(), "15:33:47");
+    assert_eq!(data::clock_of("2026-11-16T23:59:50Z", 20).unwrap(), "00:00:10");
+    assert_eq!(data::clock_of("not a time", 0), None);
+}
+
+#[test]
+fn local_stamp_is_the_date_and_minute_in_the_offset() {
+    // 23:44 UTC on the 5th is 18:44 on the 5th at UTC-5, and 03:44 on the 6th at UTC+4.
+    let t = data::parse_iso("2026-12-05T23:44:00Z").unwrap();
+    assert_eq!(data::local_stamp(t, -5 * 3600), "2026-12-05 18:44");
+    assert_eq!(data::local_stamp(t, 4 * 3600), "2026-12-06 03:44");
 }
 
 #[test]
@@ -1002,7 +1007,7 @@ fn reload_text_shows_the_time_and_clears_after_three_seconds() {
     let mut app = flow_app();
     app.reload(); // the r key
     let at = app.now;
-    let clock = data::clock_at(&app.flow.as_ref().unwrap().generated.clone(), at).unwrap();
+    let clock = loopview::claude::hms(Some(at), app.utc_offset);
     assert_eq!(app.status.as_deref(), Some(format!("reloaded {clock}").as_str()));
     assert!(page(&app, 130, 40)[39].contains("reloaded"));
     assert!(page(&app, 130, 40)[39].trim_end().ends_with("q quit"));
@@ -1360,7 +1365,7 @@ fn window3_app() -> App {
 fn health_series_draws_bars_with_axis_labels_limit_and_window_count_at_130x40() {
     let app = window3_app();
     let (text, _) = screen(&app, &Theme::new(true, true), 130, 40);
-    for part in ["oldest -> now", "pass@1, last 20", "tokens per card", "limit 1 = one try", "3 cards", "╌ limit 0.6"]
+    for part in ["oldest -> now", "pass@1 by card", "tokens per card", "limit 1 = one try", "3 cards", "╌ limit 0.6"]
     {
         assert!(text.contains(part), "{part:?} missing:\n{text}");
     }

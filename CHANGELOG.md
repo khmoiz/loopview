@@ -16,6 +16,8 @@ One line per change. Issue and PR numbers are in brackets.
 - Fixed: the footer lists only the keys that work on the current page (Sessions `f`, and `s` or `f` on Health, Fails, Tokens, CVs and the Sessions detail view, are gone). `? keys` and `q quit` stay on the footer at 60, 80 and 120 columns. Issues #296, #301, #305.
 - Fixed: Esc goes back from a card or page that a jump opened (Fails, Enter on a finding), so it no longer quits the app. Esc still quits after a Tab or a page key. Issue #294.
 - Fixed: `--demo` never reads your `actions.toml` (no actions or alerts), and its privacy test covers every source with markers. Issue #313.
+- Fixed: every human-facing time uses the local clock: the TUI header (`metrics 2026-12-05 13:44`, then the zone `EST` when the header has room), the `read` time, the reset, watch, engine, reload and Flow times, and `--plain` request times, which name the zone once. `--json`, `--mcp` and `--watch` keep UTC. Issue #317.
+- Fixed: the age of a queue card reads the same on `--plain` and the Flow page (`4d 14h`, not `5d`), and the demo files agree. Health pass@1 shows one value on the chart and the table (`0.692`); the demo file had `0.72`, which its own cards do not give. Issue #317.
 
 ## v0.14.0
 

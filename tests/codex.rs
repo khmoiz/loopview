@@ -57,7 +57,7 @@ fn plain_lists_both_sources_and_one_codex_session() {
         text.contains("c0dex001-0000-4000-8000-000000000001 model-x turns 2 tools 3 errors 1 peak 1500\n"),
         "{text}"
     );
-    let req = loopview::plain::requests(&all, 0, Some("c0dex001-0000-4000-8000-000000000001")).unwrap();
+    let req = loopview::plain::requests(&all, 0, "UTC", Some("c0dex001-0000-4000-8000-000000000001")).unwrap();
     assert!(req.contains("model-x") && req.contains("1500"), "{req}");
 }
 
