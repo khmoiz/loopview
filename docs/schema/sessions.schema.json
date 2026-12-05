@@ -58,6 +58,7 @@
         "health",
         "limit_reason",
         "blocked_reason",
+        "permission_denials",
         "top_tools",
         "parent_id",
         "repo",
@@ -209,6 +210,14 @@
             null
           ],
           "description": "Set only while health is blocked: permission_denied (the PermissionDenied hook). null otherwise. Never the denial reason text or the tool input."
+        },
+        "permission_denials": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Count of PermissionDenied hook lines in the sink for this session. 0 when the session has hook lines and none is a denial; null when the sink has no hook line for it. Counts only, whatever the health."
         },
         "top_tools": {
           "type": "array",

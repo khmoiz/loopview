@@ -1,7 +1,7 @@
-code/watch event=blocked
 code/watch event=health_changed
 code/watch event=limit_stopped
 code/watch event=looping
+code/watch event=permission_denied
 code/watch event=rate_limit_reached
 code/watch event=session_gone
 code/watch event=session_started
@@ -82,6 +82,7 @@ json sessions[].model
 json sessions[].output_tokens
 json sessions[].parent_id
 json sessions[].peak_prompt_tokens
+json sessions[].permission_denials
 json sessions[].provider
 json sessions[].repo
 json sessions[].requests
@@ -120,6 +121,7 @@ mcp/get_session sessions[].model
 mcp/get_session sessions[].output_tokens
 mcp/get_session sessions[].parent_id
 mcp/get_session sessions[].peak_prompt_tokens
+mcp/get_session sessions[].permission_denials
 mcp/get_session sessions[].provider
 mcp/get_session sessions[].repo
 mcp/get_session sessions[].requests
@@ -196,6 +198,7 @@ mcp/list_sessions sessions[].model
 mcp/list_sessions sessions[].output_tokens
 mcp/list_sessions sessions[].parent_id
 mcp/list_sessions sessions[].peak_prompt_tokens
+mcp/list_sessions sessions[].permission_denials
 mcp/list_sessions sessions[].provider
 mcp/list_sessions sessions[].repo
 mcp/list_sessions sessions[].requests
@@ -230,6 +233,7 @@ mcp/recent_errors sessions[].model
 mcp/recent_errors sessions[].output_tokens
 mcp/recent_errors sessions[].parent_id
 mcp/recent_errors sessions[].peak_prompt_tokens
+mcp/recent_errors sessions[].permission_denials
 mcp/recent_errors sessions[].provider
 mcp/recent_errors sessions[].repo
 mcp/recent_errors sessions[].requests
@@ -244,10 +248,10 @@ mcp/recent_errors sessions[].window_share
 mcp/recent_errors total
 mcp/recent_errors window_s
 schema/events event
-schema/events event=blocked
 schema/events event=health_changed
 schema/events event=limit_stopped
 schema/events event=looping
+schema/events event=permission_denied
 schema/events event=rate_limit_reached
 schema/events event=session_gone
 schema/events event=session_started
@@ -379,6 +383,7 @@ schema/sessions sessions[].model
 schema/sessions sessions[].output_tokens
 schema/sessions sessions[].parent_id
 schema/sessions sessions[].peak_prompt_tokens
+schema/sessions sessions[].permission_denials
 schema/sessions sessions[].provider
 schema/sessions sessions[].repo
 schema/sessions sessions[].requests

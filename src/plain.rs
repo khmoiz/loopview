@@ -153,6 +153,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
         "health": s.health,
         "limit_reason": s.limit_reason,
         "blocked_reason": s.blocked_reason,
+        "permission_denials": s.permission_denials,
         "top_tools": top,
         "parent_id": s.parent_id,
         "repo": s.repo,

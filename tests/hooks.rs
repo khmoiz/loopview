@@ -191,8 +191,8 @@ fn permission_denied_gives_blocked_and_keeps_no_text() {
     let v: Value = serde_json::from_slice(&out.unwrap().stdout).unwrap();
     let s = v["sessions"].as_array().unwrap().iter().find(|s| s["id"] == "sess-block").expect("the session");
     assert_eq!(
-        (&s["health"], &s["blocked_reason"]),
-        (&Value::from("blocked"), &Value::from("permission_denied")),
+        (&s["health"], &s["blocked_reason"], &s["permission_denials"]),
+        (&Value::from("blocked"), &Value::from("permission_denied"), &Value::from(1)),
         "{s}"
     );
 }

@@ -62,6 +62,8 @@ pub struct Session {
     pub limit_until: Option<i64>,
     /// The reason kind of a `blocked` session: `permission_denied`. Set by `hooks::apply`. None otherwise.
     pub blocked_reason: Option<&'static str>,
+    /// Count of PermissionDenied hook lines for the session. Null when the sink has no line for it. Set by `hooks::apply`.
+    pub permission_denials: Option<u64>,
     /// Project cwd: the newest record `cwd`, else the decoded project dir name. Used to match processes; never shown.
     pub cwd: Option<String>,
     /// One row per request, in first-seen order.
@@ -241,7 +243,12 @@ pub fn demo_sessions(text: &str) -> Vec<Session> {
                     _ => None,
                 },
                 limit_until: None,
-                blocked_reason: None,
+                blocked_reason: o
+                    .get("health")
+                    .and_then(Value::as_str)
+                    .filter(|h| *h == "blocked")
+                    .map(|_| "permission_denied"),
+                permission_denials: None,
                 cwd: o.get("cwd").and_then(Value::as_str).map(str::to_string),
                 repo: o.get("repo").and_then(Value::as_str).map(str::to_string),
                 branch: o.get("branch").and_then(Value::as_str).map(str::to_string),
