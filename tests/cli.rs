@@ -139,11 +139,20 @@ fn queue_flag_reads_its_file_and_conflicts_with_demo() {
 
 #[test]
 fn demo_deletes_its_temp_folder_at_exit() {
-    let child = bin().args(["--demo", "--plain"]).stdout(std::process::Stdio::null()).spawn().unwrap();
-    let prefix = format!("loopview-demo-{}-", child.id());
+    // The child gets its own temp folder. Matching on its pid in the shared temp dir failed when a reused pid
+    // matched a folder that an older run left behind.
+    let tmp = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("demo-tmp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let child = bin()
+        .args(["--demo", "--plain"])
+        .envs([("TMPDIR", &tmp), ("TMP", &tmp), ("TEMP", &tmp)])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // wait_with_output returns at the child's exit: no sleep to tune.
     assert!(child.wait_with_output().unwrap().status.success());
-    let left = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten();
-    let left: Vec<_> = left.filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).collect();
+    let left: Vec<_> = std::fs::read_dir(&tmp).unwrap().flatten().collect();
     assert!(left.is_empty(), "{left:?}");
 }
 
