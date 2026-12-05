@@ -44,7 +44,7 @@ pub fn read_dir(dir: &Path) -> Ingest {
     Cache::default().refresh(dir)
 }
 
-/// The parsed result per file, kept between reads by `--watch` and `--mcp`: (size, mtime, session, bad, rate).
+/// The parsed result per file, kept between reads by `--watch` and `--mcp`: (size, mtime, session, bad, rates).
 /// shortcut: a changed Codex file is parsed again whole (one session per file, so one file); resume from an
 /// offset like `claude::Cache` if Codex transcripts get large.
 #[derive(Default)]
@@ -52,8 +52,8 @@ pub struct Cache {
     files: std::collections::BTreeMap<PathBuf, FileState>,
 }
 
-/// (size, mtime, file identity, session, bad lines, rate limits).
-type FileState = (u64, Option<std::time::SystemTime>, Option<(u64, u64)>, Session, u64, Option<RateLimits>);
+/// (size, mtime, file identity, session, bad lines, every rate-limit snapshot in file order).
+type FileState = (u64, Option<std::time::SystemTime>, Option<(u64, u64)>, Session, u64, Vec<RateLimits>);
 
 impl Cache {
     /// Parses the files that changed under `dir` since the last call; same result as a full `read_dir`.
@@ -69,7 +69,9 @@ impl Cache {
         paths.sort();
         let mut out = Ingest::default();
         // The newest rate-limit snapshot over all files: one per source.
-        let mut newest: Option<&RateLimits> = None;
+        let mut newest: Option<RateLimits> = None;
+        // Every snapshot of every file: the burn rate needs the oldest one of each window.
+        let mut history: Vec<RateLimits> = Vec::new();
         // Per-file parse on a few threads: old state in, new state out, no shared state touched (see `par`).
         // Work across files (the newest rate limits) runs after the merge.
         let jobs: Vec<_> = paths
@@ -100,18 +102,19 @@ impl Cache {
         self.files = seen;
         for (_, _, _, s, bad, rate) in self.files.values() {
             out.malformed += bad;
-            if let Some(r) = rate {
-                if newest.is_none_or(|n| n.time <= r.time) {
-                    newest = Some(r);
+            for r in rate {
+                if newest.as_ref().is_none_or(|n| n.time <= r.time) {
+                    newest = Some(r.clone());
                 }
+                history.push(r.clone());
             }
             // A session that stopped at a usage limit before any token count is still a session.
             if s.turns > 0 || s.tool_calls > 0 || s.limit_stop.is_some() {
                 out.sessions.push(s.clone());
             }
         }
-        if let Some(r) = newest {
-            let mut r = r.clone();
+        if let Some(mut r) = newest {
+            ratelimit::with_prior(&mut r, &history);
             ratelimit::tag(&mut r, "openai", "codex");
             out.rate_limits.insert(SOURCE.to_string(), r);
         }
@@ -231,14 +234,14 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
     (s, bad)
 }
 
-/// As `read_file`, and the newest `rate_limits` snapshot in the transcript (None when it has none).
-fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<RateLimits>) {
+/// As `read_file`, and every `rate_limits` snapshot in the transcript, in file order (empty when it has none).
+fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLimits>) {
     let mut s = Session { id: stem.to_string(), source: Source::Codex, ..Default::default() };
     let mut has_id = false;
     let mut seen: HashSet<String> = HashSet::new();
     // Tool calls and errors since the last usage record belong to the next request.
     let mut pending: (Vec<Arc<str>>, bool) = (Vec::new(), false);
-    let mut rate: Option<RateLimits> = None;
+    let mut rates: Vec<RateLimits> = Vec::new();
     let mut streak = crate::claude::Streak::default();
     // The name of the newest tool call: the fallback when a command result matches no call_id.
     let mut last_tool: Arc<str> = Arc::from("?");
@@ -355,7 +358,7 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
                     }
                 }
             }
-            // `token_count` carries the account's limit windows (`payload.rate_limits`). Only the newest is kept.
+            // `token_count` carries the account's limit windows (`payload.rate_limits`). Every snapshot is kept.
             "event_msg" if text!(kind) == Some("token_count") => {
                 if let Some(tu) = p.and_then(|p| p.info.get()).and_then(|i| i.total_token_usage.get()) {
                     // A total needs both counts: a partial one is not Codex's running total.
@@ -367,10 +370,8 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
                 let snap = p
                     .and_then(|p| p.rate_limits.as_ref())
                     .and_then(|r| time.and_then(|t| ratelimit::from_payload(r, t)));
-                if let (Some(snap), Some(t)) = (snap, time) {
-                    if rate.as_ref().is_none_or(|old| old.time <= t) {
-                        rate = Some(snap);
-                    }
+                if let Some(snap) = snap {
+                    rates.push(snap);
                 }
             }
             // One record per response; cumulative totals in `token_count` events repeat this, so they are not counted.
@@ -449,7 +450,7 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
     s.requests.shrink_to_fit();
     // The model-prefix table gives the provider (no billing record in a transcript). Unknown models stay None.
     s.provider = crate::hermes::provider_for(None, s.model.as_deref());
-    (s, bad, rate)
+    (s, bad, rates)
 }
 
 #[cfg(test)]
@@ -488,10 +489,11 @@ mod tests {
             r#"{"timestamp":"2026-12-04T11:30:00Z","type":"event_msg","payload":{"type":"token_count"}}"#.to_string(),
         ]
         .join("\n");
-        let (_, _, rate) = parse_file(std::io::Cursor::new(text), "demo");
-        let rate = rate.expect("a snapshot");
+        let (_, _, rates) = parse_file(std::io::Cursor::new(text), "demo");
+        assert_eq!(rates.len(), 3, "every snapshot is kept, in file order");
+        let rate = rates.iter().max_by_key(|r| r.time).expect("a snapshot");
         assert_eq!(rate.time, crate::data::parse_iso("2026-12-04T11:00:00Z").expect("iso"));
-        assert_eq!(rate.primary.map(|w| w.used_percent), Some(20.0));
+        assert_eq!(rate.primary.as_ref().map(|w| w.used_percent), Some(20.0));
     }
 
     /// Per-response kinds sum to the session kinds when no running total is written. The cache write is null.

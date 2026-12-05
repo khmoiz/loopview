@@ -19,7 +19,7 @@ use crate::ratelimit::{self, window_kind, RateLimits, Window};
 const TOL: f64 = 0.01;
 
 /// Reset times at most this far apart (seconds) are one window (decision #254: the reset time jitters per record).
-pub const RESET_JITTER_S: i64 = 60;
+pub use crate::ratelimit::RESET_JITTER_S;
 
 /// Coverage target: the share of the percent change that local tokens explain. Goal 99%.
 const TARGET: f64 = 0.95;
@@ -684,6 +684,7 @@ mod tests {
             tool: None,
             observed_at: None,
             age_s: None,
+            prior: None,
         }
     }
 

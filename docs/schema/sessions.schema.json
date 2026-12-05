@@ -64,6 +64,7 @@
         "card",
         "context_percent",
         "context_time",
+        "window_share",
         "requests"
       ],
       "properties": {
@@ -260,6 +261,13 @@
           ],
           "description": "Epoch seconds of the snapshot that gave `context_percent`. The newest snapshot by this time wins, not by its place in the file. Null without a snapshot."
         },
+        "window_share": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "This session's share (0 to 1) of its tool's tokens in the primary limit window: its prompt plus output tokens with request time in (resets_at minus window length, resets_at], over the same sum for all sessions of the same tool. Null without a window, when the total is 0, or for a tool with no limit windows (hermes). Null is shown as no data."
+        },
         "requests": {
           "type": [
             "array",
@@ -373,7 +381,8 @@
             "used_percent",
             "window_minutes",
             "resets_at",
-            "stale"
+            "stale",
+            "burn_percent_per_hour"
           ],
           "properties": {
             "used_percent": {
@@ -430,6 +439,13 @@
                 null
               ],
               "description": "5h for a 300 minute window, weekly for a 10080 minute window. Null for any other length or when window_minutes is null. Derived from window_minutes, never from the slot."
+            },
+            "burn_percent_per_hour": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "Window rate in percent per hour: (newest used_percent minus the oldest used_percent of the same window) divided by the hours between their observed_at. Null with one snapshot only, across a reset, with zero elapsed time, or when the window has no observed_at or no reset time. Null is shown as no data."
             },
             "plan": {
               "type": [

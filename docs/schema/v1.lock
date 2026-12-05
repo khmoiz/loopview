@@ -34,6 +34,7 @@ json rate_limits
 json rate_limits.{}
 json rate_limits.{}.plan_type
 json rate_limits.{}.primary
+json rate_limits.{}.primary.burn_percent_per_hour
 json rate_limits.{}.primary.observed_at
 json rate_limits.{}.primary.plan
 json rate_limits.{}.primary.provider
@@ -45,6 +46,7 @@ json rate_limits.{}.primary.window_kind
 json rate_limits.{}.primary.window_minutes
 json rate_limits.{}.rate_limit_reached_type
 json rate_limits.{}.secondary
+json rate_limits.{}.secondary.burn_percent_per_hour
 json rate_limits.{}.secondary.observed_at
 json rate_limits.{}.secondary.plan
 json rate_limits.{}.secondary.provider
@@ -90,6 +92,7 @@ json sessions[].top_tools
 json sessions[].top_tools[].calls
 json sessions[].top_tools[].name
 json sessions[].turns
+json sessions[].window_share
 mcp/get_session returned
 mcp/get_session schema_version
 mcp/get_session sessions
@@ -126,6 +129,7 @@ mcp/get_session sessions[].top_tools
 mcp/get_session sessions[].top_tools[].calls
 mcp/get_session sessions[].top_tools[].name
 mcp/get_session sessions[].turns
+mcp/get_session sessions[].window_share
 mcp/get_session total
 mcp/health counts
 mcp/health counts.{}
@@ -137,6 +141,7 @@ mcp/list_sessions rate_limits
 mcp/list_sessions rate_limits.{}
 mcp/list_sessions rate_limits.{}.plan_type
 mcp/list_sessions rate_limits.{}.primary
+mcp/list_sessions rate_limits.{}.primary.burn_percent_per_hour
 mcp/list_sessions rate_limits.{}.primary.observed_at
 mcp/list_sessions rate_limits.{}.primary.plan
 mcp/list_sessions rate_limits.{}.primary.provider
@@ -148,6 +153,7 @@ mcp/list_sessions rate_limits.{}.primary.window_kind
 mcp/list_sessions rate_limits.{}.primary.window_minutes
 mcp/list_sessions rate_limits.{}.rate_limit_reached_type
 mcp/list_sessions rate_limits.{}.secondary
+mcp/list_sessions rate_limits.{}.secondary.burn_percent_per_hour
 mcp/list_sessions rate_limits.{}.secondary.observed_at
 mcp/list_sessions rate_limits.{}.secondary.plan
 mcp/list_sessions rate_limits.{}.secondary.provider
@@ -188,6 +194,7 @@ mcp/list_sessions sessions[].top_tools
 mcp/list_sessions sessions[].top_tools[].calls
 mcp/list_sessions sessions[].top_tools[].name
 mcp/list_sessions sessions[].turns
+mcp/list_sessions sessions[].window_share
 mcp/list_sessions total
 mcp/recent_errors hours
 mcp/recent_errors returned
@@ -220,6 +227,7 @@ mcp/recent_errors sessions[].top_tools
 mcp/recent_errors sessions[].top_tools[].calls
 mcp/recent_errors sessions[].top_tools[].name
 mcp/recent_errors sessions[].turns
+mcp/recent_errors sessions[].window_share
 mcp/recent_errors total
 mcp/recent_errors window_s
 schema/events event
@@ -253,6 +261,7 @@ schema/sessions rate_limits
 schema/sessions rate_limits.claude
 schema/sessions rate_limits.claude.plan_type
 schema/sessions rate_limits.claude.primary
+schema/sessions rate_limits.claude.primary.burn_percent_per_hour
 schema/sessions rate_limits.claude.primary.observed_at
 schema/sessions rate_limits.claude.primary.plan
 schema/sessions rate_limits.claude.primary.provider
@@ -267,6 +276,7 @@ schema/sessions rate_limits.claude.primary.window_kind=weekly
 schema/sessions rate_limits.claude.primary.window_minutes
 schema/sessions rate_limits.claude.rate_limit_reached_type
 schema/sessions rate_limits.claude.secondary
+schema/sessions rate_limits.claude.secondary.burn_percent_per_hour
 schema/sessions rate_limits.claude.secondary.observed_at
 schema/sessions rate_limits.claude.secondary.plan
 schema/sessions rate_limits.claude.secondary.provider
@@ -283,6 +293,7 @@ schema/sessions rate_limits.claude.time
 schema/sessions rate_limits.codex
 schema/sessions rate_limits.codex.plan_type
 schema/sessions rate_limits.codex.primary
+schema/sessions rate_limits.codex.primary.burn_percent_per_hour
 schema/sessions rate_limits.codex.primary.observed_at
 schema/sessions rate_limits.codex.primary.plan
 schema/sessions rate_limits.codex.primary.provider
@@ -297,6 +308,7 @@ schema/sessions rate_limits.codex.primary.window_kind=weekly
 schema/sessions rate_limits.codex.primary.window_minutes
 schema/sessions rate_limits.codex.rate_limit_reached_type
 schema/sessions rate_limits.codex.secondary
+schema/sessions rate_limits.codex.secondary.burn_percent_per_hour
 schema/sessions rate_limits.codex.secondary.observed_at
 schema/sessions rate_limits.codex.secondary.plan
 schema/sessions rate_limits.codex.secondary.provider
@@ -359,6 +371,7 @@ schema/sessions sessions[].top_tools
 schema/sessions sessions[].top_tools[].calls
 schema/sessions sessions[].top_tools[].name
 schema/sessions sessions[].turns
+schema/sessions sessions[].window_share
 watch event
 watch from
 watch percent

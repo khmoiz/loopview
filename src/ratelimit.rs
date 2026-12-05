@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use crate::claude::{Session, Source};
+
 /// One limit window: how much of it is used and when it resets.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
@@ -25,6 +27,79 @@ pub struct Window {
     pub observed_at: Option<i64>,
     /// Seconds since `observed_at` when `at` marked the window stale by age (`stale` and not reset). None otherwise.
     pub age_s: Option<i64>,
+    /// The oldest snapshot of this same window (same window kind and reset time): (epoch seconds, used_percent).
+    /// None when the source gave one snapshot only. Set by `with_prior` on the newest snapshot.
+    pub prior: Option<(i64, f64)>,
+}
+
+/// The window rate in percent per hour: (newest used_percent - prior used_percent) / hours between their times.
+/// None without a `prior`, with no `observed_at`, with zero or negative elapsed time, or when the window reset
+/// between them (`resets_at` at or before the newest time).
+/// Hand-worked check (test `burn_rate_from_two_snapshots`): 10% at 1000 s, 25% at 4600 s gives 15 / (3600/3600) = 15.0.
+pub fn burn_rate(w: &Window) -> Option<f64> {
+    let (t0, p0) = w.prior?;
+    let t1 = w.observed_at?;
+    if t1 <= t0 {
+        return None;
+    }
+    if w.resets_at.is_some_and(|r| r <= t1) {
+        return None;
+    }
+    // A rate is never negative: a drop inside the run is cut off by `run_start`, so this is a guard only.
+    let rate = (w.used_percent - p0) / ((t1 - t0) as f64 / 3600.0);
+    (rate >= 0.0).then_some(rate)
+}
+
+/// Reset times at most this far apart (seconds) are one window (decision loopview.threshold-rearm).
+pub const RESET_JITTER_S: i64 = 60;
+
+/// Sets `prior` on the windows of `newest`: the oldest snapshot in `history` with the same window kind and reset
+/// time (within `RESET_JITTER_S`). A window with no kind or no reset time gets no prior. Ties on the oldest time keep the first seen.
+pub fn with_prior(newest: &mut RateLimits, history: &[RateLimits]) {
+    for slot in [&mut newest.primary, &mut newest.secondary] {
+        let Some(w) = slot.as_mut() else { continue };
+        let (Some(kind), Some(resets)) = (window_kind(w.window_minutes), w.resets_at) else { continue };
+        let mut points = Vec::new();
+        for h in history {
+            for hw in [&h.primary, &h.secondary].into_iter().flatten() {
+                // Codex sends reset times as record time plus seconds left: they jitter, so a window is a reset time
+                // within `RESET_JITTER_S` of this one.
+                let same = window_kind(hw.window_minutes) == Some(kind)
+                    && hw.resets_at.is_some_and(|r| (r - resets).abs() <= RESET_JITTER_S);
+                if let (true, Some(t)) = (same, hw.observed_at) {
+                    points.push((t, hw.used_percent));
+                }
+            }
+        }
+        w.prior = run_start(points);
+    }
+}
+
+/// The first snapshot of the run that ends the newest snapshot, or None when the run has fewer than 2 snapshots.
+/// Snapshots are sorted by time. A used percent that goes down starts a new run: a reset, or a second account
+/// (the source has no account id, #219). So a burn rate never spans a drop.
+pub fn run_start(mut points: Vec<(i64, f64)>) -> Option<(i64, f64)> {
+    points.sort_by_key(|p| p.0);
+    let mut start: Option<(i64, f64)> = None;
+    let mut count = 0usize;
+    let mut prev: Option<f64> = None;
+    for (t, p) in points {
+        if prev.is_some_and(|q| p < q) {
+            start = Some((t, p));
+            count = 1;
+        } else {
+            if start.is_none() {
+                start = Some((t, p));
+            }
+            count += 1;
+        }
+        prev = Some(p);
+    }
+    if count >= 2 {
+        start
+    } else {
+        None
+    }
 }
 
 /// Past this age (seconds) a window's value is stale. Shortcut: a fixed 15 minutes, no rules config yet, upgrade
@@ -77,6 +152,7 @@ fn build(v: &Value, time: i64, observed: Option<i64>) -> Option<RateLimits> {
             tool: None,
             observed_at: observed,
             age_s: None,
+            prior: None,
         })
     };
     let (primary, secondary) = (window("primary"), window("secondary"));
@@ -123,6 +199,47 @@ impl RateLimits {
     }
 }
 
+/// Sets `Session::window_share` for every session: the session's tokens (prompt plus output of its requests) inside
+/// the primary window's span, over the tokens of all sessions of the same tool in that span. The span is
+/// `(resets_at - window_minutes, resets_at]`. None for a session of another tool (Hermes), when the window has no
+/// reset time or length, when it already reset at the snapshot time, or when the total is 0.
+pub fn set_shares(sessions: &mut [Session], rates: &BTreeMap<String, RateLimits>) {
+    for s in sessions.iter_mut() {
+        s.window_share = None;
+    }
+    for (key, tool) in [("claude", Source::Claude), ("codex", Source::Codex)] {
+        let Some(r) = rates.get(key) else { continue };
+        let Some(w) = r.primary.as_ref() else { continue };
+        let (Some(resets), Some(len), Some(provider)) = (w.resets_at, w.window_minutes, w.provider) else { continue };
+        if resets <= r.time || len == 0 {
+            continue;
+        }
+        let start = resets - len as i64 * 60;
+        // Group by provider and tool: the sessions of this window's provider (from the model prefix) and tool.
+        let idx: Vec<usize> = (0..sessions.len())
+            .filter(|&i| sessions[i].source == tool && sessions[i].provider.as_deref() == Some(provider))
+            .collect();
+        let counts: Vec<u64> = idx
+            .iter()
+            .map(|&i| {
+                sessions[i]
+                    .requests
+                    .iter()
+                    .filter(|q| q.time.is_some_and(|t| t > start && t <= resets))
+                    .map(|q| q.prompt + q.output)
+                    .sum()
+            })
+            .collect();
+        let total: u64 = counts.iter().sum();
+        if total == 0 {
+            continue;
+        }
+        for (i, c) in idx.into_iter().zip(counts) {
+            sessions[i].window_share = Some(c as f64 / total as f64);
+        }
+    }
+}
+
 /// The demo file's `rate_limits` block: one object per source, null when the source has none. Each object gives
 /// `age_s` (seconds before `now`), and its windows give `resets_in_seconds`. So the demo stays valid at any run time.
 /// The snapshot `time` is `now - age_s`.
@@ -132,6 +249,18 @@ pub fn demo(root: &Value, now: i64) -> BTreeMap<String, RateLimits> {
         .filter_map(|(k, v)| {
             let age = v.get("age_s").and_then(Value::as_i64)?;
             let mut r = from_payload(v, now - age)?;
+            // Optional snapshots of each window: `history` is [[age_s, used_percent], ...], oldest first, the last one
+            // the window itself. The prior is the run start, as for real snapshots.
+            for (slot, w) in [("primary", r.primary.as_mut()), ("secondary", r.secondary.as_mut())] {
+                let Some(w) = w else { continue };
+                let pts: Vec<(i64, f64)> = v[slot]["history"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| Some((now - p.get(0)?.as_i64()?, p.get(1)?.as_f64()?)))
+                    .collect();
+                w.prior = run_start(pts);
+            }
             match k.as_str() {
                 "claude" => tag(&mut r, "anthropic", "claude-code"),
                 "codex" => tag(&mut r, "openai", "codex"),
@@ -173,10 +302,20 @@ pub fn label(minutes: Option<u64>, slot: &str) -> String {
 /// that reset shows `0%` and no reset time. An old value shows its age, e.g. `5h 42% (18m ago)`. The reset clock uses the wall-clock offset of `generated` (the metrics time),
 /// so no process starts.
 pub fn segments(r: &RateLimits, generated: &str, full: bool) -> Vec<(String, bool)> {
+    segments_with_rate(r, generated, full, full)
+}
+
+/// `segments` with the burn rate given as a flag: `rate` adds ` rate 3.1%/h` (or `rate no data`) to a live window.
+pub fn segments_with_rate(r: &RateLimits, generated: &str, full: bool, rate: bool) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for (slot, w) in [("primary", &r.primary), ("secondary", &r.secondary)] {
         let Some(w) = w else { continue };
         let mut text = format!("{} {:.0}%", label(w.window_minutes, slot), w.used_percent);
+        // The burn rate of a live window. A missing rate reads `no data`, never a guess.
+        if rate && !w.stale {
+            let rate = burn_rate(w).map_or("no data".to_string(), |b| format!("{b:.1}%/h"));
+            text.push_str(&format!(" rate {rate}"));
+        }
         if let Some(age) = w.age_s.and_then(age_label) {
             text.push_str(&format!(" {age}"));
         }
@@ -227,6 +366,7 @@ pub fn json_value(r: &RateLimits) -> Value {
                 "provider": w.provider,
                 "tool": w.tool,
                 "window_kind": window_kind(w.window_minutes),
+                "burn_percent_per_hour": burn_rate(w),
                 "plan": r.plan,
             })
         })
@@ -318,8 +458,8 @@ mod tests {
         let short = segments(&r, "2026-12-04T14:00:00Z", false);
         assert_eq!(short, vec![("5h 42%".to_string(), false), ("wk 13%".to_string(), false)]);
         let full = segments(&r, "2026-12-04T14:00:00Z", true);
-        assert_eq!(full[0].0, "5h 42% resets 15:40");
-        assert_eq!(full[1].0, "wk 13% resets Dec 04");
+        assert_eq!(full[0].0, "5h 42% rate no data resets 15:40");
+        assert_eq!(full[1].0, "wk 13% rate no data resets Dec 04");
     }
 
     /// A null window length keeps the window and labels it by its slot.
@@ -353,7 +493,7 @@ mod tests {
         assert_eq!(s.used_percent, 13.0);
         let segs = segments(&r, "2026-12-04T14:00:00Z", true);
         assert_eq!(segs[0].0, "5h 0%", "stale window shows no reset time");
-        assert!(segs[1].0.starts_with("wk 13% resets"));
+        assert!(segs[1].0.starts_with("wk 13% rate no data resets"));
         assert_eq!(json_value(&r)["primary"]["stale"], json!(true));
         assert_eq!(json_value(&r)["secondary"]["stale"], json!(false));
     }
@@ -456,5 +596,137 @@ mod tests {
         assert_eq!(json_value(&codex)["primary"]["plan"], "plus");
         let claude = from_payload(&json!({"primary": {"used_percent": 1.0}}), 1).expect("claude");
         assert_eq!(json_value(&claude)["primary"]["plan"], Value::Null);
+    }
+
+    /// Invented window at one snapshot: `observed` is the record time, `pct` the used share, same reset in all.
+    fn snap_at(observed: i64, pct: f64, resets: i64) -> RateLimits {
+        let v = json!({"primary": {"used_percent": pct, "window_minutes": 300, "resets_at": resets}});
+        let mut r = build(&v, observed, Some(observed)).expect("snapshot");
+        tag(&mut r, "anthropic", "claude-code");
+        r
+    }
+
+    /// Two snapshots whose reset times differ by 1 s (Codex jitter) form one run: 10% at 1000 s, 25% at 4600 s, the
+    /// newer one's reset 1 s later. Rate = 15.0 as in `burn_rate_from_two_snapshots`.
+    #[test]
+    fn jittered_reset_times_form_one_window() {
+        let mut newest = snap_at(4600, 25.0, 20_001);
+        let hist = [snap_at(1000, 10.0, 20_000), newest.clone()];
+        with_prior(&mut newest, &hist);
+        assert_eq!(burn_rate(newest.primary.as_ref().expect("window")), Some(15.0));
+    }
+
+    /// Reset times more than 60 s apart are two windows: no prior, null rate.
+    #[test]
+    fn reset_times_over_the_jitter_are_separate_windows() {
+        let mut newest = snap_at(4600, 25.0, 20_000);
+        let hist = [snap_at(1000, 10.0, 20_000 - RESET_JITTER_S - 1), newest.clone()];
+        with_prior(&mut newest, &hist);
+        assert_eq!(burn_rate(newest.primary.as_ref().expect("window")), None);
+        let mut edge = snap_at(4600, 25.0, 20_000);
+        let hist = [snap_at(1000, 10.0, 20_000 - RESET_JITTER_S), edge.clone()];
+        with_prior(&mut edge, &hist);
+        assert_eq!(burn_rate(edge.primary.as_ref().expect("window")), Some(15.0), "exactly 60 s is one window");
+    }
+
+    /// Hand-worked: 10% at t=1000 s and 25% at t=4600 s, one reset at t=20000 s. Rate = (25 - 10) / ((4600 - 1000) / 3600 h)
+    /// = 15 / 1 = 15.0 percent per hour.
+    #[test]
+    fn burn_rate_from_two_snapshots() {
+        let mut newest = snap_at(4600, 25.0, 20_000);
+        let hist = [snap_at(1000, 10.0, 20_000), newest.clone()];
+        with_prior(&mut newest, &hist);
+        let w = newest.primary.as_ref().expect("window");
+        assert_eq!(w.prior, Some((1000, 10.0)));
+        assert_eq!(burn_rate(w), Some(15.0));
+        assert_eq!(json_value(&newest)["primary"]["burn_percent_per_hour"], json!(15.0));
+    }
+
+    #[test]
+    fn burn_rate_is_null_with_one_snapshot() {
+        let mut only = snap_at(4600, 25.0, 20_000);
+        let hist = [only.clone()];
+        with_prior(&mut only, &hist);
+        assert_eq!(burn_rate(only.primary.as_ref().expect("window")), None);
+        assert_eq!(json_value(&only)["primary"]["burn_percent_per_hour"], Value::Null);
+    }
+
+    /// A reset at t=3000 s between the snapshots at 1000 s and 4600 s: no rate. The new window has its own reset time.
+    #[test]
+    fn burn_rate_is_null_across_a_reset() {
+        let mut newest = snap_at(4600, 3.0, 3_000);
+        let hist = [snap_at(1000, 90.0, 3_000), newest.clone()];
+        with_prior(&mut newest, &hist);
+        assert_eq!(burn_rate(newest.primary.as_ref().expect("window")), None);
+    }
+
+    /// A drop (used percent goes down, same reset time) starts a new run. Hand-worked: snapshots 10% at 0 s, 40% at
+    /// 3600 s, 5% at 7200 s (drop), 20% at 10800 s. The run after the drop is 5% and 20%: rate = (20 - 5) / 1 = 15.0.
+    /// The run before the drop is never used, so no negative value appears.
+    #[test]
+    fn a_drop_gives_no_negative_rate() {
+        let hist: Vec<RateLimits> = [(0, 10.0), (3600, 40.0), (7200, 5.0), (10_800, 20.0)]
+            .iter()
+            .map(|(t, p)| snap_at(*t, *p, 99_000))
+            .collect();
+        let mut newest = hist[3].clone();
+        with_prior(&mut newest, &hist);
+        let w = newest.primary.as_ref().expect("window");
+        assert_eq!(w.prior, Some((7200, 5.0)));
+        assert_eq!(burn_rate(w), Some(15.0));
+        // A drop at the newest snapshot leaves a run of 1: null, not negative.
+        let hist2: Vec<RateLimits> = [(0, 30.0), (3600, 10.0)].iter().map(|(t, p)| snap_at(*t, *p, 99_000)).collect();
+        let mut n2 = hist2[1].clone();
+        with_prior(&mut n2, &hist2);
+        assert_eq!(burn_rate(n2.primary.as_ref().expect("window")), None);
+    }
+
+    #[test]
+    fn burn_rate_is_null_with_zero_elapsed_time() {
+        let mut newest = snap_at(1000, 25.0, 20_000);
+        let hist = [snap_at(1000, 10.0, 20_000), newest.clone()];
+        with_prior(&mut newest, &hist);
+        assert_eq!(burn_rate(newest.primary.as_ref().expect("window")), None);
+    }
+
+    /// Invented sessions: two Claude requests in the span (300 + 100 tokens) and one outside it. Shares 0.75 and 0.25,
+    /// and the third session (no request in the span) gets 0. The shares sum to 1.
+    #[test]
+    fn shares_sum_to_one() {
+        let req = |time: i64, prompt: u64, output: u64| crate::claude::Request {
+            time: Some(time),
+            prompt,
+            output,
+            ..Default::default()
+        };
+        let sess = |id: &str, requests: Vec<crate::claude::Request>| Session {
+            id: id.to_string(),
+            source: Source::Claude,
+            provider: Some("anthropic".to_string()),
+            requests,
+            ..Default::default()
+        };
+        // Window: resets at 10_000 s, 5h long: span (-8_000, 10_000].
+        let mut sessions = vec![
+            sess("a", vec![req(100, 200, 50), req(9_000, 40, 10)]),
+            sess("b", vec![req(5_000, 80, 20)]),
+            sess("c", vec![req(-9_000, 1, 1)]),
+        ];
+        let mut rates = BTreeMap::new();
+        rates.insert("claude".to_string(), snap_at(5_000, 40.0, 10_000));
+        set_shares(&mut sessions, &rates);
+        let shares: Vec<f64> = sessions.iter().map(|s| s.window_share.expect("share")).collect();
+        assert_eq!(shares, vec![0.75, 0.25, 0.0]);
+        let total: f64 = shares.iter().sum();
+        assert!((total - 1.0).abs() < 1e-12, "shares sum to 1, got {total}");
+    }
+
+    #[test]
+    fn share_is_null_without_tokens_or_span() {
+        let mut sessions = vec![Session { source: Source::Hermes, ..Default::default() }];
+        let mut rates = BTreeMap::new();
+        rates.insert("claude".to_string(), snap_at(5_000, 40.0, 10_000));
+        set_shares(&mut sessions, &rates);
+        assert_eq!(sessions[0].window_share, None, "a tool with no window gets no share");
     }
 }
