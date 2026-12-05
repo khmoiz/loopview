@@ -367,14 +367,15 @@ impl RateLimits {
     }
 }
 
-/// The time a Codex usage-limit stop holds until: the latest reset of a fresh window at 100% used that resets after
-/// `now` (primary or secondary). None when no such window: a stale window does not hold, so the 2 h rule applies.
+/// The time a Codex usage-limit stop holds until: the latest reset, after `now`, of a window whose last snapshot is at
+/// 100% used (primary or secondary). Staleness is ignored: used share cannot fall before its window resets, and a
+/// stopped session writes no snapshots. None when no such window: the 2 h rule applies.
 pub fn codex_hold(rates: &BTreeMap<String, RateLimits>, now: i64) -> Option<i64> {
-    let r = rates.get("codex")?.at(now);
-    [r.primary, r.secondary]
+    let r = rates.get("codex")?;
+    [r.primary.as_ref(), r.secondary.as_ref()]
         .into_iter()
         .flatten()
-        .filter(|w| !w.stale && w.used_percent >= 100.0)
+        .filter(|w| w.used_percent >= 100.0)
         .filter_map(|w| w.resets_at)
         .filter(|t| *t > now)
         .max()

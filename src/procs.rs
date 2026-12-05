@@ -99,7 +99,7 @@ pub fn agent_pids(procs: &[Proc]) -> Vec<u32> {
 
 /// Sets `health` on each session: `no data` when `procs` is None, None (`-`) when not recent.
 /// A recent session is alive or stalled only when an agent process has its cwd; else it is gone.
-/// `codex_hold` is the hold-until time of Codex's fresh window at 100% (`ratelimit::codex_hold`). None where the caller
+/// `codex_hold` is the hold-until time of Codex's window at 100% (last snapshot) (`ratelimit::codex_hold`). None where the caller
 /// has no rate limits. It holds only an open Codex `usage_limit` stop: that stop stays `limit_stopped` until then.
 pub fn set_health(
     sessions: &mut [Session],

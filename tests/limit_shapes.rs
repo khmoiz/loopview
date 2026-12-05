@@ -126,7 +126,7 @@ fn health_held(
 const NOW: i64 = 2_000_000;
 
 #[test]
-fn codex_usage_stop_3h_old_is_held_until_its_fresh_window_resets() {
+fn codex_usage_stop_3h_old_is_held_until_its_window_resets() {
     let rates = codex_rates(100.0, NOW + 3600, NOW - 60);
     let s = health_held(stop(claude::Source::Codex, "usage_limit", NOW - 3 * 3600), &rates, NOW);
     assert_eq!((s.health, s.limit_reason), (Some("limit_stopped"), Some("usage_limit")));
@@ -141,11 +141,25 @@ fn codex_usage_stop_is_not_held_after_its_window_resets() {
 }
 
 #[test]
-fn codex_usage_stop_with_a_stale_window_keeps_the_2h_rule() {
-    // Observed 1 h before now: stale (older than 15 min), so it does not hold.
+fn codex_usage_stop_with_a_stale_snapshot_is_still_held() {
+    // Last snapshot 1 h old: stale, but used share cannot fall before the reset, so it still holds.
     let rates = codex_rates(100.0, NOW + 3600, NOW - 3600);
     let s = health_held(stop(claude::Source::Codex, "usage_limit", NOW - 3 * 3600), &rates, NOW);
-    assert_eq!((s.health, s.limit_until), (None, None));
+    assert_eq!((s.health, s.limit_until), (Some("limit_stopped"), Some(NOW + 3600)));
+}
+
+#[test]
+fn codex_usage_stop_with_both_windows_full_is_held_until_the_later_reset() {
+    let v = serde_json::json!({
+        "primary": {"used_percent": 100.0, "window_minutes": 300, "resets_at": NOW + 3600},
+        "secondary": {"used_percent": 100.0, "window_minutes": 10080, "resets_at": NOW + 86400}
+    });
+    let rates = BTreeMap::from([("codex".to_string(), loopview::ratelimit::from_payload(&v, NOW - 60).unwrap())]);
+    let s = health_held(stop(claude::Source::Codex, "usage_limit", NOW - 3 * 3600), &rates, NOW);
+    assert_eq!((s.health, s.limit_until), (Some("limit_stopped"), Some(NOW + 86400)));
+    // Past the first reset, the second window still holds it.
+    let s = health_held(stop(claude::Source::Codex, "usage_limit", NOW - 3 * 3600), &rates, NOW + 3600);
+    assert_eq!((s.health, s.limit_until), (Some("limit_stopped"), Some(NOW + 86400)));
 }
 
 #[test]
