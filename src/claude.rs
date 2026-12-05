@@ -357,7 +357,7 @@ impl FileState {
 }
 
 /// The transcript files under `dir`, sorted: (file, parent session id), None for a top-level transcript.
-fn list_files(dir: &Path) -> Vec<(PathBuf, Option<String>)> {
+pub fn list_files(dir: &Path) -> Vec<(PathBuf, Option<String>)> {
     let entries = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().collect::<Vec<_>>();
     let is_dir = |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir());
     let jsonl = |e: &std::fs::DirEntry| {

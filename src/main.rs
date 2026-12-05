@@ -14,7 +14,7 @@ use loopview::procs;
 use loopview::theme::Theme;
 use loopview::usage_check;
 use loopview::{claude, codex, gitinfo, hermes, ratelimit};
-use loopview::{data, disk, mcp, plain, ui, watch};
+use loopview::{data, disk, mcp, plain, session_source, ui, watch};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
 
@@ -273,6 +273,29 @@ fn hermes_ingest(db: &std::path::Path) -> Option<claude::Ingest> {
     }))
 }
 
+/// The session sources the flags name: the default folder when a flag has no value.
+fn session_paths(cli: &Cli) -> session_source::Paths {
+    session_source::Paths {
+        claude: cli.claude_code.as_ref().map(|d| d.clone().unwrap_or_else(claude::default_dir)),
+        codex: cli.codex.as_ref().map(|d| d.clone().unwrap_or_else(codex::default_dir)),
+        hermes: cli.hermes.as_ref().map(|d| d.clone().unwrap_or_else(hermes::default_db)),
+    }
+}
+
+/// The steps after a read that the start, `r` and the live refresh share: git info, health from the processes and
+/// the hook sink, and the statusline join (Claude Code only).
+fn finish_sessions(
+    statusline: bool,
+    mut sessions: Vec<claude::Session>,
+    mut rates: Rates,
+) -> (Vec<claude::Session>, Rates) {
+    gitinfo::fill(&mut sessions);
+    let now = now_epoch();
+    set_health(&mut sessions, loopview::ratelimit::codex_hold(&rates, now), now);
+    join_statusline(statusline, &mut sessions, &mut rates);
+    (sessions, rates)
+}
+
 fn view(cli: &Cli) -> ExitCode {
     if !data::valid_board(&cli.board) {
         eprintln!("loopview: --board takes letters, digits, '-' and '_' only: {}", cli.board);
@@ -284,23 +307,10 @@ fn view(cli: &Cli) -> ExitCode {
     if cli.watch {
         return watch(cli);
     }
-    let sources = [
-        (
-            "claude-code",
-            cli.claude_code.as_ref().map(|d| claude::read_dir(&d.clone().unwrap_or_else(claude::default_dir))),
-        ),
-        ("codex", cli.codex.as_ref().map(|d| codex::read_dir(&d.clone().unwrap_or_else(codex::default_dir)))),
-        ("hermes", cli.hermes.as_ref().and_then(|d| hermes_ingest(&d.clone().unwrap_or_else(hermes::default_db)))),
-    ];
-    let ingest = sources.iter().any(|(_, i)| i.is_some()).then(|| {
-        let mut all: Vec<_> = sources.iter().flat_map(|(_, i)| i.iter().flat_map(|i| i.sessions.clone())).collect();
-        all.sort_by_key(|s| std::cmp::Reverse(s.last_record));
-        let rate_limits = sources.iter().flat_map(|(_, i)| i.iter().flat_map(|i| i.rate_limits.clone())).collect();
-        claude::Ingest { sessions: all, rate_limits, ..Default::default() }
-    });
+    let paths = session_paths(cli);
     // --demo is a session source too: its sessions come from the demo file (see below).
-    let sessions_on = ingest.is_some() || cli.demo;
-    let ingest_only = ingest.is_some() && cli.file.is_none();
+    let sessions_on = paths.any() || cli.demo;
+    let ingest_only = paths.any() && cli.file.is_none();
     if cli.check {
         if cli.usage {
             // The usage check reads the real agent folders and events file, so --demo never runs it.
@@ -310,8 +320,11 @@ fn view(cli: &Cli) -> ExitCode {
             }
             return usage_check::run(now_epoch());
         }
-        if let Some(i) = &ingest {
-            for (name, i) in sources.iter().filter_map(|(n, i)| Some((n, i.as_ref()?))) {
+        if paths.any() {
+            let parts = session_source::read(&paths, &mut session_source::Readers::default(), &mut |m| {
+                eprintln!("loopview: {m}")
+            });
+            for (name, i) in &parts {
                 println!(
                     "{name}: {} files, {} sessions, {} malformed lines skipped",
                     i.files,
@@ -319,8 +332,8 @@ fn view(cli: &Cli) -> ExitCode {
                     i.malformed
                 );
             }
-            let mut sessions = i.sessions.clone();
-            set_health(&mut sessions, loopview::ratelimit::codex_hold(&i.rate_limits, now_epoch()), now_epoch());
+            let (mut sessions, rates) = session_source::combine(&parts);
+            set_health(&mut sessions, loopview::ratelimit::codex_hold(&rates, now_epoch()), now_epoch());
             for s in &sessions {
                 if let Some(h) = s.health {
                     println!("session {}: {h}", s.id);
@@ -357,6 +370,22 @@ fn view(cli: &Cli) -> ExitCode {
         }
     };
     let now = if cli.demo { claude::DEMO_NOW } else { now_epoch() };
+    // The sessions, read once here and again on `r` or a source change. The stamp is taken before the read.
+    let statusline = cli.claude_code.is_some();
+    let tui = !cli.json && !cli.plain && std::io::stdout().is_terminal();
+    let mut source = session_source::source(
+        paths.clone(),
+        hooks::events_path(),
+        Box::new(move |m| {
+            if !tui {
+                eprintln!("loopview: {m}");
+            }
+            data::append_log(&data::log_file(), now_epoch(), m);
+        }),
+        move |sessions, rates| finish_sessions(statusline, sessions, rates),
+    );
+    let seen = (source.stamp)();
+    let (sessions, rates) = if paths.any() && !cli.demo { (source.read)() } else { (Vec::new(), Rates::new()) };
     if cli.demo {
         // Fixed times and health from the file, so the demo screens stay the same. The demo clock is `DEMO_NOW`.
         metrics.generated_epoch = Some(now);
@@ -365,11 +394,8 @@ fn view(cli: &Cli) -> ExitCode {
         metrics.rate_limits = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v, now)).unwrap_or_default();
         ratelimit::set_shares(&mut metrics.sessions, &metrics.rate_limits);
     } else {
-        metrics.rate_limits = ingest.as_ref().map(|i| i.rate_limits.clone()).unwrap_or_default();
-        metrics.sessions = ingest.map(|i| i.sessions).unwrap_or_default();
-        gitinfo::fill(&mut metrics.sessions);
-        set_health(&mut metrics.sessions, loopview::ratelimit::codex_hold(&metrics.rate_limits, now), now);
-        join_statusline(cli, &mut metrics.sessions, &mut metrics.rate_limits);
+        metrics.rate_limits = rates;
+        metrics.sessions = sessions;
     }
     if cli.json {
         let mut app = App::new(metrics, file, cli.board.clone(), now);
@@ -417,6 +443,10 @@ fn view(cli: &Cli) -> ExitCode {
     app.utc_offset = claude::local_offset();
     if ingest_only && !app.metrics.sessions.is_empty() {
         app.page = app::Page::Sessions;
+    }
+    if paths.any() && !cli.demo {
+        app.seen_sources = seen;
+        app.session_source = Some(source);
     }
     // Actions are opt-in: only the user's config file turns them on. Read here, not in App::new.
     app.actions = actions::load(&actions::config_path());
@@ -505,16 +535,16 @@ fn mcp_sessions(cli: &Cli, caches: &mut (claude::Cache, codex::Cache)) -> (Vec<l
     }
     all.sort_by_key(|s| std::cmp::Reverse(s.last_record));
     set_health(&mut all, loopview::ratelimit::codex_hold(&rates, now_epoch()), now_epoch());
-    join_statusline(cli, &mut all, &mut rates);
+    join_statusline(cli.claude_code.is_some(), &mut all, &mut rates);
     (all, rates)
 }
 
-type Rates = std::collections::BTreeMap<String, ratelimit::RateLimits>;
+type Rates = session_source::Rates;
 
 /// With --claude-code: the `--statusline` snapshots give the Claude limits and each session's context percent.
 /// The screen, `--json`, `--watch` and `--mcp` all read them here.
-fn join_statusline(cli: &Cli, sessions: &mut [loopview::claude::Session], rates: &mut Rates) {
-    if cli.claude_code.is_some() {
+fn join_statusline(statusline: bool, sessions: &mut [loopview::claude::Session], rates: &mut Rates) {
+    if statusline {
         hooks::join_statusline(sessions, rates, &hooks::read_statusline(&hooks::events_path()));
     }
     ratelimit::set_shares(sessions, rates);
@@ -592,7 +622,7 @@ fn watch(cli: &Cli) -> ExitCode {
             loopview::ratelimit::codex_hold(&rates, now_epoch()),
             now_epoch(),
         );
-        join_statusline(cli, &mut all, &mut rates);
+        join_statusline(cli.claude_code.is_some(), &mut all, &mut rates);
         (all, rates)
     };
     // Free space of the disk that holds the first watched folder (the Hermes db folder when only --hermes is set).

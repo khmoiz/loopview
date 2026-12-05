@@ -154,7 +154,15 @@ fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
     }
     // The rate-limit segment goes before the state, and only when the whole header still fits in `w`.
     let state = state_span(app.metrics.overall, t);
-    let room = w.saturating_sub(Line::from(spans.clone()).width() + state.width() + 3);
+    let mut room = w.saturating_sub(Line::from(spans.clone()).width() + state.width() + 3);
+    // The read time of the session list comes before the rates. It is dropped whole when it does not fit.
+    if let Some(at) = app.sessions_read.filter(|_| !app.metrics.sessions.is_empty()) {
+        let read = format!(" · read {}", crate::app::clock_hms(at, app.utc_offset));
+        if read.chars().count() <= room {
+            room -= read.chars().count();
+            spans.push(Span::styled(read, t.dim()));
+        }
+    }
     spans.extend(rate_spans(app, t, room));
     spans.push(Span::styled(" · ", t.dim()));
     spans.push(state);
@@ -3741,7 +3749,10 @@ mod render_tests {
             }
         }
         metrics.sessions = crate::claude::demo_sessions(include_str!("../demo/sessions.json"));
-        App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0)
+        // The rate tests below check the rate segment alone: no read time to share the header width with.
+        let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
+        app.sessions_read = None;
+        app
     }
 
     fn rows_of(mut app: App, page: Page, w: u16, h: u16, colour: bool) -> (Vec<String>, ratatui::buffer::Buffer) {
@@ -3777,6 +3788,21 @@ mod render_tests {
         assert_eq!(buf[(x, y)].fg, theme.state(State::Red).fg.expect("red fg"));
         let (_, plain) = rows_of(demo_with_limits(false), Page::Sessions, 120, 40, false);
         assert_eq!(plain[(x, y)].fg, ratatui::style::Color::Reset);
+    }
+
+    #[test]
+    fn header_shows_the_session_read_time_when_it_fits() {
+        // 120 columns: the read clock sits in the header. The clock is the App's offset from the read epoch.
+        let mut app = demo_with_limits(false);
+        app.utc_offset = 0;
+        app.sessions_read = Some(14 * 3600 + 2 * 60 + 31);
+        let (rows, _) = rows_of(app, Page::Sessions, 120, 40, false);
+        assert!(rows[0].contains("read 14:02:31"), "read time missing: {:?}", rows[0]);
+        // 80 columns: the read time goes first, the header stays within 80.
+        let mut app = demo_with_limits(false);
+        app.sessions_read = Some(14 * 3600 + 2 * 60 + 31);
+        let (rows, _) = rows_of(app, Page::Sessions, 80, 24, false);
+        assert!(rows[0].trim_end().chars().count() <= 80, "header wider than 80: {:?}", rows[0]);
     }
 
     #[test]
