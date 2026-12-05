@@ -69,6 +69,10 @@ Each window in `rate_limits` (`primary` and `secondary`) has three fields that s
 
 Read `window_kind` from these fields, not from `primary` or `secondary`. The same three fields appear in the MCP `list_sessions` reply.
 
+Each window also has `account` and `plan`. `plan` is the plan the source reports: Codex `plan_type`. Claude gives no plan, so it is `null`. `account` is the account the window belongs to. Codex and Claude give no account key today, so it is `null`.
+
+`rate_limit_accounts` (top level, `--json` and MCP `list_sessions`) has one entry per provider, tool and account, each with its own windows. Use it when two accounts of one provider may exist. Entries with `account: null` are the "unknown account" entry: one entry for all of them, never joined to a known account. `rate_limits.<source>` is unchanged: the newest snapshot of the source.
+
 Each window also has `observed_at`: epoch seconds of the source record (the statusline snapshot time for Claude, the Codex transcript record time for Codex). `null` when the source has no time. Top-level `generated_at` is the view time (epoch seconds). The age of a window is `generated_at - observed_at`. A negative age (clock skew) counts as 0.
 
 `stale: true` means: do not act on this percent as current. Either the window reset (`used_percent` is 0 and `resets_at` is in the past), or the value is older than 15 minutes (`used_percent` is kept). For the second case, the age is now minus `observed_at`.

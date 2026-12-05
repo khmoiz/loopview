@@ -34,6 +34,61 @@
           "$ref": "#/$defs/rate_limits"
         }
       }
+    },
+    "rate_limit_accounts": {
+      "type": "array",
+      "description": "One entry per provider, tool and account: the newest snapshot of each. Entries with no account are one \"unknown account\" entry and never join a known account. Codex and Claude give no account key today, so the account is null and the list has one entry per source.",
+      "items": {
+        "type": "object",
+        "required": [
+          "provider",
+          "tool",
+          "account",
+          "time",
+          "plan_type",
+          "rate_limit_reached_type",
+          "primary",
+          "secondary"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "anthropic (claude) or openai (codex)."
+          },
+          "tool": {
+            "type": "string",
+            "description": "claude-code or codex."
+          },
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account. Null: the unknown-account entry."
+          },
+          "time": {
+            "type": "integer"
+          },
+          "plan_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rate_limit_reached_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "primary": {
+            "$ref": "#/$defs/rate_window"
+          },
+          "secondary": {
+            "$ref": "#/$defs/rate_window"
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -416,6 +471,20 @@
                 null
               ],
               "description": "5h for a 300 minute window, weekly for a 10080 minute window. Null for any other length or when window_minutes is null. Derived from window_minutes, never from the slot."
+            },
+            "account": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The account the window belongs to. Null when the source gives no account key, which is the unknown account."
+            },
+            "plan": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The plan the source reports (Codex plan_type). Null when the source gives none (Claude)."
             }
           }
         }
