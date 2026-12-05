@@ -14,7 +14,7 @@ use loopview::procs;
 use loopview::theme::Theme;
 use loopview::usage_check;
 use loopview::{claude, codex, gitinfo, hermes, ratelimit};
-use loopview::{data, mcp, plain, ui, watch};
+use loopview::{data, disk, mcp, plain, ui, watch};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
 
@@ -534,6 +534,14 @@ fn watch(cli: &Cli) -> ExitCode {
         eprintln!("loopview: --watch needs --claude-code, --codex or --hermes");
         return ExitCode::from(2);
     }
+    // Source of the first watched folder, the same order as `sources` (Claude, then Codex, then Hermes db). The disk_low event names it.
+    let disk_src = if claude_dir.is_some() {
+        claude::Source::Claude
+    } else if codex_dir.is_some() {
+        claude::Source::Codex
+    } else {
+        claude::Source::Hermes
+    };
     // Parse state per file lives as long as the watch: a change reads only the new bytes.
     let (mut claude_cache, mut codex_cache) = (claude::Cache::default(), codex::Cache::default());
     // The last Hermes read that worked. A read that fails (a locked db) keeps these, so a lock never ends sessions.
@@ -582,6 +590,16 @@ fn watch(cli: &Cli) -> ExitCode {
         join_statusline(cli, &mut all, &mut rates);
         (all, rates)
     };
+    // Free space of the disk that holds the first watched folder (the Hermes db folder when only --hermes is set).
+    let disk_path = sources
+        .first()
+        .map(|s| s.1.clone())
+        .or_else(|| watch_db.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf())));
+    let disk = watch::Disk {
+        threshold: disk::threshold_bytes(std::env::var(disk::ENV_DISK_LOW_GB).ok().as_deref()),
+        source: disk_src,
+        free: move || disk_path.as_deref().and_then(disk::free_bytes),
+    };
     // The hook sink folder too: a SessionEnd line gives `session_gone` at once. Made here, so the first hook line
     // after the start is seen. If it cannot be made, the watch runs on the transcripts alone.
     let events_dir = hooks::events_path()
@@ -590,12 +608,17 @@ fn watch(cli: &Cli) -> ExitCode {
         .map(PathBuf::from)
         .filter(|d| std::fs::create_dir_all(d).is_ok());
     let deadline = watch::waiting_deadline(std::env::var("LOOPVIEW_WAITING_MINUTES").ok().as_deref());
+    // Alert commands come from `[alerts]` in the actions config. None unless the user wrote that table.
+    let alerts = actions::alerts_from(&actions::config_path());
+
     match watch::run(
         &sources,
         events_dir.as_deref(),
         watch_db.as_deref(),
+        &alerts,
         read,
         now_epoch,
+        disk,
         deadline,
         &mut std::io::stdout().lock(),
     ) {

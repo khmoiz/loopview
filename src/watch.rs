@@ -9,13 +9,14 @@ use std::time::Duration;
 use notify::{RecursiveMode, Watcher};
 use serde_json::{json, Value};
 
+use crate::actions;
 use crate::claude::{Session, Source};
 use crate::plain::SCHEMA_VERSION;
 use crate::procs::{RECENT_SECS, STALLED_SECS};
 use crate::ratelimit::{window_kind, RateLimits, Window};
 
 /// Every event name the schema allows.
-pub const EVENTS: [&str; 8] = [
+pub const EVENTS: [&str; 9] = [
     "session_started",
     "health_changed",
     "session_gone",
@@ -23,6 +24,7 @@ pub const EVENTS: [&str; 8] = [
     "limit_stopped",
     "rate_limit_reached",
     "usage_threshold",
+    "disk_low",
     "waiting_on_human",
 ];
 
@@ -78,6 +80,57 @@ fn waiting_event(time: i64, s: &Session, since: i64, deadline_s: i64) -> Value {
     e["waiting_since"] = json!(since);
     e["deadline_s"] = json!(deadline_s);
     e
+}
+
+/// Free space must rise this far above the threshold before `disk_low` is armed again (no flapping at the line).
+pub const DISK_MARGIN_BYTES: u64 = 1 << 30;
+
+/// Free space is read at most once per this many seconds, and only on a watch read (no timer).
+pub const DISK_READ_EVERY_S: i64 = 60;
+
+/// The free-space reader, the threshold in bytes, and the watched source the event names.
+pub struct Disk<F> {
+    pub threshold: u64,
+    pub source: Source,
+    pub free: F,
+}
+
+/// The `disk_low` event for a free-space reading, at most once per downward crossing. `low` is the armed state: it is
+/// set when free space falls below `threshold`, and cleared only when free space is at least `threshold` plus
+/// `DISK_MARGIN_BYTES`. No reading (`None`) changes nothing. `session` is null (the disk has no session); `source` is
+/// the watched source, as other events name it.
+pub fn disk_step(low: &mut bool, free: Option<u64>, threshold: u64, src: Source, time: i64) -> Option<Value> {
+    let free = free?;
+    if *low {
+        if free >= threshold.saturating_add(DISK_MARGIN_BYTES) {
+            *low = false;
+        }
+        return None;
+    }
+    if free >= threshold {
+        return None;
+    }
+    *low = true;
+    let mut e = event(time, "disk_low", "", src, None, None);
+    e["session"] = Value::Null;
+    e["free_bytes"] = json!(free);
+    e["threshold_bytes"] = json!(threshold);
+    Some(e)
+}
+
+/// `disk_step` at most once per `DISK_READ_EVERY_S`: `last` is the time of the last reading. A read inside that window
+/// gives no reading and no event. Called from a watch read, so there is no timer.
+pub fn disk_poll(
+    low: &mut bool,
+    last: &mut Option<i64>,
+    disk: &mut Disk<impl FnMut() -> Option<u64>>,
+    time: i64,
+) -> Option<Value> {
+    if last.is_some_and(|l| time - l < DISK_READ_EVERY_S) {
+        return None;
+    }
+    *last = Some(time);
+    disk_step(low, (disk.free)(), disk.threshold, disk.source, time)
 }
 
 /// Usage percents that fire `usage_threshold`, ascending. shortcut: fixed thresholds, no rules config yet; upgrade to config when #236 lands.
@@ -190,7 +243,8 @@ fn source(s: Source) -> &'static str {
 fn event(time: i64, name: &str, id: &str, src: Source, from: Option<&str>, to: Option<&str>) -> Value {
     json!({"schema_version": SCHEMA_VERSION, "time": time, "event": name, "session": id, "source": source(src), "from": from, "to": to,
         "provider": null, "tool": null, "window_kind": null, "threshold": null, "percent": null, "resets_at": null, "reason": null,
-        "waiting_since": null, "deadline_s": null})
+        "waiting_since": null, "deadline_s": null,
+        "free_bytes": null, "threshold_bytes": null})
 }
 
 /// A `limit_stopped` event: the provider and tool of the source (Claude is anthropic, Codex is openai), the reason,
@@ -270,15 +324,23 @@ fn drain(rx: &mpsc::Receiver<()>) {
 /// `extra` is one more dir watched without its subdirs (the hook sink folder).
 /// `db` is the Hermes state db. Its folder is watched without subdirs, and only events on `state.db` and
 /// `state.db-wal` count there, so the reads of sqlite (`-shm`) and other files in that folder do not wake the loop.
+/// `alerts` names the command to run for each event (see `actions::Alerts`). One alert runs at a time, after its
+/// event line is written; the watch waits for it to end or time out, then reads the next change. No event is lost:
+/// each read diffs the whole state, not just the changes since the last read.
 /// `sources` is each transcript dir with its agent name (`Claude Code` or `Codex`). A missing one is an error: the
 /// folder is not created, so the watch never starts half-blind.
+/// `disk` is read on each watch read (no timer). The hook sink's lines wake the watch through `extra`, so the hook
+/// triggers reach the disk check through the same read. The first reading only sets the armed state, no event.
 /// Errors: a source dir that does not exist, a db that does not exist, or a dir that cannot be watched.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     sources: &[(&str, PathBuf)],
     extra: Option<&std::path::Path>,
     db: Option<&std::path::Path>,
+    alerts: &actions::Alerts,
     mut read: impl FnMut() -> (Vec<Session>, BTreeMap<String, RateLimits>),
     now: impl Fn() -> i64,
+    mut disk: Disk<impl FnMut() -> Option<u64>>,
     deadline_s: i64,
     out: &mut impl Write,
 ) -> Result<(), String> {
@@ -326,6 +388,11 @@ pub fn run(
     let mut last_usage = usage_crossings(&Usage::new(), &rates, &sessions, now()).1;
     // Waits already past the deadline at the start are not reported (the start is the baseline, as for the others).
     let mut last_waiting = diff_waiting(&Waiting::new(), &sessions, now(), deadline_s).1;
+    // The first reading sets the armed state and starts the 60 s clock. It gives no event.
+    let first = (disk.free)();
+    let mut disk_low = first.is_some_and(|f| f < disk.threshold);
+    let mut disk_last = Some(now());
+
     loop {
         let wait = next_due(&sessions, now(), deadline_s).map(|t| Duration::from_secs((t - now()).max(0) as u64));
         let woke = match wait {
@@ -352,11 +419,28 @@ pub fn run(
         let (waiting_events, next_waiting) = diff_waiting(&last_waiting, &sessions, t, deadline_s);
         events.extend(waiting_events);
         last_waiting = next_waiting;
+        events.extend(disk_poll(&mut disk_low, &mut disk_last, &mut disk, t));
+        // Every line goes out first. Then each alert runs one at a time, each bounded by its timeout.
+        let mut fired = Vec::new();
+        let mut closed = false;
+
         for e in events {
             // A closed reader (`| head -1`) is a normal end, not an error.
             if writeln!(out, "{e}").and_then(|()| out.flush()).is_err() {
-                return Ok(());
+                closed = true;
+                break;
             }
+            if let Some(name) = e["event"].as_str().filter(|n| alerts.commands.contains_key(*n)) {
+                fired.push((name.to_string(), e.to_string()));
+            }
+        }
+        for (name, line) in &fired {
+            if let Some(argv) = alerts.commands.get(name) {
+                let _ = actions::run_alert(name, argv, line, &alerts.log, t);
+            }
+        }
+        if closed {
+            return Ok(());
         }
         last = next;
     }
@@ -656,6 +740,68 @@ mod tests {
         assert_eq!(waiting_deadline(Some("soon")), 600);
     }
 
+    /// Fake free space in GiB, one value per read (the last value repeats). Threshold 10 GiB, margin 1 GiB.
+    fn steps(free_gib: &[Option<u64>]) -> Vec<Option<i64>> {
+        const G: u64 = 1 << 30;
+        let mut low = false;
+        let mut seen = Vec::new();
+        for &f in free_gib {
+            let e = disk_step(&mut low, f.map(|g| g * G), 10 * G, Source::Claude, 7);
+            seen.push(e.map(|e| e["free_bytes"].as_i64().unwrap()));
+        }
+        seen
+    }
+
+    /// Above the threshold: nothing. Crossing below: one event. Staying below: no more. Back above the margin, then
+    /// below again: one more event. Inside the margin after a crossing: no re-arm.
+    #[test]
+    fn disk_low_once_per_crossing_with_a_margin() {
+        const G: i64 = 1 << 30;
+        let got = steps(&[Some(12), Some(9), Some(8), Some(10), Some(10), Some(11), Some(9), Some(9)]);
+        assert_eq!(got, [None, Some(9 * G), None, None, None, None, Some(9 * G), None]);
+        // Inside the margin (10 GiB, below 11 GiB) after a crossing: still low, so the next dip gives no event.
+        assert_eq!(steps(&[Some(9), Some(10), Some(9)]), [Some(9 * G), None, None]);
+    }
+
+    /// Free space is read at most once a minute, on a watch read. The clock is passed in, so a read inside the window
+    /// does not call the reader and gives no event, even when the disk is low.
+    #[test]
+    fn disk_poll_reads_at_most_once_each_60_seconds() {
+        use std::cell::Cell;
+        let reads = Cell::new(0);
+        let free = Cell::new(20u64 << 30);
+        let mut disk = Disk {
+            threshold: 10 << 30,
+            source: Source::Codex,
+            free: || {
+                reads.set(reads.get() + 1);
+                Some(free.get())
+            },
+        };
+        let (mut low, mut last) = (false, Some(100));
+        // 30 s after the last reading: no read, no event, even though the disk fell below.
+        free.set(5 << 30);
+        assert!(disk_poll(&mut low, &mut last, &mut disk, 130).is_none());
+        assert_eq!(reads.get(), 0);
+        // 60 s after: read, one event naming the watched source.
+        let e = disk_poll(&mut low, &mut last, &mut disk, 160).expect("one event");
+        assert_eq!((reads.get(), e["event"].clone(), e["source"].clone()), (1, json!("disk_low"), json!("codex")));
+        assert!(e["session"].is_null());
+        // The next minute: read again, no second event (still low).
+        assert!(disk_poll(&mut low, &mut last, &mut disk, 220).is_none());
+        assert_eq!(reads.get(), 2);
+    }
+
+    #[test]
+    fn disk_low_with_no_reading_changes_nothing() {
+        let mut low = false;
+        assert!(disk_step(&mut low, None, 10, Source::Claude, 7).is_none());
+        assert!(!low);
+        low = true;
+        assert!(disk_step(&mut low, None, 10, Source::Claude, 7).is_none());
+        assert!(low);
+    }
+
     #[test]
     fn drain_takes_every_queued_event_at_once() {
         let (tx, rx) = mpsc::channel();
@@ -686,7 +832,17 @@ mod tests {
                 r.fetch_add(1, Ordering::SeqCst);
                 (Vec::new(), BTreeMap::new())
             };
-            run(&dirs, None, None, read, || 0, 600, &mut std::io::sink())
+            run(
+                &dirs,
+                None,
+                None,
+                &actions::Alerts::default(),
+                read,
+                || 0,
+                Disk { threshold: 0, source: Source::Claude, free: || None },
+                600,
+                &mut std::io::sink(),
+            )
         });
         let wait_for = |n: usize| {
             let end = std::time::Instant::now() + Duration::from_secs(5);
