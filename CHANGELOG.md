@@ -5,6 +5,7 @@ One line per change. Issue and PR numbers are in brackets.
 ## Unreleased (v0.15.0)
 
 - Changed: the Sessions page reads the session sources again on `r` and when a source file changes (no timer), and keeps the selected session. The header shows the time of the last read. Issue #295.
+- Fixed: `--demo` moves its times to the run's clock, so its Health data age reads 0 h (no Fix line), `--json` and `--plain` agree, `--mcp --demo` `recent_errors` lists its sessions, and a demo session's context percent and context time are set together. Issues #297, #298, #308.
 
 ## v0.14.0
 

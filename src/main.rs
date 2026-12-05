@@ -84,9 +84,17 @@ struct Cli {
         conflicts_with_all = ["check", "plain", "json", "session", "file", "flow", "queue", "watch", "filter"]
     )]
     mcp: bool,
+    /// The clock of `--demo`, set once at start (not a flag).
+    #[arg(skip)]
+    demo_now: i64,
 }
 
-/// The demo files. Their `generated` time is a placeholder that the write replaces with the current time.
+/// The clock of `--demo`: the wall clock at start. `LOOPVIEW_DEMO_NOW` (epoch seconds) pins it, for the tests.
+fn demo_clock() -> i64 {
+    std::env::var("LOOPVIEW_DEMO_NOW").ok().and_then(|s| s.parse().ok()).unwrap_or_else(now_epoch)
+}
+
+/// The demo files. Their `generated` time is a placeholder that the write replaces with the demo clock.
 const DEMO_METRICS: &str = include_str!("../demo/metrics.json");
 const DEMO_FLOW: &str = include_str!("../demo/flow.json");
 const DEMO_QUEUE: &str = include_str!("../demo/queue.json");
@@ -95,7 +103,7 @@ const DEMO_TIME: &str = "__GENERATED__";
 
 /// Writes the demo files under the temp dir and makes that dir the current folder, so the default paths read them.
 /// The returned guard deletes the folder when it drops: at exit, on a failed write and on a panic.
-fn enter_demo() -> std::io::Result<DemoDir> {
+fn enter_demo(now: i64) -> std::io::Result<DemoDir> {
     // A new folder each run: create_dir fails on a path that exists, so a planted symlink in a shared temp dir is never followed.
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
     let tmp = std::env::temp_dir();
@@ -103,7 +111,7 @@ fn enter_demo() -> std::io::Result<DemoDir> {
     let dir = tmp.join(format!("loopview-demo-{}-{nanos}", std::process::id()));
     std::fs::create_dir(&dir)?;
     let dir = DemoDir(dir);
-    let now = data::iso_utc(now_epoch());
+    let stamp = data::iso_utc(now);
     for (path, body) in [
         (["runs", "loop", "metrics", "latest.json"], DEMO_METRICS),
         (["runs", "loop", "flow", "demo.json"], DEMO_FLOW),
@@ -113,7 +121,7 @@ fn enter_demo() -> std::io::Result<DemoDir> {
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(file, body.replace(DEMO_TIME, &now))?;
+        std::fs::write(file, body.replace(DEMO_TIME, &stamp))?;
     }
     std::env::set_current_dir(&dir.0)?;
     Ok(dir)
@@ -250,7 +258,8 @@ fn main() -> ExitCode {
     };
     let mut _demo_dir = None;
     if cli.demo {
-        match enter_demo() {
+        cli.demo_now = demo_clock();
+        match enter_demo(cli.demo_now) {
             Ok(dir) => _demo_dir = Some(dir),
             Err(e) => {
                 eprintln!("loopview: cannot write the demo files: {e}");
@@ -369,7 +378,7 @@ fn view(cli: &Cli) -> ExitCode {
             }
         }
     };
-    let now = if cli.demo { claude::DEMO_NOW } else { now_epoch() };
+    let now = if cli.demo { cli.demo_now } else { now_epoch() };
     // The sessions, read once here and again on `r` or a source change. The stamp is taken before the read.
     let statusline = cli.claude_code.is_some();
     let tui = !cli.json && !cli.plain && std::io::stdout().is_terminal();
@@ -387,9 +396,9 @@ fn view(cli: &Cli) -> ExitCode {
     let seen = (source.stamp)();
     let (sessions, rates) = if paths.any() && !cli.demo { (source.read)() } else { (Vec::new(), Rates::new()) };
     if cli.demo {
-        // Fixed times and health from the file, so the demo screens stay the same. The demo clock is `DEMO_NOW`.
+        // Health from the file; times moved to the demo clock, so the Health age, --json and the MCP tools agree.
         metrics.generated_epoch = Some(now);
-        metrics.sessions = claude::demo_sessions(DEMO_SESSIONS);
+        metrics.sessions = claude::demo_sessions(DEMO_SESSIONS, now);
         metrics.sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
         metrics.rate_limits = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v, now)).unwrap_or_default();
         ratelimit::set_shares(&mut metrics.sessions, &metrics.rate_limits);
@@ -516,8 +525,8 @@ fn mcp_card_ids(cli: &Cli) -> Vec<String> {
 /// The caches keep each file's parse state, so a call reads only what changed since the last one.
 fn mcp_sessions(cli: &Cli, caches: &mut (claude::Cache, codex::Cache)) -> (Vec<loopview::claude::Session>, Rates) {
     if cli.demo {
-        let now = claude::DEMO_NOW;
-        let mut sessions = claude::demo_sessions(DEMO_SESSIONS);
+        let now = cli.demo_now;
+        let mut sessions = claude::demo_sessions(DEMO_SESSIONS, now);
         sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
         let rates = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v, now)).unwrap_or_default();
         ratelimit::set_shares(&mut sessions, &rates);

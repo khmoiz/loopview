@@ -315,9 +315,6 @@ impl App {
 
     /// Reads the flow file. A failed read keeps the last good flow and records the error.
     pub fn reload_flow(&mut self) {
-        if let Ok(d) = SystemTime::now().duration_since(UNIX_EPOCH) {
-            self.now = i64::try_from(d.as_secs()).unwrap_or(self.now);
-        }
         self.seen_flow = data::mtime(&self.flow_path);
         match data::load_flow(&self.flow_path) {
             Ok(f) => {

@@ -173,13 +173,26 @@ pub struct Ingest {
     pub rate_limits: BTreeMap<String, crate::ratelimit::RateLimits>,
 }
 
-/// The clock of `--demo`: one minute after the newest demo request. The demo windows reset relative to this time, and
-/// the demo requests fall inside their spans, so the demo shows real shares. Fixed, so the demo screens stay the same.
+/// The file's clock for `--demo`: one minute after the newest demo request. The demo windows reset relative to the run's
+/// clock, and the demo requests fall inside their spans, so the demo shows real shares.
 pub const DEMO_NOW: i64 = 1_764_849_570;
 
-/// The invented sessions of `--demo` (see demo/sessions.json). Health comes from the file, never from `ps`.
-pub fn demo_sessions(text: &str) -> Vec<Session> {
-    let v: Value = serde_json::from_str(text).unwrap_or_default();
+/// Moves every epoch time (1e9 or more) in the demo file by `shift`. Relative values (`age_s`, window spans) stay.
+fn shift_demo_times(v: &mut Value, shift: i64) {
+    if let Some(t) = v.as_i64().filter(|t| *t >= 1_000_000_000) {
+        *v = Value::from(t + shift);
+    } else if let Some(a) = v.as_array_mut() {
+        a.iter_mut().for_each(|x| shift_demo_times(x, shift));
+    } else if let Some(o) = v.as_object_mut() {
+        o.values_mut().for_each(|x| shift_demo_times(x, shift));
+    }
+}
+
+/// The invented sessions of `--demo` (see demo/sessions.json), with their times moved so `DEMO_NOW` reads `now`.
+/// Health comes from the file, never from `ps`.
+pub fn demo_sessions(text: &str, now: i64) -> Vec<Session> {
+    let mut v: Value = serde_json::from_str(text).unwrap_or_default();
+    shift_demo_times(&mut v, now - DEMO_NOW);
     let n = |o: &Value, k: &str| o.get(k).and_then(Value::as_u64).unwrap_or(0);
     let list = v.get("sessions").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     list.iter()
