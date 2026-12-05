@@ -37,19 +37,23 @@ struct Row {
 
 /// Reads every session in the db at `db`. A missing db, a missing sqlite3 or a locked db gives one line, never a panic.
 pub fn read_db(db: &Path) -> Result<Ingest, String> {
+    // The file: URI below needs UTF-8. A lossy copy of the path would open another file, so refuse it here.
+    let Some(path) = db.to_str() else {
+        return Err(
+            "the Hermes db path is not valid UTF-8: rename the file or pass another path to --hermes".to_string()
+        );
+    };
     if !db.is_file() {
         return Err(format!("no Hermes db at {}: pass --hermes DB", db.display()));
     }
     // A file: URI: escape the characters that would end or change the path.
-    let path = db.display().to_string().replace('%', "%25").replace('?', "%3F").replace('#', "%23").replace(' ', "%20");
-    let out = Command::new("sqlite3")
-        .args(["-readonly", "-json"])
-        .arg(format!("file:{path}?mode=ro"))
-        .arg(QUERY)
-        .output()
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => "--hermes needs the sqlite3 command on PATH".to_string(),
-            _ => format!("cannot run sqlite3: {e}"),
+    let path = path.replace('%', "%25").replace('?', "%3F").replace('#', "%23").replace(' ', "%20");
+    let out =
+        Command::new("sqlite3").args(sqlite_args(&format!("file:{path}?mode=ro"))).output().map_err(|e| {
+            match e.kind() {
+                std::io::ErrorKind::NotFound => "--hermes needs the sqlite3 command on PATH".to_string(),
+                _ => format!("cannot run sqlite3: {e}"),
+            }
         })?;
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
@@ -82,6 +86,12 @@ pub fn read_db(db: &Path) -> Result<Ingest, String> {
     Ok(Ingest { sessions, files: 1, ..Default::default() })
 }
 
+/// The sqlite3 arguments for one read. A writer holds the db for a moment: wait up to 2 s (`.timeout`) before failing.
+/// Each argument is its own element, never a shell string.
+pub fn sqlite_args(uri: &str) -> Vec<String> {
+    ["-readonly", "-json", "-cmd", ".timeout 2000", uri, QUERY].map(String::from).to_vec()
+}
+
 /// The provider of a Hermes session: `billing_provider` when set, else the model prefix. None when neither gives one.
 pub fn provider_for(billing: Option<&str>, model: Option<&str>) -> Option<String> {
     if let Some(b) = billing.map(str::trim).filter(|b| !b.is_empty()) {
@@ -93,7 +103,15 @@ pub fn provider_for(billing: Option<&str>, model: Option<&str>) -> Option<String
 
 #[cfg(test)]
 mod tests {
-    use super::provider_for;
+    use super::{provider_for, sqlite_args};
+
+    #[test]
+    fn sqlite_args_set_a_busy_timeout_as_one_argument() {
+        let a = sqlite_args("file:x?mode=ro");
+        let i = a.iter().position(|s| s == "-cmd").expect("-cmd");
+        assert_eq!(a[i + 1], ".timeout 2000");
+        assert_eq!(a[a.len() - 2], "file:x?mode=ro");
+    }
 
     #[test]
     fn provider_comes_from_billing_then_the_model_prefix() {

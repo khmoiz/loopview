@@ -5,6 +5,8 @@ One line per change. Issue and PR numbers are in brackets.
 ## Unreleased (v0.13.0)
 
 - Added: `--hermes [DB]` reads Hermes sessions read only through sqlite3. `source` gains `hermes` and sessions gain `provider`. Additive, schema_version stays 1. Issue #222.
+- Added: `--watch --json --hermes` and `--mcp --hermes` read Hermes sessions too; `list_sessions` takes `source` `hermes`. The watch reads on each write to the db and its `-wal` file, with no timer. Issue #243.
+- Added: a 2 s busy timeout on the Hermes read, and a non-UTF-8 db path is refused with one line. Issue #243.
 - Added: each rate-limit window has `provider`, `tool` and `window_kind` (`5h`, `weekly` or null) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Issue #217.
 
 ## v0.12.0

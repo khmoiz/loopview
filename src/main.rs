@@ -377,8 +377,8 @@ fn view(cli: &Cli) -> ExitCode {
 
 /// `--mcp`: serves the session tools on stdin and stdout. Each tools/call reads only the transcript bytes that changed.
 fn serve_mcp(cli: &Cli) -> ExitCode {
-    if !cli.demo && cli.claude_code.is_none() && cli.codex.is_none() {
-        eprintln!("loopview: --mcp needs --claude-code, --codex or --demo");
+    if !cli.demo && cli.claude_code.is_none() && cli.codex.is_none() && cli.hermes.is_none() {
+        eprintln!("loopview: --mcp needs --claude-code, --codex, --hermes or --demo");
         return ExitCode::from(2);
     }
     let mut caches = (claude::Cache::default(), codex::Cache::default());
@@ -421,7 +421,8 @@ fn mcp_sessions(cli: &Cli, caches: &mut (claude::Cache, codex::Cache)) -> (Vec<l
     let claude = cli.claude_code.iter().map(|d| caches.0.refresh(&d.clone().unwrap_or_else(claude::default_dir)));
     let claude: Vec<_> = claude.collect();
     let codex = cli.codex.iter().map(|d| caches.1.refresh(&d.clone().unwrap_or_else(codex::default_dir)));
-    for i in claude.into_iter().chain(codex) {
+    let hermes = cli.hermes.iter().filter_map(|d| hermes_ingest(&d.clone().unwrap_or_else(hermes::default_db)));
+    for i in claude.into_iter().chain(codex).chain(hermes) {
         all.extend(i.sessions);
         rates.extend(i.rate_limits);
     }
@@ -441,25 +442,29 @@ fn join_statusline(cli: &Cli, sessions: &mut [loopview::claude::Session], rates:
     }
 }
 
-/// `--watch --json`: watches the transcript dirs given by --claude-code and --codex.
+/// `--watch --json`: watches the transcript dirs given by --claude-code and --codex, and the Hermes db given by --hermes.
 fn watch(cli: &Cli) -> ExitCode {
     let claude_dir = cli.claude_code.as_ref().map(|d| d.clone().unwrap_or_else(claude::default_dir));
     let codex_dir = cli.codex.as_ref().map(|d| d.clone().unwrap_or_else(codex::default_dir));
+    let hermes_db = cli.hermes.as_ref().map(|d| d.clone().unwrap_or_else(hermes::default_db));
     let sources: Vec<(&str, PathBuf)> = claude_dir
         .iter()
         .map(|d| ("Claude Code", d.clone()))
         .chain(codex_dir.iter().map(|d| ("Codex", d.clone())))
         .collect();
-    if sources.is_empty() {
-        eprintln!("loopview: --watch needs --claude-code or --codex");
+    if sources.is_empty() && hermes_db.is_none() {
+        eprintln!("loopview: --watch needs --claude-code, --codex or --hermes");
         return ExitCode::from(2);
     }
     // Parse state per file lives as long as the watch: a change reads only the new bytes.
     let (mut claude_cache, mut codex_cache) = (claude::Cache::default(), codex::Cache::default());
+    // The last Hermes read that worked. A read that fails (a locked db) keeps these, so a lock never ends sessions.
+    let mut hermes_last: Vec<loopview::claude::Session> = Vec::new();
     // A file append does not start or end a process: reuse one `ps` read for PS_TTL. A new session id gets a fresh read,
     // so its process is seen at once. Cost: a process that ends without a hook line shows up to PS_TTL late.
     const PS_TTL: Duration = Duration::from_secs(5);
     let mut snap: Option<(ProcSnap, std::collections::HashSet<String>)> = None;
+    let watch_db = hermes_db.clone();
     let read = move || {
         let mut all = Vec::new();
         let mut rates = Rates::new();
@@ -467,6 +472,13 @@ fn watch(cli: &Cli) -> ExitCode {
         for i in claude.into_iter().chain(codex_dir.iter().map(|d| codex_cache.refresh(d))) {
             all.extend(i.sessions);
             rates.extend(i.rate_limits);
+        }
+        if let Some(db) = &hermes_db {
+            match hermes::read_db(db) {
+                Ok(i) => hermes_last = i.sessions,
+                Err(e) => eprintln!("loopview: {e}"),
+            }
+            all.extend(hermes_last.iter().cloned());
         }
         let fresh =
             snap.as_ref().is_some_and(|(s, ids)| s.at.elapsed() < PS_TTL && all.iter().all(|x| ids.contains(&x.id)));
@@ -484,7 +496,14 @@ fn watch(cli: &Cli) -> ExitCode {
         .filter(|d| !d.as_os_str().is_empty())
         .map(PathBuf::from)
         .filter(|d| std::fs::create_dir_all(d).is_ok());
-    match watch::run(&sources, events_dir.as_deref(), read, now_epoch, &mut std::io::stdout().lock()) {
+    match watch::run(
+        &sources,
+        events_dir.as_deref(),
+        watch_db.as_deref(),
+        read,
+        now_epoch,
+        &mut std::io::stdout().lock(),
+    ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("loopview: {e}");

@@ -164,12 +164,12 @@ fn tools() -> Value {
     json!([
         {
             "name": "list_sessions",
-            "description": "Lists agent sessions (Claude Code, Codex), newest first. Returns `total` (all matches), `returned`, and up to `limit` sessions in the `loopview --json` session schema, without requests. Also `rate_limits`, the same object as `--json`.",
+            "description": "Lists agent sessions (Claude Code, Codex, Hermes), newest first. Returns `total` (all matches), `returned`, and up to `limit` sessions in the `loopview --json` session schema, without requests. Also `rate_limits`, the same object as `--json`.",
             "annotations": read_only,
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "source": {"type": "string", "enum": ["claude_code", "codex"], "description": "Only this agent's sessions."},
+                    "source": {"type": "string", "enum": ["claude_code", "codex", "hermes"], "description": "Only this agent's sessions."},
                     "limit": limit_schema(),
                 },
                 "additionalProperties": false
@@ -292,8 +292,8 @@ fn list_sessions(args: &Value, sessions: &[Session], ids: &[String]) -> Result<V
     let source = match args.get("source") {
         None | Some(Value::Null) => None,
         Some(v) => match v.as_str() {
-            Some(s @ ("claude_code" | "codex")) => Some(s),
-            _ => return Err("source must be \"claude_code\" or \"codex\"".to_string()),
+            Some(s @ ("claude_code" | "codex" | "hermes")) => Some(s),
+            _ => return Err("source must be \"claude_code\", \"codex\" or \"hermes\"".to_string()),
         },
     };
     let limit = limit_arg(args)?;
@@ -302,6 +302,7 @@ fn list_sessions(args: &Value, sessions: &[Session], ids: &[String]) -> Result<V
         .filter(|s| match source {
             None => true,
             Some("claude_code") => s.source == Source::Claude,
+            Some("hermes") => s.source == Source::Hermes,
             Some(_) => s.source == Source::Codex,
         })
         .collect();
