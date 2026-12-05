@@ -274,6 +274,22 @@ fn main() -> ExitCode {
     view(&cli)
 }
 
+/// Next steps when no metrics file loads: `--demo`, then each agent folder that exists here (names only, no paths).
+fn next_steps() -> Vec<String> {
+    let mut steps = vec!["next step: try loopview --demo".to_string()];
+    let found = [
+        ("Claude Code", "claude-code", claude::default_dir().is_dir()),
+        ("Codex", "codex", codex::default_dir().is_dir()),
+        ("Hermes", "hermes", hermes::default_db().is_file()),
+    ];
+    for (tool, flag, here) in found {
+        if here {
+            steps.push(format!("found {tool} data: try loopview --{flag}"));
+        }
+    }
+    steps
+}
+
 /// The session sources the flags name: the default folder when a flag has no value.
 fn session_paths(cli: &Cli) -> session_source::Paths {
     session_source::Paths {
@@ -379,6 +395,16 @@ fn view(cli: &Cli) -> ExitCode {
             Ok(m) => (file, m),
             Err(e) => {
                 eprintln!("loopview: {e}");
+                if cli.file.is_none()
+                    && !cli.demo
+                    && cli.claude_code.is_none()
+                    && cli.codex.is_none()
+                    && cli.hermes.is_none()
+                {
+                    for step in next_steps() {
+                        eprintln!("loopview: {step}");
+                    }
+                }
                 return ExitCode::from(1);
             }
         }

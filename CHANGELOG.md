@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.15.0)
 
+- Fixed: a run with no flags and no metrics file names the next step: `try loopview --demo`, and `found <tool> data: try loopview --<flag>` for each agent folder that exists. Issue #299.
 - Fixed: `--help` says `--filter` narrows the TUI rows only; `--plain` ignores it. The TUI Cards and Flow rows take it. Issue #304.
 - Fixed: the TUI help overlay and `--help` for `--mcp` name every session source (`--claude-code`, `--codex`, `--hermes`, `--demo`). Issue #307.
 - Fixed: Esc goes back from a detail view like Backspace and closes help first. Esc quits only on a top page with nothing open. Sort on Sessions keeps the selected session. Issues #294, #306.
