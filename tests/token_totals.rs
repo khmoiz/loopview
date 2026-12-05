@@ -152,3 +152,25 @@ fn response_after_the_last_total_adds_on_top() {
     assert_eq!((s.tokens_in, s.tokens_out), (150, 15));
     assert_eq!(input_sum(s), s.tokens_in);
 }
+
+/// The `codex parse` line names the sessions with a compaction call, counted from the files. None at 0.
+#[test]
+fn parse_line_names_the_compaction_sessions() {
+    use loopview::usage_check::{parity_lines, Parity};
+    let count = |dir: &str| {
+        let i = codex::read_dir(Path::new(&format!("{ROOT}/{dir}")));
+        i.sessions.iter().filter(|s| s.compaction_calls > 0).count() as u64
+    };
+    let (mid, end, live) =
+        (count("codex_compaction_response"), count("codex_compaction_end"), count("codex_live_tail"));
+    assert_eq!((mid, end, live), (1, 1, 0));
+    let p = Parity { compared: 2, within: 0, compaction: mid + end, ..Default::default() };
+    let line = parity_lines(&p).remove(0);
+    println!("{line}");
+    assert_eq!(
+        line,
+        "codex parse: 0/2 sessions within 1% of Codex tokens_used (0.0%), 2 sessions add a compaction call that tokens_used leaves out, same source, not independent"
+    );
+    let p = Parity { compared: 2, within: 2, ..Default::default() };
+    assert!(!parity_lines(&p)[0].contains("compaction"));
+}

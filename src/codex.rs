@@ -255,6 +255,8 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLi
     let mut tail: (u64, Option<u64>, u64) = (0, None, 0);
     // Responses at a compaction: Codex's running total never includes them, so they add on top of it.
     let mut compaction: (u64, Option<u64>, u64) = (0, None, 0);
+    // The count of responses in the tail.
+    let mut tail_n = 0u64;
     let bad = for_each_object::<Rec>(r, |v| {
         let p = v.payload.get();
         // A text field of the payload; None when it or the payload is missing or not text.
@@ -368,6 +370,7 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLi
                     if let (Some(input), Some(output)) = (tu.input_tokens.0, tu.output_tokens.0) {
                         total = Some((input, tu.cached_input_tokens.0, output));
                         tail = (0, None, 0);
+                        tail_n = 0;
                     }
                 }
                 let snap = p
@@ -384,6 +387,8 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLi
                 compaction.1 = sum_known(compaction.1, tail.1);
                 compaction.2 = compaction.2.saturating_add(tail.2);
                 tail = (0, None, 0);
+                s.compaction_calls += tail_n;
+                tail_n = 0;
             }
             // One record per response; cumulative totals in `token_count` events repeat this, so they are not counted.
             "token_usage_record" => {
@@ -413,6 +418,7 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLi
                 tail.0 = tail.0.saturating_add(prompt);
                 tail.1 = sum_known(tail.1, cache_read);
                 tail.2 = tail.2.saturating_add(output_n);
+                tail_n += 1;
                 s.requests.push(Request {
                     time,
                     model,

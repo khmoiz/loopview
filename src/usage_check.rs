@@ -76,6 +76,8 @@ pub struct Parity {
     pub missing: u64,
     /// Live sessions (last record under 10 minutes old) whose total is not in the db yet. Not compared, not a miss.
     pub live_unwritten: u64,
+    /// Sessions with a response at a compaction. loopview adds it; `tokens_used` leaves it out.
+    pub compaction: u64,
 }
 
 #[derive(Deserialize)]
@@ -564,6 +566,15 @@ pub fn echo_line(e: &Echo) -> String {
     )
 }
 
+/// Why parse misses are expected: the sessions with a compaction call. Empty at 0.
+pub fn compaction_note(n: u64) -> String {
+    if n == 0 {
+        String::new()
+    } else {
+        format!(", {n} sessions add a compaction call that tokens_used leaves out")
+    }
+}
+
 /// The Codex lines. Same source: `tokens_used` is Codex's running total, which loopview also reads, so these lines
 /// show that loopview reads that total. They are not an accuracy figure. Plus the sessions with no db row and the live
 /// sessions Codex has not written yet.
@@ -571,10 +582,11 @@ pub fn parity_lines(p: &Parity) -> Vec<String> {
     let ratio = (p.db_sum > 0).then(|| p.loopview_sum as f64 / p.db_sum as f64);
     vec![
         format!(
-            "codex parse: {}/{} sessions within 1% of Codex tokens_used ({}), same source, not independent",
+            "codex parse: {}/{} sessions within 1% of Codex tokens_used ({}){}, same source, not independent",
             p.within,
             p.compared,
-            percent(p.within, p.compared)
+            percent(p.within, p.compared),
+            compaction_note(p.compaction)
         ),
         format!(
             "codex token ratio (loopview / tokens_used): {}, same source, not independent",
@@ -669,7 +681,9 @@ pub fn run(now: i64) -> ExitCode {
                         (s.id.clone(), s.tokens_in + s.tokens_out, live)
                     })
                     .collect();
-                for line in parity_lines(&parity(&sessions, &map)) {
+                let mut p = parity(&sessions, &map);
+                p.compaction = ingest.sessions.iter().filter(|s| s.compaction_calls > 0).count() as u64;
+                for line in parity_lines(&p) {
                     println!("{line}");
                 }
                 let records: u64 =
@@ -744,7 +758,15 @@ mod tests {
         let p = parity(&sessions, &db);
         assert_eq!(
             p,
-            Parity { compared: 2, within: 1, loopview_sum: 2_025, db_sum: 2_000, missing: 1, live_unwritten: 0 }
+            Parity {
+                compared: 2,
+                within: 1,
+                loopview_sum: 2_025,
+                db_sum: 2_000,
+                missing: 1,
+                live_unwritten: 0,
+                compaction: 0
+            }
         );
         assert_eq!(percent(p.within, p.compared), "50.0%");
     }
@@ -764,7 +786,15 @@ mod tests {
         let p = parity(&sessions, &db);
         assert_eq!(
             p,
-            Parity { compared: 1, within: 1, loopview_sum: 1_000, db_sum: 1_000, missing: 1, live_unwritten: 2 }
+            Parity {
+                compared: 1,
+                within: 1,
+                loopview_sum: 1_000,
+                db_sum: 1_000,
+                missing: 1,
+                live_unwritten: 2,
+                compaction: 0
+            }
         );
         assert!(parity_lines(&p).iter().any(|l| l == "codex sessions live, db not written yet: 2 (not counted)"));
     }
@@ -804,7 +834,15 @@ mod tests {
         assert!(echo_line(&e).contains("target 100%: on target, same source, not independent"));
         assert!(echo_line(&Echo { matched: 1, total: 2 }).contains("target 100%: below target"));
         assert!(echo_line(&Echo::default()).contains("target 100%: no data"));
-        let p = Parity { compared: 100, within: 88, loopview_sum: 1005, db_sum: 1000, missing: 0, live_unwritten: 0 };
+        let p = Parity {
+            compared: 100,
+            within: 88,
+            loopview_sum: 1005,
+            db_sum: 1000,
+            missing: 0,
+            live_unwritten: 0,
+            compaction: 0,
+        };
         let lines = parity_lines(&p);
         assert!(lines[0].contains("within 1% of Codex tokens_used (88.0%), same source, not independent"));
         assert!(lines[1].contains("1.005, same source, not independent"));
