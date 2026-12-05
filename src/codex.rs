@@ -236,6 +236,8 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
     let mut open: HashMap<String, (Arc<str>, bool)> = HashMap::new();
     // The newest running total (input, cached input, output). It replaces the per-response sums at the end.
     let mut total: Option<(u64, Option<u64>, u64)> = None;
+    // Responses after the newest total: Codex has not written their total yet, so they add on top of it.
+    let mut tail: (u64, Option<u64>, u64) = (0, None, 0);
     let bad = for_each_object::<Rec>(r, |v| {
         let p = v.payload.get();
         // A text field of the payload; None when it or the payload is missing or not text.
@@ -327,6 +329,7 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
                     // A total needs both counts: a partial one is not Codex's running total.
                     if let (Some(input), Some(output)) = (tu.input_tokens.0, tu.output_tokens.0) {
                         total = Some((input, tu.cached_input_tokens.0, output));
+                        tail = (0, None, 0);
                     }
                 }
                 let snap = p
@@ -363,6 +366,9 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
                     _ => Arc::from(m),
                 });
                 let (tools, error) = std::mem::take(&mut pending);
+                tail.0 = tail.0.saturating_add(prompt);
+                tail.1 = sum_known(tail.1, cache_read);
+                tail.2 = tail.2.saturating_add(output_n);
                 s.requests.push(Request { time, model, prompt, output: output_n, tools, error, repeat: false });
                 s.turns += 1;
                 s.peak_prompt_tokens = s.peak_prompt_tokens.max(prompt);
@@ -384,13 +390,16 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
         }
         r.error |= pending.1;
     }
-    // Codex's running total is the thread's count. The per-response sums miss history before a compaction,
-    // count a request that the total leaves out, and count a fork's copied parent request. So the total wins.
+    // Codex's running total is the thread's count, plus the responses after its newest record. The per-response sums
+    // miss history before a compaction and count a response at a compaction that no running total includes.
     if let Some((input, cached, output)) = total {
         let cached = cached.map(|c| c.min(input));
-        (s.tokens_in, s.tokens_out) = (input, output);
-        s.input_tokens = Some(input - cached.unwrap_or(0));
-        (s.cache_read_tokens, s.output_tokens) = (cached, Some(output));
+        let (tail_in, tail_cache, tail_out) = tail;
+        let tokens_in = input + tail_in;
+        let cache_read = sum_known(cached, tail_cache);
+        (s.tokens_in, s.tokens_out) = (tokens_in, output + tail_out);
+        s.input_tokens = Some(tokens_in - cache_read.unwrap_or(0));
+        (s.cache_read_tokens, s.output_tokens) = (cache_read, Some(output + tail_out));
     }
     streak.apply(&mut s);
     s.requests.shrink_to_fit();

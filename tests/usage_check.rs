@@ -78,19 +78,14 @@ fn codex_parse_within_and_outside_one_percent_and_window_echo() {
         "{text}"
     );
     assert!(
-        text.contains(
-            "codex parse: 1/2 sessions within 1% of Codex tokens_used (50.0%), target 99%: below target, independent"
-        ),
+        text.contains("codex parse: 1/2 sessions within 1% of Codex tokens_used (50.0%), same source, not independent"),
         "{text}"
     );
     // loopview 2200 over tokens_used 2315.
-    assert!(
-        text.contains(
-            "codex token ratio (loopview / tokens_used): 0.950, target 1.000 within 1%: below target, independent"
-        ),
-        "{text}"
-    );
+    assert!(text.contains("codex token ratio (loopview / tokens_used): 0.950, same source, not independent"), "{text}");
     assert!(text.contains("codex sessions with no db row: 0"), "{text}");
+    // Fixture: the per-response sum is 2200 (both sessions have only per-response records), so it reads 100.0%.
+    assert!(text.contains("codex per-response sum: 100.0% of the running total"), "{text}");
     let _ = std::fs::remove_dir_all(&h);
 }
 

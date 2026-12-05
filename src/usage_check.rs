@@ -242,27 +242,33 @@ pub fn echo_line(e: &Echo) -> String {
     )
 }
 
-/// The Codex lines: share within 1% of `tokens_used` (target 99%), the token ratio (target 1.000 within 1%), and
-/// the sessions with no db row.
+/// The Codex lines. Same source: `tokens_used` is Codex's running total, which loopview also reads, so these lines
+/// show that loopview reads that total. They are not an accuracy figure. Plus the sessions with no db row and the live
+/// sessions Codex has not written yet.
 pub fn parity_lines(p: &Parity) -> Vec<String> {
-    let share = (p.compared > 0).then_some(p.within * 100 >= p.compared * 99);
     let ratio = (p.db_sum > 0).then(|| p.loopview_sum as f64 / p.db_sum as f64);
     vec![
         format!(
-            "codex parse: {}/{} sessions within 1% of Codex tokens_used ({}), target 99%: {}, independent",
+            "codex parse: {}/{} sessions within 1% of Codex tokens_used ({}), same source, not independent",
             p.within,
             p.compared,
-            percent(p.within, p.compared),
-            verdict(share)
+            percent(p.within, p.compared)
         ),
         format!(
-            "codex token ratio (loopview / tokens_used): {}, target 1.000 within 1%: {}, independent",
-            ratio.map_or("no data".to_string(), |r| format!("{r:.3}")),
-            verdict(ratio.map(|r| (r - 1.0).abs() <= 0.01))
+            "codex token ratio (loopview / tokens_used): {}, same source, not independent",
+            ratio.map_or("no data".to_string(), |r| format!("{r:.3}"))
         ),
         format!("codex sessions with no db row: {}", p.missing),
         format!("codex sessions live, db not written yet: {} (not counted)", p.live_unwritten),
     ]
+}
+
+/// The per-response sums over all Codex sessions, as a share of their running totals. A report: no target, never a
+/// failure. It is independent of the running total: the per-request records alone.
+pub fn records_line(records: u64, total: u64) -> String {
+    let share =
+        if total == 0 { "no data".to_string() } else { format!("{:.1}%", records as f64 * 100.0 / total as f64) };
+    format!("codex per-response sum: {share} of the running total (per-request rows explain this share; compaction removes the rest)")
 }
 
 /// `--check --usage`: prints the numbers and returns the exit code (1 only on a parse error).
@@ -307,6 +313,10 @@ pub fn run(now: i64) -> ExitCode {
                 for line in parity_lines(&parity(&sessions, &map)) {
                     println!("{line}");
                 }
+                let records: u64 =
+                    ingest.sessions.iter().map(|s| s.requests.iter().map(|r| r.prompt + r.output).sum::<u64>()).sum();
+                let total: u64 = ingest.sessions.iter().map(|s| s.tokens_in + s.tokens_out).sum();
+                println!("{}", records_line(records, total));
                 println!("{TOKENS_USED_DEF}");
             }
         },
@@ -432,9 +442,11 @@ mod tests {
         assert!(echo_line(&Echo::default()).contains("target 100%: no data"));
         let p = Parity { compared: 100, within: 88, loopview_sum: 1005, db_sum: 1000, missing: 0, live_unwritten: 0 };
         let lines = parity_lines(&p);
-        assert!(lines[0].contains("within 1% of Codex tokens_used (88.0%), target 99%: below target, independent"));
-        assert!(lines[1].contains("1.005, target 1.000 within 1%: on target, independent"));
-        assert!(parity_lines(&Parity::default())[0].ends_with("target 99%: no data, independent"));
+        assert!(lines[0].contains("within 1% of Codex tokens_used (88.0%), same source, not independent"));
+        assert!(lines[1].contains("1.005, same source, not independent"));
+        assert!(!lines.iter().any(|l| l.contains("target 99%") || l.contains("on target")));
+        assert_eq!(records_line(900, 1000), "codex per-response sum: 90.0% of the running total (per-request rows explain this share; compaction removes the rest)");
+        assert_eq!(records_line(0, 0), "codex per-response sum: no data of the running total (per-request rows explain this share; compaction removes the rest)");
     }
 
     #[test]

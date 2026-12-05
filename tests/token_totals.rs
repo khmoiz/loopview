@@ -111,22 +111,33 @@ fn codex_compacted_history_counts_the_running_total() {
     assert_eq!(input_sum(s), s.tokens_in);
 }
 
-/// A request record before the first running total is not in that total: the total wins.
+/// A subagent's first response is in its first running total, so the total includes every response.
 #[test]
-fn codex_request_before_the_first_total_is_not_counted_twice() {
+fn subagent_total_includes_every_response() {
     let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_subagent")));
     let s = session(&i.sessions, "sub-0001");
-    // Records sum to 1380. The running total is 1000 input (500 cached) and 50 output.
-    assert_eq!((s.tokens_in, s.tokens_out), (1000, 50));
+    // Responses: 300 + 30, then 1000 + 50 (500 cached). The running total is 1300 input (500 cached) and 80 output.
+    assert_eq!((s.tokens_in, s.tokens_out), (1300, 80));
+    assert_eq!(kinds(s), (Some(800), Some(500), None, Some(80)));
     assert_eq!(input_sum(s), s.tokens_in);
 }
 
-/// A fork's copied parent request is not in the child's running total: the child counts its own requests once.
+/// A response recorded at a compaction, with no running total after it, is not in Codex's total. The total wins.
 #[test]
-fn codex_forked_copy_of_the_parent_request_is_not_counted() {
-    let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_fork")));
-    let s = session(&i.sessions, "fork-0001");
-    // Records sum to 950 (the copied 840 is in them). The running total is 100 input and 10 output.
-    assert_eq!((s.tokens_in, s.tokens_out), (100, 10));
+fn response_at_a_compaction_is_outside_the_running_total() {
+    let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_compaction_response")));
+    let s = session(&i.sessions, "cr-0001");
+    // Responses sum to 850 (800 input, 50 output). The running total is 300 input and 30 output.
+    assert_eq!((s.tokens_in, s.tokens_out), (300, 30));
+    assert_eq!(input_sum(s), s.tokens_in);
+}
+
+/// A response after the newest running total adds on top: Codex has not written its total yet (live session).
+#[test]
+fn response_after_the_last_total_adds_on_top() {
+    let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_live_tail")));
+    let s = session(&i.sessions, "live-0001");
+    // Total 100 input and 10 output, then a response of 50 input and 5 output with no total after it.
+    assert_eq!((s.tokens_in, s.tokens_out), (150, 15));
     assert_eq!(input_sum(s), s.tokens_in);
 }
