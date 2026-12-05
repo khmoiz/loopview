@@ -13,7 +13,7 @@ use crate::claude::{self, Session, Source};
 use crate::codex;
 use crate::data;
 use crate::hooks;
-use crate::ratelimit::{self, window_kind, RateLimits, Window};
+use crate::ratelimit::{self, window_groups, window_kind, RateLimits, Window};
 
 /// A session counts as within when its total differs from `tokens_used` by at most this share of `tokens_used`.
 const TOL: f64 = 0.01;
@@ -258,24 +258,18 @@ fn read_threads(db: &Path) -> Result<HashMap<String, i64>, String> {
     parse_threads(&out.stdout)
 }
 
-/// Groups snapshots into windows by reset time (reset times within `RESET_JITTER_S` of the one before are one window)
-/// and keeps the windows that reset at or before `now`.
-pub fn closed_windows(mut snaps: Vec<Snap>, now: i64) -> Vec<Closed> {
-    snaps.sort_by_key(|s| (s.resets, s.time));
+/// Groups snapshots into windows with `window_groups` and keeps the windows that reset at or before `now`.
+pub fn closed_windows(snaps: Vec<Snap>, now: i64) -> Vec<Closed> {
+    let keys: Vec<(i64, i64)> = snaps.iter().map(|s| (s.time, s.resets)).collect();
     let mut out = Vec::new();
-    let mut i = 0;
-    while i < snaps.len() {
-        let mut j = i + 1;
-        while j < snaps.len() && snaps[j].resets - snaps[j - 1].resets <= RESET_JITTER_S {
-            j += 1;
-        }
-        let group = &snaps[i..j];
-        if group.last().is_some_and(|s| s.resets <= now) {
+    for idx in window_groups(&keys) {
+        let group: Vec<&Snap> = idx.iter().map(|&i| &snaps[i]).collect();
+        let reset = group.iter().map(|s| s.resets).max().expect("non-empty group");
+        if reset <= now {
             let first = group.iter().min_by_key(|s| s.time).expect("non-empty group");
             let last = group.iter().max_by_key(|s| s.time).expect("non-empty group");
             out.push(Closed { change: last.percent - first.percent, first: first.time, last: last.time });
         }
-        i = j;
     }
     out
 }
@@ -1026,6 +1020,19 @@ mod tests {
         assert_eq!(
             closed_windows(snaps, 6_000),
             vec![Closed { change: 20.0, first: 100, last: 200 }, Closed { change: 4.0, first: 300, last: 400 },]
+        );
+    }
+
+    #[test]
+    fn drift_chain_of_thirty_seconds_is_one_window_and_a_61_second_jump_is_two() {
+        let snap = |time, percent, resets| Snap { time, percent, resets };
+        let drift =
+            vec![snap(100, 10.0, 5_000), snap(200, 20.0, 5_030), snap(300, 30.0, 5_060), snap(400, 40.0, 5_090)];
+        assert_eq!(closed_windows(drift, 6_000), vec![Closed { change: 30.0, first: 100, last: 400 }]);
+        let jump = vec![snap(100, 10.0, 5_000), snap(200, 20.0, 5_030), snap(300, 30.0, 5_091)];
+        assert_eq!(
+            closed_windows(jump, 6_000),
+            vec![Closed { change: 10.0, first: 100, last: 200 }, Closed { change: 0.0, first: 300, last: 300 }]
         );
     }
 

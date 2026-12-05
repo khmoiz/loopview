@@ -114,15 +114,19 @@ pub fn set_health(sessions: &mut [Session], procs: Option<&[Proc]>, cwds: &HashM
                 s.cwd.as_deref().is_some_and(|c| live.contains(&c))
             }
         });
+        // An open limit stop: the newest limit stop, with no normal turn at or after it (a later turn means it resumed).
+        let open = s.limit_stop.filter(|(t, _)| s.last_turn.is_none_or(|u| u <= *t)).map(|(_, r)| r);
         s.health = match (alive, age) {
             // A loop in an old transcript is history, not a state: it needs a record within RECENT_SECS.
             (_, Some(_)) if s.looping => Some("looping"),
+            (_, Some(_)) if open.is_some() => Some("limit_stopped"),
             (None, _) => Some("no data"),
             (_, None) => None,
             (Some(false), _) => Some("gone"),
             (Some(true), Some(a)) if a <= STALLED_SECS => Some("alive"),
             (Some(true), _) => Some("stalled"),
         };
+        s.limit_reason = if s.health == Some("limit_stopped") { open } else { None };
     }
 }
 

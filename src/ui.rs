@@ -1637,6 +1637,14 @@ fn short_claude(m: Option<&str>) -> &str {
     m.map_or("?", |m| m.strip_prefix("claude-").unwrap_or(m))
 }
 
+/// The Health column text: `limit` for a limit stop (the reason is in the detail view), else the health word or `-`.
+fn health_cell(h: Option<&str>) -> &str {
+    match h {
+        Some("limit_stopped") => "limit",
+        other => other.unwrap_or("-"),
+    }
+}
+
 /// The entries joined by `, `, cut to `w` columns by whole entries, so no shown entry is cut; `…` marks dropped ones.
 fn whole_entries(entries: &[String], w: usize) -> String {
     let mut shown = String::new();
@@ -1731,7 +1739,9 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     // title would not fit, so no word is cut.
     let rate = session_window_rate(s, app).map(|(provider, label, burn)| format!(" · {provider} {label} {burn}"));
     let width = (area.width as usize).saturating_sub(2);
-    let with = |rate: &str| format!("Session {id} requests · window share {share}{rate}{ctx} (Bksp back)");
+    // A limit stop names its reason here; the Health column shows only `limit`.
+    let limit = s.limit_reason.map(|r| format!(" · limit {r}")).unwrap_or_default();
+    let with = |rate: &str| format!("Session {id} requests · window share {share}{rate}{ctx}{limit} (Bksp back)");
     let full = with(rate.as_deref().unwrap_or(""));
     let title = if full.chars().count() <= width { full } else { with("") };
     let mut body = section(f, area, &title, t);
@@ -1888,13 +1898,13 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             } else {
                 shown
             };
-            cells.extend([s.health.unwrap_or("-").to_string(), clip(&top, tools_w)]);
+            cells.extend([health_cell(s.health).to_string(), clip(&top, tools_w)]);
             let row = row_right_with(cells, right, old_ctx);
             // A looping session is the one to stop or nudge: the whole row takes the error colour.
             // A waiting session needs a human: amber.
             match s.health {
                 Some("looping") => row.style(t.state(State::Red)),
-                Some("waiting") => row.style(t.state(State::Amber)),
+                Some("waiting" | "limit_stopped") => row.style(t.state(State::Amber)),
                 _ => row,
             }
         })
@@ -3635,7 +3645,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "Tab / Shift-Tab    next or previous page",
         "1 to 9, 0          jump to a page",
         "S                  Sessions (with --claude-code)",
-        "Health  looping · alive · stalled >10m · gone · - old",
+        "Health  looping · limit · alive · stalled >10m · gone · - old",
         "Err     err failed · rep failed in the loop",
         "Up / Down, j / k   move the selection",
         "Enter              open the selected row",

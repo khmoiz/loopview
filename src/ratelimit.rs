@@ -109,17 +109,13 @@ pub fn backtest(history: &[RateLimits], kind: &str) -> (usize, usize, Option<f64
         }
     }
     let Some(now) = history.iter().map(|r| r.time).max() else { return (0, 0, None, 0) };
-    snaps.sort_by_key(|s| (s.2, s.0));
+    // Windows by `window_groups`, the same grouping as the viewer's prior and the coverage lines.
+    let keys: Vec<(i64, i64)> = snaps.iter().map(|s| (s.0, s.2)).collect();
     let mut errors: Vec<f64> = Vec::new();
     let mut skipped = 0usize;
-    let mut i = 0;
-    while i < snaps.len() {
-        let mut j = i + 1;
-        while j < snaps.len() && snaps[j].2 - snaps[j - 1].2 <= RESET_JITTER_S {
-            j += 1;
-        }
-        let group = &snaps[i..j];
-        i = j;
+    for idx in window_groups(&keys) {
+        let window: Vec<(i64, f64, i64)> = idx.iter().map(|&k| snaps[k]).collect();
+        let group = &window[..];
         let resets = group.iter().map(|s| s.2).max().unwrap_or(0);
         if resets > now {
             continue;
@@ -199,24 +195,49 @@ pub const MIN_BURN_SPAN_S: i64 = 900;
 /// Reset times at most this far apart (seconds) are one window (decision loopview.threshold-rearm).
 pub const RESET_JITTER_S: i64 = 60;
 
-/// Sets `prior` on the windows of `newest`: the oldest snapshot in `history` with the same window kind and reset
-/// time (within `RESET_JITTER_S`). A window with no kind or no reset time gets no prior. Ties on the oldest time keep the first seen.
+/// Groups snapshots into windows. Each key is `(observed time, resets_at)`. Snapshots are read in time order, and each
+/// joins the window of the one before it when their reset times differ by at most `RESET_JITTER_S`. So a drift chain
+/// stays one window, and a jump over the jitter starts a new one. Returns the key indices of each window, in time order.
+pub fn window_groups(keys: &[(i64, i64)]) -> Vec<Vec<usize>> {
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    order.sort_by_key(|&i| keys[i].0);
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut prev_resets: Option<i64> = None;
+    for i in order {
+        let resets = keys[i].1;
+        match (groups.last_mut(), prev_resets) {
+            (Some(g), Some(p)) if (resets - p).abs() <= RESET_JITTER_S => g.push(i),
+            _ => groups.push(vec![i]),
+        }
+        prev_resets = Some(resets);
+    }
+    groups
+}
+
+/// Sets `prior` on the windows of `newest`: the oldest snapshot of the window that ends at `newest`, grouped by
+/// `window_groups` over the same window kind. A window with no kind or no reset time gets no prior. Ties on the oldest time keep the first seen.
 pub fn with_prior(newest: &mut RateLimits, history: &[RateLimits]) {
     for slot in [&mut newest.primary, &mut newest.secondary] {
         let Some(w) = slot.as_mut() else { continue };
         let (Some(kind), Some(resets)) = (window_kind(w.window_minutes), w.resets_at) else { continue };
-        let mut points = Vec::new();
+        let mut keys: Vec<(i64, i64)> = Vec::new();
+        let mut percents: Vec<f64> = Vec::new();
         for h in history {
             for hw in [&h.primary, &h.secondary].into_iter().flatten() {
-                // Codex sends reset times as record time plus seconds left: they jitter, so a window is a reset time
-                // within `RESET_JITTER_S` of this one.
-                let same = window_kind(hw.window_minutes) == Some(kind)
-                    && hw.resets_at.is_some_and(|r| (r - resets).abs() <= RESET_JITTER_S);
-                if let (true, Some(t)) = (same, hw.observed_at) {
-                    points.push((t, hw.used_percent));
+                if window_kind(hw.window_minutes) != Some(kind) {
+                    continue;
+                }
+                if let (Some(t), Some(r)) = (hw.observed_at, hw.resets_at) {
+                    keys.push((t, r));
+                    percents.push(hw.used_percent);
                 }
             }
         }
+        // The newest snapshot is the last key. Its window is the group that holds it.
+        let newest_idx = keys.len();
+        keys.push((w.observed_at.unwrap_or(i64::MAX), resets));
+        let group = window_groups(&keys).into_iter().find(|g| g.contains(&newest_idx)).unwrap_or_default();
+        let points = group.into_iter().filter(|&i| i != newest_idx).map(|i| (keys[i].0, percents[i])).collect();
         w.prior = run_start(points);
     }
 }
@@ -798,6 +819,37 @@ mod tests {
         let hist = [snap_at(1000, 10.0, 20_000), newest.clone()];
         with_prior(&mut newest, &hist);
         assert_eq!(burn_rate(newest.primary.as_ref().expect("window")), Some(15.0));
+    }
+
+    #[test]
+    fn a_drift_chain_of_thirty_seconds_stays_one_window() {
+        let hist: Vec<RateLimits> =
+            [(1000, 10.0, 20_000), (2000, 15.0, 20_030), (3000, 20.0, 20_060), (4000, 25.0, 20_090)]
+                .iter()
+                .map(|(t, p, r)| snap_at(*t, *p, *r))
+                .collect();
+        let mut newest = hist[3].clone();
+        with_prior(&mut newest, &hist);
+        assert_eq!(
+            newest.primary.as_ref().and_then(|w| w.prior),
+            Some((1000, 10.0)),
+            "four snapshots, +30 s each: one window"
+        );
+    }
+
+    #[test]
+    fn a_jump_of_sixty_one_seconds_starts_a_new_window() {
+        let hist: Vec<RateLimits> = [(1000, 10.0, 20_000), (2000, 15.0, 20_030), (3000, 20.0, 20_091)]
+            .iter()
+            .map(|(t, p, r)| snap_at(*t, *p, *r))
+            .collect();
+        let mut newest = hist[2].clone();
+        with_prior(&mut newest, &hist);
+        assert_eq!(
+            newest.primary.as_ref().and_then(|w| w.prior),
+            None,
+            "a 61 s jump from the last snapshot starts a new window"
+        );
     }
 
     /// Reset times more than 60 s apart are two windows: no prior, null rate.

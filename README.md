@@ -102,7 +102,7 @@ args = ["--mcp", "--codex"]
 | `sessions[].started`, `last_record` | UTC time or null | Oldest and newest record. |
 | `sessions[].turns`, `tool_calls`, `errors` | integer | Model responses, tool calls, tool errors. |
 | `sessions[].peak_prompt_tokens` | integer | Largest prompt of one model call. Output does not count. |
-| `sessions[].health` | `looping`, `waiting`, `alive`, `stalled`, `gone`, `no data` or null | From the live agent processes and the hook sink. `looping` wins: one tool failed 3 times or more in a row at the end of a session with a record in the last 2 hours. `waiting` comes next: see [Agent hooks](#agent-hooks-opt-in). |
+| `sessions[].health` | `looping`, `limit_stopped`, `waiting`, `alive`, `stalled`, `gone`, `no data` or null | From the live agent processes and the hook sink. `looping` wins: one tool failed 3 times or more in a row at the end of a session with a record in the last 2 hours. `limit_stopped` comes next. The newest limit stop (Claude 429, Codex usage limit) has no normal turn after it. The record is in the last 2 hours. `limit_reason` gives `usage_limit` or `rate_limit`. `waiting` comes next: see [Agent hooks](#agent-hooks-opt-in). |
 | `sessions[].top_tools` | array of `{name, calls}` | Up to 5 tools, most used first. |
 | `sessions[].parent_id`, `repo`, `branch` | string or null | Parent session id, repository name and branch. Null when unavailable. |
 | `sessions[].card` | string or null | Card id the session works on. Rule: the first known card id (Flow or metrics cards) that is a whole token in the worktree folder name, else in the branch. Examples: `t143`, `t-143`, `feat/x-t143`. A number that is no loaded card id never matches. Null when none matches. |
