@@ -128,16 +128,21 @@ fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
         let n = app.metrics.sessions.len();
         spans.push(Span::styled(format!(" · {n} sessions"), t.text()));
     } else {
-        // Local time: `metrics 2026-12-05 13:44`, then the zone once (`EST`) if the header has room.
+        // Local time: `metrics 2026-12-05 13:44`, then the zone once (`EST`) if the header has room for it.
+        // The metrics time goes whole or not at all: it is dropped when the header has no room for it.
         let date = match crate::data::parse_iso(g) {
             Some(at) => crate::data::local_stamp(at, app.utc_offset),
             None => "no data".to_string(),
         };
-        spans.push(Span::styled(" · ", t.dim()));
-        spans.push(Span::styled(scope_label(app.metrics.scope.as_deref()), t.text()));
-        spans.push(Span::styled(" · metrics ", t.dim()));
-        metrics_at = Some(spans.len());
-        spans.push(Span::styled(date, t.text()));
+        let scope = scope_label(app.metrics.scope.as_deref());
+        let part_w = " · ".len() + scope.len() + " · metrics ".len() + date.chars().count();
+        if Line::from(spans.clone()).width() + part_w + 3 + state_span(app.metrics.overall, t).width() <= w {
+            spans.push(Span::styled(" · ", t.dim()));
+            spans.push(Span::styled(scope, t.text()));
+            spans.push(Span::styled(" · metrics ", t.dim()));
+            metrics_at = Some(spans.len());
+            spans.push(Span::styled(date, t.text()));
+        }
     }
     // The rate-limit segment goes before the state, and only when the whole header still fits in `w`.
     let state = state_span(app.metrics.overall, t);
@@ -387,6 +392,109 @@ fn table_spread(
     table(f, area, header, rows, widths, selected, t);
 }
 
+/// How a table column shrinks. A `Number` is never cut: it keeps its width. A `Text` may be cut down to `min`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Number,
+    Text,
+}
+
+/// One table column for `fit_columns`: its kind, its width when whole, its least width (Text), and its drop order.
+/// `drop: Some(n)` drops before the default order, lowest `n` first.
+pub struct Col {
+    pub kind: Kind,
+    pub natural: usize,
+    pub min: usize,
+    pub drop: Option<u8>,
+}
+
+/// The width of each column that fits `width` with `gap` columns between them, 0 for a dropped column. The first
+/// column never drops. Columns drop in their `drop` order, then Text from the right, then Number from the right.
+/// Text columns that stay take the room left over, up to their natural width.
+pub fn fit_columns(cols: &[Col], width: usize, gap: usize) -> Vec<usize> {
+    let mut keep = vec![true; cols.len()];
+    let mut order: Vec<usize> = (1..cols.len()).collect();
+    order.sort_by_key(|&i| {
+        let c = &cols[i];
+        (c.drop.is_none(), c.drop.unwrap_or(0), c.kind == Kind::Number, std::cmp::Reverse(i))
+    });
+    let need = |keep: &[bool]| -> usize {
+        let kept: Vec<&Col> = cols.iter().zip(keep).filter(|(_, k)| **k).map(|(c, _)| c).collect();
+        let cells: usize = kept.iter().map(|c| if c.kind == Kind::Number { c.natural } else { c.min }).sum();
+        cells + gap * kept.len().saturating_sub(1)
+    };
+    for &i in &order {
+        if need(&keep) <= width {
+            break;
+        }
+        keep[i] = false;
+    }
+    let mut w: Vec<usize> = cols
+        .iter()
+        .zip(&keep)
+        .map(|(c, &k)| match (k, c.kind) {
+            (false, _) => 0,
+            (true, Kind::Number) => c.natural,
+            (true, Kind::Text) => c.min,
+        })
+        .collect();
+    let mut room = width.saturating_sub(need(&keep));
+    for (i, c) in cols.iter().enumerate() {
+        if keep[i] && c.kind == Kind::Text {
+            let add = room.min(c.natural.saturating_sub(w[i]));
+            w[i] += add;
+            room -= add;
+        }
+    }
+    w
+}
+
+/// The least width that keeps `vals` apart: the shortest prefix that tells every value from the others, plus one column
+/// for the `…`. A set with two equal values needs the whole text.
+fn distinct_min(vals: &[&str]) -> usize {
+    let longest = vals.iter().map(|s| s.chars().count()).max().unwrap_or(0);
+    for k in 1..=longest {
+        let mut heads: Vec<String> = vals.iter().map(|s| s.chars().take(k).collect()).collect();
+        heads.sort();
+        heads.dedup();
+        if heads.len() == vals.len() {
+            return k + 1;
+        }
+    }
+    longest
+}
+
+/// A table of text cells whose columns fit `area` with `fit_columns`: `kinds` gives each column's kind. Text cells are
+/// cut at whole words, Number cells are shown whole, and a dropped column is not drawn. A Text column is never cut
+/// so short that two of its values look the same.
+fn table_fit(f: &mut Frame, area: Rect, head: &[&str], data: Vec<Vec<String>>, kinds: &[Kind], t: &Theme) {
+    let cols: Vec<Col> = (0..head.len())
+        .map(|i| {
+            let vals: Vec<&str> = data.iter().map(|r| r[i].as_str()).collect();
+            let natural = vals.iter().map(|s| s.chars().count()).chain([head[i].chars().count()]).max().unwrap_or(0);
+            Col {
+                kind: kinds[i],
+                natural,
+                min: if kinds[i] == Kind::Text { distinct_min(&vals).max(head[i].chars().count()).max(6) } else { 0 },
+                drop: None,
+            }
+        })
+        .collect();
+    let w = fit_columns(&cols, area.width as usize, 1);
+    let kept: Vec<usize> = (0..head.len()).filter(|&i| w[i] > 0).collect();
+    let names: Vec<&str> = kept.iter().map(|&i| head[i]).collect();
+    let widths = kept.iter().map(|&i| Constraint::Length(w[i] as u16)).collect();
+    let rows = data
+        .iter()
+        .map(|r| {
+            let cells =
+                kept.iter().map(|&i| if kinds[i] == Kind::Text { clip_text(&r[i], w[i]) } else { r[i].clone() });
+            Row::new(cells.map(Cell::from).collect::<Vec<_>>())
+        })
+        .collect();
+    table(f, area, &names, rows, widths, None, t);
+}
+
 fn row(cells: Vec<String>) -> Row<'static> {
     Row::new(cells.into_iter().map(Cell::from).collect::<Vec<_>>())
 }
@@ -486,6 +594,18 @@ fn top_tools(tools: &[(&String, &u64)], w: usize) -> String {
     }
 }
 
+/// `clip_words` for a text that holds numbers: a number is never the last word before the `…`, since `0.1…` reads as
+/// a cut number. The number goes with the rest of the text.
+fn clip_text(s: &str, max: usize) -> String {
+    let cut = clip_words(s, max);
+    let Some(head) = cut.strip_suffix('…') else { return cut };
+    match head.rsplit_once(' ') {
+        Some((rest, last)) if last.starts_with(|c: char| c.is_ascii_digit()) => format!("{rest}…"),
+        None if head.starts_with(|c: char| c.is_ascii_digit()) => "…".to_string(),
+        _ => cut,
+    }
+}
+
 /// Like `clip`, but a cut text ends after a whole word, so a reason never breaks mid-word. One long word is cut hard.
 fn clip_words(s: &str, max: usize) -> String {
     if s.chars().count() <= max || max == 0 {
@@ -557,8 +677,12 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let cause =
         ranked.iter().find(|x| x.state == State::Red).or_else(|| ranked.iter().find(|x| x.state == State::Amber));
     let mut spans = vec![Span::styled("Overall  ", t.dim()), state_span(app.metrics.overall, t)];
+    // The cause goes whole or not at all: a clipped cause reads as a wrong fact.
     if let Some(x) = cause {
-        spans.push(Span::styled(format!("  ·  cause: {} {}", x.name, value_text(x.value)), t.state(x.state)));
+        let seg = format!("  ·  cause: {} {}", x.name, value_text(x.value));
+        if Line::from(spans.clone()).width() + seg.chars().count() <= area.width as usize {
+            spans.push(Span::styled(seg, t.state(x.state)));
+        }
     }
     let overall = Line::from(spans);
     f.render_widget(Paragraph::new(vec![overall, Line::default()]), head);
@@ -611,7 +735,7 @@ fn durations(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
         return no_data(f, body, "no data", t);
     };
     let stat = |name: &str, s: &data::DurStats| {
-        row(vec![
+        vec![
             clip(name, 16),
             num_opt(s.n),
             mean(s.shortest),
@@ -619,56 +743,62 @@ fn durations(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
             mean(s.average),
             mean(s.avg_long_10),
             mean(s.longest),
-        ])
+        ]
     };
-    let mut rows: Vec<Row<'static>> = d.cards.iter().map(|s| stat("cards", s)).collect();
-    rows.extend(d.profiles.iter().map(|(p, s)| stat(p, s)));
+    let mut data: Vec<Vec<String>> = d.cards.iter().map(|s| stat("cards", s)).collect();
+    data.extend(d.profiles.iter().map(|(p, s)| stat(p, s)));
     let head = ["Row (min)", "n", "shortest", "avg short 10%", "average", "avg long 10%", "longest"];
-    let widths = vec![
-        Constraint::Length(16),
-        Constraint::Length(5),
-        Constraint::Length(9),
-        Constraint::Length(14),
-        Constraint::Length(9),
-        Constraint::Length(13),
-        Constraint::Length(9),
-    ];
-    table(f, body, &head, rows, widths, None, t);
+    let kinds = [Kind::Text, Kind::Number, Kind::Number, Kind::Number, Kind::Number, Kind::Number, Kind::Number];
+    table_fit(f, body, &head, data, &kinds, t);
 }
 
 fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
-    // The bar column needs 85 columns with the threshold text in full. Below that the table drops it.
-    let bar = area.width >= 85;
-    let rows = m
-        .ranked_metrics()
-        .into_iter()
-        .map(|x| {
-            let mut cells = vec![Cell::from(x.name.clone()), Cell::from(value_text(x.value))];
-            if bar {
+    // Columns fit the width: the bar drops first, then the threshold text is cut by whole words. Numbers are whole.
+    let ranked = m.ranked_metrics();
+    let thresholds: Vec<String> = ranked.iter().map(|x| m.threshold_text(&x.name)).collect();
+    let values: Vec<String> = ranked.iter().map(|x| value_text(x.value)).collect();
+    let states: Vec<String> = ranked.iter().map(|x| format!("{} {}", x.state.symbol(), x.state.word())).collect();
+    let longest = |v: &[String], head: &str| v.iter().map(|s| s.chars().count()).chain([head.len()]).max().unwrap_or(0);
+    let cols = [
+        Col {
+            kind: Kind::Text,
+            natural: longest(&ranked.iter().map(|x| x.name.clone()).collect::<Vec<_>>(), "Metric"),
+            min: 8,
+            drop: None,
+        },
+        Col { kind: Kind::Number, natural: longest(&values, "Value"), min: 0, drop: None },
+        Col { kind: Kind::Text, natural: 8, min: 8, drop: Some(0) },
+        // A threshold is never cut: its numbers are part of it. It drops whole before the state and the value do.
+        Col { kind: Kind::Number, natural: longest(&thresholds, "Threshold"), min: 0, drop: Some(1) },
+        Col { kind: Kind::Number, natural: longest(&states, "State"), min: 0, drop: None },
+    ];
+    let w = fit_columns(&cols, area.width as usize, 1);
+    let names = ["Metric", "Value", "Bar", "Threshold", "State"];
+    let head: Vec<&str> = names.iter().zip(&w).filter(|(_, &k)| k > 0).map(|(h, _)| *h).collect();
+    let widths: Vec<Constraint> = w.iter().filter(|&&k| k > 0).map(|&k| Constraint::Length(k as u16)).collect();
+    let rows = ranked
+        .iter()
+        .zip(thresholds.iter().zip(&values))
+        .map(|(x, (thr, val))| {
+            let mut cells = Vec::new();
+            if w[0] > 0 {
+                cells.push(Cell::from(clip_words(&x.name, w[0])));
+            }
+            if w[1] > 0 {
+                cells.push(Cell::from(val.clone()));
+            }
+            if w[2] > 0 {
                 cells.push(Cell::from(Line::from(bullet(x, m.limit(&x.name), 8, t))));
             }
-            cells.push(Cell::from(m.threshold_text(&x.name)));
-            cells.push(Cell::from(Line::from(state_span(x.state, t))));
+            if w[3] > 0 {
+                cells.push(Cell::from(clip_text(thr, w[3])));
+            }
+            if w[4] > 0 {
+                cells.push(Cell::from(Line::from(state_span(x.state, t))));
+            }
             Row::new(cells)
         })
         .collect();
-    let (head, widths) = if bar {
-        (
-            vec!["Metric", "Value", "Bar", "Threshold", "State"],
-            vec![
-                Constraint::Length(19),
-                Constraint::Length(7),
-                Constraint::Length(8),
-                Constraint::Min(30),
-                Constraint::Length(9),
-            ],
-        )
-    } else {
-        (
-            vec!["Metric", "Value", "Threshold", "State"],
-            vec![Constraint::Length(19), Constraint::Length(7), Constraint::Min(30), Constraint::Length(9)],
-        )
-    };
     table(f, area, &head, rows, widths, None, t);
 }
 
@@ -1000,9 +1130,10 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .iter()
         .map(|c| {
             let s = c.state();
-            let name = match (c.heavy, name_w) {
-                (Some(true), w) => format!("⚠ {}", clip_words(&app.metrics.name(&c.id), w.saturating_sub(2))),
-                (_, w) => clip_words(&app.metrics.name(&c.id), w),
+            let name = {
+                // A two-column marker cell (`⚠ `, or two spaces when the card is not heavy), so the codes line up.
+                let mark = if c.heavy == Some(true) { "⚠ " } else { "  " };
+                format!("{mark}{}", clip_words(&app.metrics.name(&c.id), name_w.saturating_sub(2)))
             };
             let mut cells =
                 vec![Cell::from(Line::from(Span::styled(card_state_text(s), t.card_state(s)))), Cell::from(name)];
@@ -1400,19 +1531,23 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let s = &app.metrics.system;
     let escalated = app.metrics.cards.iter().filter(|c| c.escalations > 0).count();
     let spec = app.metrics.causes.iter().find(|(n, _)| *n == "spec").and_then(|(_, v)| *v);
-    let mut lines = vec![
-        Line::from(format!("Schema faults   {}", schema_faults(s))),
-        Line::from(format!("Runtime faults  {}", value_text(s.get("runtime_faults").and_then(Value::as_f64)))),
-        Line::from(format!("Spec causes     {}", spec.map_or("no data".to_string(), |v| v.to_string()))),
-        Line::from(format!(
-            "Unhooked actions {}",
-            app.metrics.sys_u64("unhooked_actions").map_or("no data".to_string(), |v| v.to_string())
-        )),
-        Line::from(format!("Done without ack {}", value_text(app.metrics.done_without_ack()))),
-        Line::from(format!("Escalated cards  {escalated}")),
+    // Values start at column 17 (the longest label is 16 wide). A line whose number does not fit is dropped, not cut.
+    let field = |label: &str, value: String| format!("{label:<17}{value}");
+    let mut lines: Vec<String> = vec![
+        field("Schema faults", schema_faults(s)),
+        field("Runtime faults", value_text(s.get("runtime_faults").and_then(Value::as_f64))),
+        field("Spec causes", spec.map_or("no data".to_string(), |v| v.to_string())),
+        field(
+            "Unhooked actions",
+            app.metrics.sys_u64("unhooked_actions").map_or("no data".to_string(), |v| v.to_string()),
+        ),
+        field("Done without ack", value_text(app.metrics.done_without_ack())),
+        field("Escalated cards", escalated.to_string()),
     ];
-    // A note wider than the panel ends in `…` after a whole word, not cut mid-word.
     let note_w = audit_body.width as usize;
+    lines.retain(|l| l.chars().count() <= note_w || !l.chars().any(|c| c.is_ascii_digit()));
+    let mut lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
+    // A note wider than the panel ends in `…` after a whole word, not cut mid-word.
     lines.extend(app.metrics.notes.iter().map(|n| Line::styled(clip_words(&format!("Note: {n}"), note_w), t.dim())));
     f.render_widget(Paragraph::new(lines).style(t.text()), audit_body);
     let find_body = section(f, bottom, "Findings (Enter opens the card)", t);
@@ -2141,21 +2276,20 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let rows = models
                 .iter()
                 .map(|(m, v)| {
-                    row(vec![
+                    vec![
                         m.clone(),
                         pct(v.get("pass_rate").and_then(Value::as_f64)),
                         num(v, "records"),
                         mean(v.get("review_rounds_mean").and_then(Value::as_f64)),
-                    ])
+                    ]
                 })
                 .collect();
-            table(
+            table_fit(
                 f,
                 body,
                 &["Writer model", "Pass rate", "Records", "Review rounds"],
                 rows,
-                vec![Constraint::Min(18), Constraint::Length(11), Constraint::Length(9), Constraint::Length(14)],
-                None,
+                &[Kind::Text, Kind::Number, Kind::Number, Kind::Number],
                 t,
             );
         }
@@ -2165,36 +2299,23 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         None => no_data(f, job_body, NO_METRICS, t),
         Some(g) => {
             let [sum, table_a] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(job_body);
-            f.render_widget(
-                Paragraph::new(Line::styled(
-                    format!(
-                        "Jobs {}. Mean tokens in {}, out {}.",
-                        g.count,
-                        tokens_mean(g.tokens_in_mean),
-                        tokens_mean(g.tokens_out_mean)
-                    ),
-                    t.text(),
-                )),
-                sum,
+            // The summary line goes whole or not at all: a cut count reads as a wrong fact.
+            let summary = format!(
+                "Jobs {}. Mean tokens in {}, out {}.",
+                g.count,
+                tokens_mean(g.tokens_in_mean),
+                tokens_mean(g.tokens_out_mean)
             );
+            if summary.chars().count() <= sum.width as usize {
+                f.render_widget(Paragraph::new(Line::styled(summary, t.text())), sum);
+            }
             let rows = app
                 .metrics
                 .top_rows("top_jobs")
                 .iter()
-                .map(|(id, i, o)| {
-                    let name_w = (table_a.width as usize).saturating_sub(22);
-                    row(vec![clip(&app.metrics.name(id), name_w), count(*i), count(*o)])
-                })
+                .map(|(id, i, o)| vec![app.metrics.name(id), count(*i), count(*o)])
                 .collect();
-            table(
-                f,
-                table_a,
-                &["Job", "In", "Out"],
-                rows,
-                vec![Constraint::Min(24), Constraint::Length(10), Constraint::Length(10)],
-                None,
-                t,
-            );
+            table_fit(f, table_a, &["Job", "In", "Out"], rows, &[Kind::Text, Kind::Number, Kind::Number], t);
         }
     }
 }

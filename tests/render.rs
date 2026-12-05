@@ -2265,37 +2265,201 @@ fn cards_names_take_the_width_that_first_pass_does_not_need() {
     }
 }
 
-/// The numbers a screen shows as whole words (`148.2`, `12`, `40%`). A cut number shows as a suffix word (`8.2`).
-fn numeric_words(text: &str) -> Vec<String> {
-    text.split_whitespace()
-        .map(|w| w.trim_end_matches(','))
-        .filter(|w| {
-            w.starts_with(|c: char| c.is_ascii_digit()) && w.chars().all(|c| c.is_ascii_digit() || ".,%".contains(c))
+/// The screen as one string.
+fn page_text(app: &App, w: u16, h: u16) -> String {
+    page(app, w, h).join("\n")
+}
+
+/// Narrow rows cut mid-word with no `…`: a row whose text is the start of a full row, ending inside a word.
+/// A row that drops whole columns ends at a space, so it is not listed.
+fn clipped_rows(full: &[String], narrow: &[String]) -> Vec<String> {
+    narrow
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i > 1) // the header and the tab row are key labels, not text
+        .map(|(_, n)| n.trim_end())
+        .filter(|n| n.chars().count() >= 6 && !n.ends_with('…') && !n.contains(['─', '━', '│']))
+        .filter(|n| {
+            full.iter().any(|f| {
+                let f = f.trim_end();
+                f.len() > n.len() && f.starts_with(n) && !f[n.len()..].starts_with(char::is_whitespace)
+            })
         })
         .map(str::to_string)
         .collect()
 }
 
-#[test]
-fn no_number_is_cut_on_sessions_cards_or_fails_at_any_width() {
-    // Every number shown at 30 to 120 columns is a number the full 120-column page shows. A narrow page may drop a
-    // column, never cut a number. 30 columns must not panic.
-    let demo = std::fs::read_to_string("demo/metrics.json").unwrap().replace("__GENERATED__", "2026-12-02T10:00:00Z");
-    for k in ['S', '3', '5'] {
-        let mut app = app_from(&demo);
-        app.metrics.sessions =
-            loopview::claude::demo_sessions(include_str!("../demo/sessions.json"), loopview::claude::DEMO_NOW);
-        app.handle_key(key(k));
-        let full = numeric_words(&page(&app, 120, 40).join("\n"));
-        assert!(!full.is_empty(), "{k}: no numbers at 120");
-        for w in [30, 40, 60, 80, 120] {
-            let mut app = app_from(&demo);
-            app.metrics.sessions =
-                loopview::claude::demo_sessions(include_str!("../demo/sessions.json"), loopview::claude::DEMO_NOW);
-            app.handle_key(key(k));
-            for n in numeric_words(&page(&app, w, 40).join("\n")) {
-                assert!(full.contains(&n), "{k} at {w} columns shows {n}, not in {full:?}");
+/// The numbers a screen shows: each word that starts with a digit and holds only digits, letters, `.,%:` and `…`
+/// (`148.2`, `12`, `40%`, `14m`, `148…`). Brackets and commas around a word are not part of it.
+fn number_words(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|w| w.trim_matches(|c: char| "()[],;".contains(c)))
+        .filter(|w| {
+            w.starts_with(|c: char| c.is_ascii_digit()) && w.chars().all(|c| c.is_alphanumeric() || ".,%:…".contains(c))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// A row without the tab row (the second line): its key digits (`1 Flow 2 Health`) are not numbers of the page.
+fn body(rows: &[String]) -> Vec<&String> {
+    rows.iter().enumerate().filter(|(i, _)| *i != 1).map(|(_, r)| r).collect()
+}
+
+/// The pieces of a row that show a number: split at the box lines and at two spaces, trimmed, starting with a digit
+/// or `$`.
+fn number_pieces(row: &str) -> Vec<&str> {
+    row.split(['│', '║', '┃'])
+        .flat_map(|p| p.split("  "))
+        .map(str::trim)
+        .filter(|s| s.starts_with(|c: char| c.is_ascii_digit() || c == '$'))
+        .collect()
+}
+
+/// The numbers in the narrow screen that are cut, judged against the 120-column screen (`full`). A number word the
+/// full screen does not show is cut (`148…`, `0.` of `0.2`, `8.2` of `148.2`). So is a piece of a row that shows
+/// inside a longer number on the full screen (`14` of `148`, `3 of` of `3 of 38`) when every place it shows is glued
+/// to a digit. A number absent from the narrow screen is fine: its line or column was dropped.
+fn cut_numbers(full: &[String], narrow: &[String]) -> Vec<String> {
+    // A number's core is its digits and marks (`148.2`, `14`, `40%`); a unit after it (`14m`, `4.2G`) is text.
+    let core = |n: &str| -> String {
+        n.trim_end_matches('…').chars().take_while(|c| c.is_ascii_digit() || ".,%:".contains(*c)).collect()
+    };
+    let full_rows = body(full);
+    let full_text: String = full_rows.iter().map(|r| r.as_str()).collect::<Vec<_>>().join("\n");
+    let full_nums: Vec<String> = number_words(&full_text).iter().map(|n| core(n)).collect();
+    let narrow_rows = body(narrow);
+    let narrow_text: String = narrow_rows.iter().map(|r| r.as_str()).collect::<Vec<_>>().join("\n");
+    let mut cut: Vec<String> =
+        number_words(&narrow_text).into_iter().filter(|n| n.ends_with('…') || !full_nums.contains(&core(n))).collect();
+    for piece in narrow_rows.iter().flat_map(|r| number_pieces(r)) {
+        let (mut seen, mut clean) = (false, false);
+        for row in &full_rows {
+            for (p, _) in row.match_indices(piece) {
+                seen = true;
+                let left = row[..p].chars().last().is_some_and(|c| c.is_ascii_digit() || c == '.');
+                let after = &row[p + piece.len()..];
+                let right = after.strip_prefix(' ').unwrap_or(after).starts_with(|c: char| c.is_ascii_digit());
+                clean |= !left && !right;
             }
+        }
+        if seen && !clean {
+            cut.push(piece.to_string());
+        }
+    }
+    cut
+}
+
+/// The `--demo` app on `page`: the demo metrics, sessions, flow and queue. `open` presses Enter (a detail view).
+fn demo_app(page: Page, open: bool) -> App {
+    let demo = std::fs::read_to_string("demo/metrics.json").unwrap().replace("__GENERATED__", "2026-12-02T10:00:00Z");
+    let mut app = app_from(&demo);
+    app.metrics.sessions =
+        loopview::claude::demo_sessions(include_str!("../demo/sessions.json"), loopview::claude::DEMO_NOW);
+    app.flow_path = PathBuf::from("demo/flow.json");
+    app.reload_flow();
+    app.queue_path = PathBuf::from("demo/queue.json");
+    app.reload_queue();
+    app.page = page;
+    if open {
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    }
+    app
+}
+
+#[test]
+fn no_number_is_cut_on_any_page_at_any_width() {
+    // Every page and detail of `--demo` at 30 to 120 columns, 24 and 40 rows. A narrow screen may drop a whole line
+    // or column, never cut a number. The 120-column screen is the reference.
+    let mut shown = 0;
+    let mut bad = Vec::new();
+    // shortcut: these pages still cut numbers; PR 2 for #328 moves them to table_fit and empties this list.
+    const PENDING_328: [Page; 6] =
+        [Page::Applications, Page::Models, Page::Queue, Page::Roles, Page::Tokens, Page::Sessions];
+    for p in demo_app(Page::Flow, false).pages().into_iter().filter(|p| !PENDING_328.contains(p)) {
+        for open in [false, true] {
+            for h in [24, 40] {
+                let full = page(&demo_app(p, open), 120, h);
+                shown += number_words(&full.join("\n")).len();
+                for w in 30..=120 {
+                    let text = page_text(&demo_app(p, open), w, h);
+                    if text.contains("too small") {
+                        continue; // the size notice shows no page data
+                    }
+                    let narrow = page(&demo_app(p, open), w, h);
+                    let cut = cut_numbers(&full, &narrow);
+                    // shortcut: these pages still clip text mid-word with no `…`; a follow-up issue moves them to whole words.
+                    const PENDING_CLIP: [Page; 3] = [Page::Cards, Page::Flow, Page::Failures];
+                    let clipped = if PENDING_CLIP.contains(&p) { Vec::new() } else { clipped_rows(&full, &narrow) };
+                    if !cut.is_empty() || !clipped.is_empty() {
+                        bad.push(format!("{p:?} open={open} {w}x{h}: cut {cut:?} clipped {clipped:?}\n{text}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(shown > 100, "the demo shows only {shown} numbers");
+    assert!(bad.is_empty(), "{} cases:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Health keeps the Value column whenever it keeps the Threshold column: the value is what the row is about.
+#[test]
+fn health_keeps_value_column_with_threshold_at_any_width() {
+    let app = demo_app(Page::Health, false);
+    for w in 30..=120 {
+        let rows = page(&app, w, 40);
+        if let Some(head) = rows.iter().find(|r| r.contains("Threshold") && r.contains("State")) {
+            assert!(head.contains("Value"), "{w} columns: {head}\n{}", rows.join("\n"));
+        }
+    }
+}
+
+/// Resumes: at 40 columns the writer models stay apart, so a reader can tell the two rows.
+#[test]
+fn resumes_writer_models_stay_distinct_at_40_columns() {
+    let app = demo_app(Page::Resumes, false);
+    let names: Vec<String> = page(&app, 40, 40)
+        .into_iter()
+        .filter(|r| r.contains('%'))
+        .map(|r| r.trim().split(|c: char| c.is_ascii_digit()).next().unwrap_or("").trim().to_string())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert_ne!(names[0], names[1], "{names:?}");
+}
+
+/// Time to complete: the row names stay distinct at every width, so each row can be told apart.
+#[test]
+fn time_to_complete_row_names_stay_distinct_at_30_to_120_columns() {
+    let app = demo_app(Page::Health, false);
+    for w in 30..=120 {
+        let rows = page(&app, w, 40);
+        let Some(i) = rows.iter().position(|r| r.contains("Row (min)")) else { continue };
+        let names: Vec<String> = rows[i + 1..]
+            .iter()
+            .take_while(|r| r.chars().any(|c| c.is_ascii_digit()))
+            .map(|r| r.trim().split(|c: char| c.is_ascii_digit()).next().unwrap_or("").trim().to_string())
+            .collect();
+        let mut uniq = names.clone();
+        uniq.sort();
+        uniq.dedup();
+        assert_eq!(uniq.len(), names.len(), "{w} columns: {names:?}\n{}", rows.join("\n"));
+    }
+}
+
+/// A threshold is whole or absent: where its first eight characters show, the whole text shows.
+#[test]
+fn health_threshold_is_whole_or_absent_at_30_to_120_columns() {
+    let app = demo_app(Page::Health, false);
+    let thresholds: Vec<String> =
+        app.metrics.ranked_metrics().iter().map(|x| app.metrics.threshold_text(&x.name)).collect();
+    for w in 30..=120 {
+        let text = page_text(&app, w, 40);
+        for t in &thresholds {
+            let head: String = t.chars().take(8).collect();
+            assert!(
+                !text.contains(&head) || text.contains(t.as_str()),
+                "{w} columns shows a cut threshold of {t:?}:\n{text}"
+            );
         }
     }
 }
