@@ -40,6 +40,7 @@ fn flow_app() -> App {
         NOW,
     );
     app.utc_offset = -5 * 3600; // the flow fixture is written in EST (-05:00); the screen shows its own clock
+    app.zone = "EST".into();
     app.flow_path = PathBuf::from("tests/fixtures/flow_fixture.json");
     app.reload_flow();
     app
@@ -371,6 +372,7 @@ fn app_with_flow(json: &str) -> App {
 fn flow_1533_app() -> App {
     let mut app = app_with_flow(FLOW_1533);
     app.utc_offset = -5 * 3600; // EST, as the fixture is written
+    app.zone = "EST".into();
     app
 }
 
@@ -473,7 +475,7 @@ fn v3b_mock_matches_the_130x40_render_of_the_fixture() {
         let (got, exp) = (got.trim_end(), exp.trim_end());
         match i {
             // The header shows the data age now (owner 2026-11-16): the mock's `live` marker is gone.
-            0 => assert!(got.starts_with("loopview · jobhunter · data 15:33:42 (5s ago)"), "title: {got}"),
+            0 => assert!(got.starts_with("loopview · jobhunter · data 15:33:42 EST (5s ago)"), "title: {got}"),
             // The tab row has the 0 Queue tab and shorter titles now; the mock predates it.
             1 => assert!(got.starts_with(" 1 Flow  2 Health") && got.ends_with("9 Models  0 Queue"), "tabs: {got}"),
             _ if got.trim_start().starts_with("Memory") => {
@@ -974,10 +976,10 @@ fn flow_header_shows_the_data_time_and_its_age_in_amber_and_red() {
     let theme = Theme::new(true, true);
     let mut app = flow_1533_app();
     app.now = base + 5;
-    assert!(page(&app, 130, 40)[0].starts_with("loopview · jobhunter · data 15:33:42 (5s ago)"));
+    assert!(page(&app, 130, 40)[0].starts_with("loopview · jobhunter · data 15:33:42 EST (5s ago)"));
     app.now = base + 14 * 60; // 840 s: past six minutes, so amber
     let rows = page(&app, 130, 40);
-    row_with(&rows, &["loopview · jobhunter · data 15:33:42 (840s ago)"]);
+    row_with(&rows, &["loopview · jobhunter · data 15:33:42 EST (840s ago)"]);
     // The age text and colour by level, at the thresholds: 360 s is still fresh, 361 s is amber, 901 s is red.
     assert_eq!(ui::data_age(360, &theme).1, theme.text());
     assert_eq!(ui::data_age(361, &theme).1, Theme::new(true, true).text().fg(Color::Rgb(0xFF, 0xC8, 0x3D)));
@@ -2210,5 +2212,42 @@ fn sessions_page_indents_grandchildren_one_step_further() {
         let a = lines.iter().find(|l| l.contains("└ a")).unwrap_or_else(|| panic!("{w}x{h}: {text}"));
         let g = lines.iter().find(|l| l.contains("└ g")).unwrap_or_else(|| panic!("{w}x{h}: {text}"));
         assert_eq!(col_of(g, "└ g"), col_of(a, "└ a").map(|c| c + 2), "{w}x{h}:\n{text}");
+    }
+}
+
+#[test]
+fn plain_request_times_and_the_header_show_one_clock_and_zone() {
+    // One instant (a real request time of the Claude fixture) at a western and an eastern offset. Both views use the
+    // same inputs: `claude::hms` for the clock and `data::local_stamp` for the date.
+    for (offset, zone) in [(-5 * 3600, "EST"), (9 * 3600 + 1800, "IST")] {
+        let i = loopview::claude::read_dir(std::path::Path::new("tests/fixtures/claude_code"));
+        let t = i.sessions.iter().flat_map(|s| s.requests.iter()).find_map(|r| r.time).expect("a request time");
+        let clock = loopview::claude::hms(Some(t), offset);
+        let plain = loopview::plain::requests(&i.sessions, offset, zone, None).unwrap();
+        assert!(plain
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with(&format!("times in {zone}: session time model prompt output error tools")));
+        assert!(
+            plain.lines().any(|l| l.split(' ').nth(1) == Some(clock.as_str())),
+            "--plain lacks {clock} {zone}:\n{plain}"
+        );
+
+        let mut app = flow_app();
+        app.utc_offset = offset;
+        app.zone = zone.into();
+        app.metrics.generated = data::iso_utc(t);
+        app.sessions_read = Some(t);
+        app.metrics.sessions = i.sessions;
+        app.handle_key(key('S'));
+        let row = &page(&app, 200, 40)[0];
+        let stamp = data::local_stamp(t, offset);
+        assert!(row.contains(&format!("metrics {stamp} {zone}")), "header lacks metrics {stamp} {zone}: {row}");
+        assert!(
+            row.contains(&format!("read {}", &clock[..5])),
+            "header read time is not {} at {zone}: {row}",
+            &clock[..5]
+        );
     }
 }

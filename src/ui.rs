@@ -253,6 +253,8 @@ pub fn data_age(age: i64, t: &Theme) -> (String, Style) {
 /// so it ticks each second; the clock is the flow file's generated time.
 fn flow_header(flow: &Flow, app: &App, t: &Theme) -> Line<'static> {
     let clock = data::clock_of(&flow.generated, app.utc_offset).unwrap_or_else(|| "?".to_string());
+    // The zone follows the clock once, as in the header of the other pages.
+    let clock = format!("{clock} {}", app.zone);
     let mut spans = vec![
         Span::styled("loopview", t.text()),
         Span::styled(" · ", t.dim()),
