@@ -167,7 +167,7 @@ loopview: --board takes letters, digits, '-' and '_' only: a b
 | `codex parse` | none (report) | Same source, not independent. `tokens_used` is the same running total loopview reads. This line shows loopview reads that total. It is not an accuracy figure. |
 | `codex token ratio` | none (report) | Same source, not independent. loopview total over `tokens_used`, summed. |
 | `codex per-response sum` | none (report) | Per-response records over the running total, all sessions. Per-request rows explain this share. Compaction removes the rest. Never fails. |
-| `coverage` per provider and window kind (`claude-code 5h`, `codex 5h`, `codex weekly`, ...) | 95% minimum, 99% goal | Independent: the provider's own percent. Local tokens are the only side loopview counts. Below 95%: the line names the likely gap. Fewer than 3 closed windows: `not enough windows`, no number. From 8 closed windows the line also fits one weight per token kind and uses the model with the higher R² (see the formula below). |
+| `coverage` per provider and window kind (`claude-code 5h`, `codex 5h`, `codex weekly`, ...) | 95% minimum, 99% goal | Independent: the provider's own percent. Local tokens are the only side loopview counts. Below 95%: the line names the likely gap. Fewer than 3 closed windows: `not enough windows`, no number. Weighted model: at least 3 closed windows per active kind (12 for four kinds). The higher R² model gives the coverage. |
 | `hermes` | none | Same source, not independent. Hermes reads its own state.db, which loopview also reads. |
 | `claude-code` | none | No independent source. |
 
@@ -177,17 +177,17 @@ Coverage formula. A window is one `resets_at` value. Reset times within 60 s of 
 - `t` = local tokens of the tool's requests whose time is from the first to the last snapshot, both included. A request's tokens are its prompt plus its output. The prompt holds every input kind, so the sum covers all four kinds.
 - `p` = `change`.
 
-Plain sum, per provider and window kind, through the origin: `k = sum(t·p) / sum(p²)`, in tokens per percent. Its R² is taken in percent: `R² = 1 − sum((p − t/k)²) / sum(p²)`. (#262 changed this from the tokens scale. Numbers printed before #262 are not comparable.)
+Plain sum, per provider and window kind, through the origin: `p_hat = c · t` with `c = sum(t·p) / sum(t²)`. `k = 1 / c` is tokens per percent. Both models predict the percent from local tokens, so both R² values use the percent scale: `R² = 1 − sum((p − p_hat)²) / sum(p²)`. Each model is a least-squares fit through the origin, so R² is never below 0. Values printed before #262 used the tokens scale and do not compare with these.
 
-Weighted model (#262), per provider and window kind: one weight per token kind (fresh input, cache read, cache write, output). The fit is least squares through the origin on the closed windows, so `p ≈ sum(w_j · t_j)`. `t_j` is the window's tokens of kind j, from the same requests as `t`. Each request keeps its own per-kind counts. The session totals are not used for this.
+Weighted model (#262), per provider and window kind: one weight per token kind (fresh input, cache read, cache write, output). `p_hat = sum(w_i · t_i)`, by least squares through the origin on the closed windows. `t_i` is the window's tokens of kind i, from the same requests as `t`. Each request keeps its own per-kind counts. The session totals are not used for this.
 
-- Used only with at least 8 closed windows.
+- Used only with at least 3 closed windows for each active kind (12 for four kinds).
 - The normal equations are solved by Gaussian elimination. A singular or near-singular matrix (a pivot below 1e-12 of the largest entry) uses the plain sum, and the line says `kinds move together, the fit is singular`.
-- Any negative weight uses the plain sum, and the line says `a weight is negative`.
+- A negative weight uses the plain sum for coverage. The line still prints the weighted R² and says `a weight is negative`.
 - A kind that is 0 in every window gets no weight. Codex has no cache write, so its cache write is dropped.
-- Both R² values print. The model with the higher R² gives the coverage. Its weights print as percent per million tokens. A line that does not use the weights names why: `weighted not used: <reason>`.
+- Both R² values print. The model with the higher R² gives the coverage, unless a weight is negative. Its weights print as percent per million tokens. A line that does not use the weights names why: `weighted not used: <reason>`.
 
-Coverage: `sum(min(pred, p)) / sum(p)`, where `pred` is `t / k` (plain sum) or `sum(w_j · t_j)` (weighted). Each window counts at most its own change, so one window cannot push the share above 100%.
+Coverage: `sum(min(p_hat, p)) / sum(p)`. Each window counts at most its own change, so one window cannot push the share above 100%.
 
 Sources. Claude Code needs the statusline events file for history: one line per snapshot, with its `.1` copy. Without it, Claude Code gives `not enough windows`. Codex keeps a `token_count` snapshot on every record of a rollout. Hermes sessions are not in the fit: Hermes has no per-request rows, and the fit covers Claude Code and Codex only.
 
@@ -196,3 +196,60 @@ Codex compaction. Compaction removes history from a rollout file. A window that 
 Fit floor. The higher R² must reach 0.8. Below it the tokens do not track the percent. The share is then not a measurement, so the line prints `fit too weak to judge` with both R² values, no coverage number, no target verdict and no likely gap.
 
 Limit. A gap that is the same share of every window (for example steady web-app use) is absorbed into the fit. It is invisible: coverage still shows 100%. The weights do not remove this limit. Coverage catches only gaps that vary between windows.
+
+Each metric line prints its target and `on target`, `below target` or `no data`.
+
+Token definitions, so both sides count the same thing: `tokens_used` is the last `total_tokens` of the Codex thread (input with cache, plus output with reasoning). loopview's session total is the last running total in the rollout's `token_count` records. That total has `info.total_token_usage` with input and output both present. The per-response records are used only when a session has no running total. Responses after the newest token_count add on top of the running total, so a live session does not read low. Per-request rows can add up to less than the session total after compaction. The running total keeps the history that compaction removes from the file. It is not counted as a miss.
+
+Reasoning tokens: reasoning is a subset of output. Hermes reads `output_tokens` as is (`agent/usage_pricing.py`, lines 642-643 and 689-696). It reads `reasoning_tokens` from `output_tokens_details` or `completion_tokens_details` (lines 703-708). Hermes's own CLI labels that count as a subset (`hermes_cli/cli_info_mixin.py`, lines 805-806, `label_reasoning_subset`). loopview does not add it: a synthetic row with output 100 and reasoning 40 gives output 100 (`tests/hermes.rs`).
+
+```
+$ loopview --check --usage; echo $?
+window echo: 3/4 match (75.0%), target 100%: below target, same source, not independent
+codex parse: 9/10 sessions within 1% of Codex tokens_used (90.0%), same source, not independent
+codex token ratio (loopview / tokens_used): 0.998, same source, not independent
+codex sessions with no db row: 1
+codex sessions live, db not written yet: 0 (not counted)
+codex per-response sum: 99.0% of the running total (per-request rows explain this share; compaction removes the rest)
+tokens_used = input (cached included) + output (reasoning included) of the last token_count total
+hermes: same source, not independent
+claude-code: no independent source
+0
+```
+
+The numbers in this example are invented.
+
+## Snippets
+
+Count looping sessions, and fail the step when there is one:
+
+```sh
+loopview --json --claude-code | python3 -c '
+import json, sys
+sessions = json.load(sys.stdin)["sessions"]
+looping = [s["id"] for s in sessions if s["health"] == "looping"]
+print("looping:", len(looping))
+sys.exit(1 if looping else 0)
+'
+```
+
+Read the newest session that has an error:
+
+```sh
+loopview --json --claude-code | python3 -c '
+import json, sys
+s = [x for x in json.load(sys.stdin)["sessions"] if x["errors"]]
+print(max(s, key=lambda x: x["last_record"] or "")["id"] if s else "none")
+'
+```
+
+Both snippets read `--json` only. They need no write access and no config.
+
+## Rules for your agent
+
+- Read `schema_version`. Stop when it is not `1`.
+- Treat `null` as unknown, not as zero.
+- Treat `no data` as a platform gap. It is not a healthy state.
+- Do not parse the `--plain` text. Use `--json` or `--mcp`.
+- Do not expect prompt or output text. loopview keeps none.
+- Actions are off by default. Only a user config file turns them on. Do not add one from an agent.

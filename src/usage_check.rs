@@ -287,8 +287,8 @@ pub type Kinds = [u64; 4];
 /// Names of the kinds in `Kinds` order, for the weight line.
 const KIND_NAMES: [&str; 4] = ["fresh input", "cache read", "cache write", "output"];
 
-/// Weights need this many closed windows: four weights need more points than one.
-const MIN_WEIGHTED: usize = 8;
+/// The weighted fit needs this many closed windows per weight (3 per active kind: 12 for 4 kinds).
+const WINDOWS_PER_KIND: usize = 3;
 
 /// One closed window: its token kinds summed over its requests, and its percent change.
 #[derive(Clone, Debug, PartialEq)]
@@ -348,7 +348,7 @@ pub fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
 }
 
 /// Least squares through the origin of the percent changes on the kinds `active`: one weight per kind, in percent per
-/// token. Err names why the plain sum is used instead: a singular matrix or a negative weight.
+/// token. Err when the matrix is singular. A negative weight is not an error here; the caller reports it.
 pub fn weights(points: &[Point], active: &[usize]) -> Result<Vec<f64>, &'static str> {
     let n = active.len();
     let (mut a, mut b) = (vec![vec![0.0; n]; n], vec![0.0; n]);
@@ -360,27 +360,32 @@ pub fn weights(points: &[Point], active: &[usize]) -> Result<Vec<f64>, &'static 
             }
         }
     }
-    let w = solve(a, b).ok_or("kinds move together, the fit is singular")?;
-    if w.iter().any(|&v| v < 0.0) {
-        return Err("a weight is negative");
-    }
-    Ok(w)
+    solve(a, b).ok_or("kinds move together, the fit is singular")
 }
 
-/// The weighted model: the kinds that have data, their weights, and the percent each window gets from them.
-type Weighted = (Vec<usize>, Vec<f64>, Vec<f64>);
+/// The weighted model: the kinds that have data, their weights, the percent each window gets from them, and whether a
+/// weight is negative (then the plain sum is used for coverage, and the weighted R^2 still prints).
+#[derive(Debug)]
+struct Weighted {
+    active: Vec<usize>,
+    w: Vec<f64>,
+    pred: Vec<f64>,
+    negative: bool,
+}
 
 fn weighted(points: &[Point]) -> Result<Weighted, String> {
-    if points.len() < MIN_WEIGHTED {
-        return Err(format!("{} windows, weights need {MIN_WEIGHTED}", points.len()));
-    }
     let active: Vec<usize> = (0..4).filter(|&j| points.iter().any(|p| p.kinds[j] > 0.0)).collect();
     if active.is_empty() {
         return Err("no token kinds".to_string());
     }
+    let need = WINDOWS_PER_KIND * active.len();
+    if points.len() < need {
+        return Err(format!("{} windows, weights need {need}", points.len()));
+    }
     let w = weights(points, &active)?;
     let pred = points.iter().map(|p| active.iter().zip(&w).map(|(&j, w)| p.kinds[j] * w).sum()).collect();
-    Ok((active, w, pred))
+    let negative = w.iter().any(|&v| v < 0.0);
+    Ok(Weighted { active, w, pred, negative })
 }
 
 fn changes(points: &[Point]) -> Vec<f64> {
@@ -393,17 +398,19 @@ fn plain_pred(points: &[Point], k: f64) -> Vec<f64> {
 }
 
 /// R^2 of a percent prediction: 1 minus the residual sum of squares over the sum of squared changes. None without change.
+/// Both models are least squares through the origin, so the zero prediction is a candidate and R^2 is never below 0.
 fn r2(pred: &[f64], y: &[f64]) -> Option<f64> {
     let syy: f64 = y.iter().map(|v| v * v).sum();
     (syy > 0.0).then(|| 1.0 - pred.iter().zip(y).map(|(p, v)| (v - p).powi(2)).sum::<f64>() / syy)
 }
 
-/// Plain sum: the window totals on the percent changes, least squares through the origin. `k` is tokens per percent.
-/// Returns `k` and the R^2 of the percent prediction `tokens / k`.
+/// Plain sum: percent on the window totals, least squares through the origin: `p_hat = c * t` with
+/// `c = sum(t*p) / sum(t*t)`. Returns `k = 1 / c` (tokens per percent) and the R^2 of `p_hat`, on the percent scale.
 pub fn fit(points: &[Point]) -> (f64, Option<f64>) {
     let tp: f64 = points.iter().map(|p| p.total() * p.change).sum();
-    let pp: f64 = points.iter().map(|p| p.change * p.change).sum();
-    let k = if pp > 0.0 { tp / pp } else { 0.0 };
+    let tt: f64 = points.iter().map(|p| p.total() * p.total()).sum();
+    let c = if tt > 0.0 { tp / tt } else { 0.0 };
+    let k = if c > 0.0 { 1.0 / c } else { 0.0 };
     (k, r2(&plain_pred(points, k), &changes(points)))
 }
 
@@ -429,24 +436,28 @@ pub fn coverage_line(label: &str, points: &[Point]) -> String {
     let (k, r2_plain) = fit(points);
     let plain = plain_pred(points, k);
     let weighted = weighted(points);
-    let r2_weighted = weighted.as_ref().ok().and_then(|(_, _, pred)| r2(pred, &y));
-    let use_weighted = match (r2_weighted, r2_plain) {
-        (Some(w), Some(p)) => w > p,
-        (Some(_), None) => true,
-        _ => false,
-    };
+    let r2_weighted = weighted.as_ref().ok().and_then(|w| r2(&w.pred, &y));
+    // A negative weight keeps the weighted R^2 on the line, but the plain sum is the model used for coverage.
+    let usable = weighted.as_ref().is_ok_and(|w| !w.negative);
+    let use_weighted = usable
+        && match (r2_weighted, r2_plain) {
+            (Some(w), Some(p)) => w > p,
+            (Some(_), None) => true,
+            _ => false,
+        };
     let (model, pred, r2_used) = match (&weighted, use_weighted) {
-        (Ok((active, w, pred)), true) => {
+        (Ok(w), true) => {
             let parts: Vec<String> =
-                active.iter().zip(w).map(|(&j, w)| format!("{} {:.3}", KIND_NAMES[j], w * 1e6)).collect();
-            (format!("weighted, percent per million tokens: {}", parts.join(", ")), pred.clone(), r2_weighted)
+                w.active.iter().zip(&w.w).map(|(&j, v)| format!("{} {:.3}", KIND_NAMES[j], v * 1e6)).collect();
+            (format!("weighted, percent per million tokens: {}", parts.join(", ")), w.pred.clone(), r2_weighted)
         }
         _ => (format!("plain sum, k = {k:.1} tokens per percent"), plain, r2_plain),
     };
-    let note = match (&weighted, use_weighted) {
-        (Err(why), _) => format!(" (weighted not used: {why})"),
-        (Ok(_), false) => " (weighted R^2 not higher)".to_string(),
-        (Ok(_), true) => String::new(),
+    let note = match &weighted {
+        Err(why) => format!(" (weighted not used: {why})"),
+        Ok(w) if w.negative => " (weighted not used: a weight is negative)".to_string(),
+        Ok(_) if !use_weighted => " (weighted R^2 not higher)".to_string(),
+        Ok(_) => String::new(),
     };
     let rp = fmt_r2(r2_plain);
     let rw = match &weighted {
@@ -818,8 +829,10 @@ mod tests {
         assert!(line.contains("coverage = 100.0% (target 95%: on target)"), "{line}");
     }
 
-    /// Synthetic: two of four equal windows have all their tokens, two have none. Plain R^2 0 (below the floor): the
-    /// share is not printed, and the weights are not tried (4 windows).
+    /// Synthetic: two of four equal windows have all their tokens, two have none. Under the ruling both models predict
+    /// percent through the origin. Plain: c = sum(t*p) / sum(t*t) = (2 * 10000 * 10) / (2 * 10000^2) = 0.001, so
+    /// p_hat = 10, 10, 0, 0. SSE = 200, sum(p^2) = 400, R^2 = 1 - 200/400 = 0.5 (below the floor): no share is printed.
+    /// One active kind makes the weighted model the same fit, so it does not beat the plain sum.
     #[test]
     fn coverage_half_with_weak_fit_prints_no_share() {
         let points = [
@@ -829,19 +842,33 @@ mod tests {
             pt([0.0; 4], 10.0),
         ];
         let (k, r2) = fit(&points);
-        assert!((k - 500.0).abs() < 1e-9);
-        assert!(r2.expect("r2").abs() < 1e-9);
+        assert!((k - 1_000.0).abs() < 1e-9);
+        assert!((r2.expect("r2") - 0.5).abs() < 1e-9);
         let line = coverage_line("codex 5h (openai)", &points);
         assert!(
             line.starts_with(
-                "codex 5h (openai): fit too weak to judge (R^2 plain 0.000, R^2 weighted not fitted, 4 windows)"
+                "codex 5h (openai): fit too weak to judge (R^2 plain 0.500, R^2 weighted 0.500, 4 windows) (weighted R^2 not higher)"
             ),
             "{line}"
         );
         assert!(!line.contains("coverage =") && !line.contains("target 95%") && !line.contains("likely gap"), "{line}");
     }
 
-    /// Synthetic: good fit (R^2 0.963) and 91.7% coverage: below target, the gap is named.
+    /// Scale: the R^2 is taken on the percent, the scale the fit predicts. Hand-checked: t = (1, 10), p = (10, 1).
+    /// c = (1*10 + 10*1) / (1 + 100) = 20/101 = 0.19802. p_hat = (0.19802, 1.98020). SSE = 9.80198^2 + 0.98020^2 =
+    /// 96.0788 + 0.9608 = 97.0396. R^2 = 1 - 97.0396 / 101 = 0.03921. The old formula (tokens on percent) gives -23.5.
+    #[test]
+    fn r2_is_on_the_percent_scale_and_never_negative() {
+        let points = [pt([1.0, 0.0, 0.0, 0.0], 10.0), pt([10.0, 0.0, 0.0, 0.0], 1.0)];
+        let (_, r2) = fit(&points);
+        let r2 = r2.expect("r2");
+        assert!((r2 - 0.03921).abs() < 1e-4, "{r2}");
+        assert!(r2 >= 0.0);
+    }
+
+    /// Synthetic: good fit (R^2 0.964) and 89.3% coverage: below target, the gap is named.
+    /// Plain: c = (3 * 10000 * 10 + 15000 * 10) / (3 * 10000^2 + 15000^2) = 450000 / 5.25e8 = 0.000857, so
+    /// p_hat = 8.57, 8.57, 8.57, 12.86. SSE = 14.29, R^2 = 1 - 14.29 / 400 = 0.964. Coverage = (3 * 8.57 + 10) / 40 = 89.3%.
     #[test]
     fn coverage_good_fit_below_target_names_the_gap() {
         let points = [
@@ -853,7 +880,7 @@ mod tests {
         let (_, r2) = fit(&points);
         assert!(r2.expect("r2") >= MIN_R2);
         let line = coverage_line("codex 5h (openai)", &points);
-        assert!(line.contains("coverage = 91.7% (target 95%: below target, likely gap:"), "{line}");
+        assert!(line.contains("coverage = 89.3% (target 95%: below target, likely gap:"), "{line}");
     }
 
     /// Synthetic: two closed windows. Fewer than 3: no fit and no number.
@@ -884,21 +911,10 @@ mod tests {
     /// token. Windows with heavy cache reads and light output (and the reverse) make the plain sum misfit; the weights
     /// recover the rates exactly.
     fn cheap_cache_windows() -> Vec<Point> {
-        let fresh = [90_000.0, 5_000.0, 70_000.0, 10_000.0, 80_000.0, 20_000.0, 60_000.0, 3_000.0, 50_000.0, 30_000.0];
-        let cache = [
-            100_000.0,
-            3_000_000.0,
-            200_000.0,
-            2_500_000.0,
-            100_000.0,
-            2_000_000.0,
-            300_000.0,
-            3_500_000.0,
-            200_000.0,
-            1_500_000.0,
-        ];
-        let out = [50_000.0, 50_000.0, 80_000.0, 20_000.0, 60_000.0, 30_000.0, 90_000.0, 10_000.0, 40_000.0, 70_000.0];
-        (0..10)
+        let fresh = [90e3, 5e3, 70e3, 10e3, 80e3, 20e3, 60e3, 3e3, 50e3, 30e3, 40e3, 25e3];
+        let cache = [100e3, 3e6, 200e3, 2.5e6, 100e3, 2e6, 300e3, 3.5e6, 200e3, 1.5e6, 1e6, 2.8e6];
+        let out = [100e3, 100e3, 160e3, 40e3, 120e3, 60e3, 180e3, 20e3, 80e3, 140e3, 60e3, 30e3];
+        (0..12)
             .map(|i| pt([fresh[i], cache[i], 0.0, out[i]], fresh[i] * 1e-5 + cache[i] * 1e-6 + out[i] * 2e-5))
             .collect()
     }
@@ -924,9 +940,9 @@ mod tests {
     #[test]
     fn too_few_windows_for_weights_uses_the_plain_sum_with_a_note() {
         let points = &cheap_cache_windows()[..7];
-        assert_eq!(weighted(points).err().as_deref(), Some("7 windows, weights need 8"));
+        assert_eq!(weighted(points).err().as_deref(), Some("7 windows, weights need 9"));
         let line = coverage_line("codex 5h (openai)", points);
-        assert!(line.contains("(weighted not used: 7 windows, weights need 8)"), "{line}");
+        assert!(line.contains("(weighted not used: 7 windows, weights need 9)"), "{line}");
     }
 
     /// Cache writes are always 2 * fresh input: two kinds move together, the matrix is singular, the plain sum is used.
@@ -948,9 +964,10 @@ mod tests {
         let fresh = [20_000.0, 30_000.0, 40_000.0, 50_000.0, 60_000.0, 70_000.0, 80_000.0, 90_000.0];
         let out = [2_000.0, 9_000.0, 5_000.0, 8_000.0, 3_000.0, 7_000.0, 4_000.0, 6_000.0];
         let points: Vec<Point> = (0..8).map(|i| pt([fresh[i], 0.0, 0.0, out[i]], fresh[i] - 0.5 * out[i])).collect();
-        assert_eq!(weighted(&points).err().as_deref(), Some("a weight is negative"));
+        assert!(weighted(&points).expect("fit").negative);
         let line = coverage_line("codex 5h (openai)", &points);
         assert!(line.contains("(weighted not used: a weight is negative)"), "{line}");
+        assert!(line.contains("R^2 weighted = 1.000"), "{line}");
         assert!(!line.contains("weighted, percent"), "{line}");
     }
 
