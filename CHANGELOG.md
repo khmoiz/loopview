@@ -4,6 +4,9 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.13.0)
 
+- Fixed: a Codex session's token total is Codex's own running total (the last `token_count` total), not a sum of per-response records. It no longer misses history before a compaction, a request before the first total, or a fork's copied request. `--check --usage` on the owner's data: 130/147 sessions within 1% of `tokens_used` (88.4%) before, 147/147 (100%) after. Issue #252.
+- Added: `--check --usage` names live Codex sessions (last record under 10 minutes old) whose total Codex has not written yet, on their own line, and does not count them as a miss. Issue #252.
+
 - Added: `--check --usage` prints window echo (shown windows against the newest source snapshot) and Codex parse accuracy (session totals against Codex's `tokens_used`). Plain text, numbers only, read only. Exit 1 only on a parse error. Issue #223.
 
 - Added: each rate-limit window has `plan` (Codex `plan_type`, null for Claude) in `--json` and MCP `list_sessions`. Additive, schema_version stays 1. Part of issue #219.

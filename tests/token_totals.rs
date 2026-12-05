@@ -98,3 +98,35 @@ fn codex_cached_input_is_inside_input_and_a_repeated_response_counts_once() {
     assert_eq!(s.tokens_out, 50 + 30);
     assert_eq!(s.peak_prompt_tokens, 1500);
 }
+
+/// Codex's own running total (`info.total_token_usage`, last record) is the thread total. The per-response
+/// records alone miss the history before a compaction.
+#[test]
+fn codex_compacted_history_counts_the_running_total() {
+    let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_compacted")));
+    let s = session(&i.sessions, "cmp-0001");
+    // Records sum to 200 + 20. The running total is 5400 input (4200 cached) and 540 output.
+    assert_eq!((s.tokens_in, s.tokens_out), (5400, 540));
+    assert_eq!(kinds(s), (Some(1200), Some(4200), None, Some(540)));
+    assert_eq!(input_sum(s), s.tokens_in);
+}
+
+/// A request record before the first running total is not in that total: the total wins.
+#[test]
+fn codex_request_before_the_first_total_is_not_counted_twice() {
+    let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_subagent")));
+    let s = session(&i.sessions, "sub-0001");
+    // Records sum to 1380. The running total is 1000 input (500 cached) and 50 output.
+    assert_eq!((s.tokens_in, s.tokens_out), (1000, 50));
+    assert_eq!(input_sum(s), s.tokens_in);
+}
+
+/// A fork's copied parent request is not in the child's running total: the child counts its own requests once.
+#[test]
+fn codex_forked_copy_of_the_parent_request_is_not_counted() {
+    let i = codex::read_dir(Path::new(&format!("{ROOT}/codex_fork")));
+    let s = session(&i.sessions, "fork-0001");
+    // Records sum to 950 (the copied 840 is in them). The running total is 100 input and 10 output.
+    assert_eq!((s.tokens_in, s.tokens_out), (100, 10));
+    assert_eq!(input_sum(s), s.tokens_in);
+}

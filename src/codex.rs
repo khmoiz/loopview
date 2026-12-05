@@ -157,6 +157,7 @@ struct Payload<'a> {
     #[serde(borrow)]
     item: Lax<Obj<Item<'a>>>,
     usage: Lax<Obj<Usage>>,
+    info: Lax<Obj<Info>>,
     /// Kept whole (any JSON type, `null` too) for `ratelimit::from_payload`. Small, and only on `token_count`.
     #[serde(deserialize_with = "any_value")]
     rate_limits: Option<Value>,
@@ -197,6 +198,13 @@ struct Item<'a> {
     id: Lax<Cow<'a, str>>,
 }
 
+/// The `token_count` event's running total: Codex's own count of the thread so far.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Info {
+    total_token_usage: Lax<Obj<Usage>>,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Usage {
@@ -226,6 +234,8 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
     let mut last_id = String::new();
     // Open calls: call_id to tool name and "a command under it failed". Small: cleared past OPEN_MAX.
     let mut open: HashMap<String, (Arc<str>, bool)> = HashMap::new();
+    // The newest running total (input, cached input, output). It replaces the per-response sums at the end.
+    let mut total: Option<(u64, Option<u64>, u64)> = None;
     let bad = for_each_object::<Rec>(r, |v| {
         let p = v.payload.get();
         // A text field of the payload; None when it or the payload is missing or not text.
@@ -313,6 +323,12 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
             }
             // `token_count` carries the account's limit windows (`payload.rate_limits`). Only the newest is kept.
             "event_msg" if text!(kind) == Some("token_count") => {
+                if let Some(tu) = p.and_then(|p| p.info.get()).and_then(|i| i.total_token_usage.get()) {
+                    // A total needs both counts: a partial one is not Codex's running total.
+                    if let (Some(input), Some(output)) = (tu.input_tokens.0, tu.output_tokens.0) {
+                        total = Some((input, tu.cached_input_tokens.0, output));
+                    }
+                }
                 let snap = p
                     .and_then(|p| p.rate_limits.as_ref())
                     .and_then(|r| time.and_then(|t| ratelimit::from_payload(r, t)));
@@ -367,6 +383,14 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Option<Rat
             }
         }
         r.error |= pending.1;
+    }
+    // Codex's running total is the thread's count. The per-response sums miss history before a compaction,
+    // count a request that the total leaves out, and count a fork's copied parent request. So the total wins.
+    if let Some((input, cached, output)) = total {
+        let cached = cached.map(|c| c.min(input));
+        (s.tokens_in, s.tokens_out) = (input, output);
+        s.input_tokens = Some(input - cached.unwrap_or(0));
+        (s.cache_read_tokens, s.output_tokens) = (cached, Some(output));
     }
     streak.apply(&mut s);
     s.requests.shrink_to_fit();
