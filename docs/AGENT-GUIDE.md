@@ -157,23 +157,27 @@ loopview: --board takes letters, digits, '-' and '_' only: a b
 
 ## Usage check
 
-`loopview --check --usage` prints the usage numbers. It reads the same files as the viewer, read only. Plain text, numbers only. It exits 1 only on a parse error, never on a low number.
+`loopview --check --usage` prints the usage numbers. It reads the same files as the viewer, read only. Text only for now: no `--json` form yet. It exits 1 only on a parse error, never on a low number.
 
 | Metric | Target | Independence |
 |---|---|---|
-| `window echo` | 100% | Same source, second reader. Each shown window (percent and reset) must equal the newest snapshot in its source. Sources: the statusline events file (Claude Code) and the newest Codex rollout record. |
-| `codex parse` | 99% of sessions within 1% | Independent. Codex's own `threads.tokens_used`, read from its sqlite. |
-| `codex token ratio` | 1.000 | Same as `codex parse`: loopview total over `tokens_used`, summed. |
+| `window echo` | 100% | Same source, second reader. Each shown window (percent and reset) must equal the newest snapshot in its source. The source is the statusline events file (Claude Code) or the newest Codex rollout record. |
+| `codex parse` | 99% of sessions within 1% of `tokens_used` | Independent. Codex's own `threads.tokens_used`, read from its sqlite. |
+| `codex token ratio` | 1.000 within 1% | Independent. loopview total over `tokens_used`, summed. |
 | `hermes` | none | Same source, not independent. Hermes reads its own state.db, which loopview also reads. |
 | `claude-code` | none | No independent source. |
 
-Token definitions, so both sides count the same thing: `tokens_used` is the last `total_tokens` of the Codex thread (input with cache, plus output with reasoning). loopview's session total is the same sum over its per-response records. Hermes stores reasoning inside `output_tokens` (`agent/usage_pricing.py`), so the Hermes count needs no reasoning add-on.
+Each metric line prints its target and `on target`, `below target` or `no data`.
+
+Token definitions, so both sides count the same thing: `tokens_used` is the last `total_tokens` of the Codex thread (input with cache, plus output with reasoning). loopview's session total is the same sum over its per-response records.
+
+Reasoning tokens: reasoning is a subset of output. Hermes reads `output_tokens` as is (`agent/usage_pricing.py`, lines 642-643 and 689-696). It reads `reasoning_tokens` from `output_tokens_details` or `completion_tokens_details` (lines 703-708). Hermes's own CLI labels that count as a subset (`hermes_cli/cli_info_mixin.py`, lines 805-806, `label_reasoning_subset`). loopview does not add it: a synthetic row with output 100 and reasoning 40 gives output 100 (`tests/hermes.rs`).
 
 ```
 $ loopview --check --usage; echo $?
-window echo: 3/4 match (75.0%)
-codex parse: 9/10 sessions within 1% (90.0%)
-codex token ratio (loopview / tokens_used): 0.998
+window echo: 3/4 match (75.0%), target 100%: below target, same source, not independent
+codex parse: 9/10 sessions within 1% of Codex tokens_used (90.0%), target 99%: below target, independent
+codex token ratio (loopview / tokens_used): 0.998, target 1.000 within 1%: on target, independent
 codex sessions with no db row: 1
 tokens_used = input (cached included) + output (reasoning included) of the last token_count total
 hermes: same source, not independent

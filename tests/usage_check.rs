@@ -28,7 +28,10 @@ fn empty_home_prints_no_data_and_both_source_lines() {
     let h = home("empty");
     let (ok, text) = run_usage(&h);
     assert!(ok, "exit must be 0 on no data: {text}");
-    assert!(text.contains("window echo: 0/0 match (no data)"), "{text}");
+    assert!(
+        text.contains("window echo: 0/0 match (no data), target 100%: no data, same source, not independent"),
+        "{text}"
+    );
     assert!(text.contains("codex parse: no codex db"), "{text}");
     assert!(text.contains("hermes: same source, not independent"), "{text}");
     assert!(text.contains("claude-code: no independent source"), "{text}");
@@ -70,10 +73,23 @@ fn codex_parse_within_and_outside_one_percent_and_window_echo() {
 
     let (ok, text) = run_usage(&h);
     assert!(ok, "a low number must not fail the run: {text}");
-    assert!(text.contains("window echo: 1/1 match (100.0%)"), "{text}");
-    assert!(text.contains("codex parse: 1/2 sessions within 1% (50.0%)"), "{text}");
+    assert!(
+        text.contains("window echo: 1/1 match (100.0%), target 100%: on target, same source, not independent"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "codex parse: 1/2 sessions within 1% of Codex tokens_used (50.0%), target 99%: below target, independent"
+        ),
+        "{text}"
+    );
     // loopview 2200 over tokens_used 2315.
-    assert!(text.contains("codex token ratio (loopview / tokens_used): 0.950"), "{text}");
+    assert!(
+        text.contains(
+            "codex token ratio (loopview / tokens_used): 0.950, target 1.000 within 1%: below target, independent"
+        ),
+        "{text}"
+    );
     assert!(text.contains("codex sessions with no db row: 0"), "{text}");
     let _ = std::fs::remove_dir_all(&h);
 }

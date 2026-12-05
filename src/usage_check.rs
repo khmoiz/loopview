@@ -138,6 +138,8 @@ fn newest_claude(path: &Path) -> Option<RateLimits> {
 fn newest_codex(dir: &Path) -> Option<RateLimits> {
     let mut files = Vec::new();
     jsonl_files(dir, 0, &mut files);
+    // Fixed order: by path. On equal record times the later file, then the later record, wins.
+    files.sort();
     let mut best: Option<RateLimits> = None;
     for f in files {
         let Ok(file) = std::fs::File::open(&f) else { continue };
@@ -208,6 +210,49 @@ fn percent(part: u64, whole: u64) -> String {
     }
 }
 
+/// Target status of one metric: no data, on target, or below target.
+fn verdict(ok: Option<bool>) -> &'static str {
+    match ok {
+        None => "no data",
+        Some(true) => "on target",
+        Some(false) => "below target",
+    }
+}
+
+/// The window echo line. Target 100%. Same source: a second reader of the same file, not a second count.
+pub fn echo_line(e: &Echo) -> String {
+    let ok = (e.total > 0).then_some(e.matched == e.total);
+    format!(
+        "window echo: {}/{} match ({}), target 100%: {}, same source, not independent",
+        e.matched,
+        e.total,
+        percent(e.matched, e.total),
+        verdict(ok)
+    )
+}
+
+/// The Codex lines: share within 1% of `tokens_used` (target 99%), the token ratio (target 1.000 within 1%), and
+/// the sessions with no db row.
+pub fn parity_lines(p: &Parity) -> Vec<String> {
+    let share = (p.compared > 0).then_some(p.within * 100 >= p.compared * 99);
+    let ratio = (p.db_sum > 0).then(|| p.loopview_sum as f64 / p.db_sum as f64);
+    vec![
+        format!(
+            "codex parse: {}/{} sessions within 1% of Codex tokens_used ({}), target 99%: {}, independent",
+            p.within,
+            p.compared,
+            percent(p.within, p.compared),
+            verdict(share)
+        ),
+        format!(
+            "codex token ratio (loopview / tokens_used): {}, target 1.000 within 1%: {}, independent",
+            ratio.map_or("no data".to_string(), |r| format!("{r:.3}")),
+            verdict(ratio.map(|r| (r - 1.0).abs() <= 0.01))
+        ),
+        format!("codex sessions with no db row: {}", p.missing),
+    ]
+}
+
 /// `--check --usage`: prints the numbers and returns the exit code (1 only on a parse error).
 pub fn run(now: i64) -> ExitCode {
     let codex_dir = codex::default_dir();
@@ -228,8 +273,7 @@ pub fn run(now: i64) -> ExitCode {
     if let Some(r) = newest_codex(&codex_dir) {
         expected.insert("codex", r);
     }
-    let e = echo(&shown, &expected, now);
-    println!("window echo: {}/{} match ({})", e.matched, e.total, percent(e.matched, e.total));
+    println!("{}", echo_line(&echo(&shown, &expected, now)));
 
     let mut code = ExitCode::SUCCESS;
     match codex_db(&codex_dir) {
@@ -242,20 +286,9 @@ pub fn run(now: i64) -> ExitCode {
             Ok(map) => {
                 let sessions: Vec<(String, u64)> =
                     ingest.sessions.iter().map(|s| (s.id.clone(), s.tokens_in + s.tokens_out)).collect();
-                let p = parity(&sessions, &map);
-                println!(
-                    "codex parse: {}/{} sessions within 1% ({})",
-                    p.within,
-                    p.compared,
-                    percent(p.within, p.compared)
-                );
-                let ratio = if p.db_sum == 0 {
-                    "no data".to_string()
-                } else {
-                    format!("{:.3}", p.loopview_sum as f64 / p.db_sum as f64)
-                };
-                println!("codex token ratio (loopview / tokens_used): {ratio}");
-                println!("codex sessions with no db row: {}", p.missing);
+                for line in parity_lines(&parity(&sessions, &map)) {
+                    println!("{line}");
+                }
                 println!("{TOKENS_USED_DEF}");
             }
         },
@@ -278,6 +311,8 @@ mod tests {
             stale: false,
             provider: None,
             tool: None,
+            observed_at: None,
+            age_s: None,
         }
     }
 
@@ -330,6 +365,35 @@ mod tests {
     #[test]
     fn source_lines_are_fixed() {
         assert_eq!(source_lines(), ["hermes: same source, not independent", "claude-code: no independent source"]);
+    }
+
+    #[test]
+    fn equal_times_take_the_later_record() {
+        let dir = std::env::temp_dir().join(format!("loopview-usage-tie-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("events.jsonl");
+        let line = |used: f64| {
+            format!(
+                r#"{{"time":2000,"event":"statusline","session":"s1","rate_limits":{{"primary":{{"used_percent":{used},"window_minutes":300,"resets_at":5000}},"secondary":null}}}}"#
+            )
+        };
+        std::fs::write(&path, [line(11.0), line(22.0)].join("\n") + "\n").expect("write");
+        let got = newest_claude(&path).expect("snapshot");
+        assert_eq!(got.primary.map(|w| w.used_percent), Some(22.0));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn metric_lines_state_target_and_independence() {
+        let e = Echo { matched: 2, total: 2 };
+        assert!(echo_line(&e).contains("target 100%: on target, same source, not independent"));
+        assert!(echo_line(&Echo { matched: 1, total: 2 }).contains("target 100%: below target"));
+        assert!(echo_line(&Echo::default()).contains("target 100%: no data"));
+        let p = Parity { compared: 100, within: 88, loopview_sum: 1005, db_sum: 1000, missing: 0 };
+        let lines = parity_lines(&p);
+        assert!(lines[0].contains("within 1% of Codex tokens_used (88.0%), target 99%: below target, independent"));
+        assert!(lines[1].contains("1.005, target 1.000 within 1%: on target, independent"));
+        assert!(parity_lines(&Parity::default())[0].ends_with("target 99%: no data, independent"));
     }
 
     #[test]
