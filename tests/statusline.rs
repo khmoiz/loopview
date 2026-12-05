@@ -32,6 +32,29 @@ fn statusline(events: &Path, input: &str, wrap: Option<&str>) -> Output {
     child.wait_with_output().unwrap()
 }
 
+/// Longest wait for loopview to exit. Generous for a loaded machine; a test that hits it has a wrapper that never got cut.
+const EXIT_DEADLINE: Duration = Duration::from_secs(30);
+
+/// Like `statusline`, but polls for loopview's exit up to `deadline`. Kills it and fails when it does not exit.
+fn statusline_within(events: &Path, input: &str, wrap: Option<&str>, deadline: Duration) -> Output {
+    let mut cmd = Command::new(BIN);
+    cmd.arg("--statusline").env("LOOPVIEW_EVENTS", events).env_remove("LOOPVIEW_STATUSLINE_CMD");
+    if let Some(w) = wrap {
+        cmd.env("LOOPVIEW_STATUSLINE_CMD", w);
+    }
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let end = Instant::now() + deadline;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= end {
+            let _ = child.kill();
+            panic!("loopview still running after {deadline:?}: the wrapper was not cut at its timeout");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child.wait_with_output().unwrap()
+}
+
 #[test]
 fn prints_status_and_appends_a_cost_free_snapshot() {
     let d = dir("good");
@@ -127,11 +150,10 @@ fn json_claude_windows_carry_provider_tool_and_window_kind() {
 
 #[test]
 fn wrapped_command_past_the_timeout_gives_our_own_line() {
+    // The wrapper's output is discarded only when it times out. A wrapper that waits instead prints "late".
     let d = dir("slow");
     let events = d.join("events.jsonl");
-    let start = Instant::now();
-    let out = statusline(&events, SNAPSHOT, Some("sleep 5; echo late"));
-    assert!(start.elapsed() < Duration::from_secs(4), "waited {:?}", start.elapsed());
+    let out = statusline_within(&events, SNAPSHOT, Some("sleep 5; echo late"), EXIT_DEADLINE);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "ctx 42% · 5h 30% · wk 12%\n");
 }
@@ -139,13 +161,18 @@ fn wrapped_command_past_the_timeout_gives_our_own_line() {
 #[test]
 #[cfg(unix)] // the wrap runs `sh -c`
 fn wrapped_command_that_closes_stdout_and_keeps_running_is_cut_at_the_timeout() {
+    // The wrapper writes its shell pid first. Loopview kills and reaps that shell before it exits, so after
+    // loopview exits the pid must be gone. A wrapper that never kills leaves the shell running (no clock involved).
     let d = dir("closed");
     let events = d.join("events.jsonl");
-    let start = Instant::now();
-    let out = statusline(&events, SNAPSHOT, Some("echo theirs; exec >&-; sleep 5"));
-    assert!(start.elapsed() < Duration::from_secs(4), "waited {:?}", start.elapsed());
+    let pid_file = d.join("wrap.pid");
+    let wrap = format!("echo $$ > {}; echo theirs; exec >&-; sleep 60", pid_file.display());
+    let out = statusline_within(&events, SNAPSHOT, Some(&wrap), EXIT_DEADLINE);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "theirs\n");
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
+    let alive = Command::new("kill").args(["-0", pid.trim()]).stderr(Stdio::null()).status().unwrap().success();
+    assert!(!alive, "the wrapper's shell {} is still running after loopview exited", pid.trim());
 }
 
 #[test]
