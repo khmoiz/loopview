@@ -376,9 +376,10 @@ usage_threshold = ["/usr/local/bin/notify-ops", "--channel", "loop"]
 
 - The event line goes to stdin, as one JSON line. Event data never goes into argv. Any brace in argv is refused.
 - The command runs with no shell, as written.
-- Timeout: 30 s. The direct child is killed at the timeout. Its descendants can survive.
+- Timeout: 30 s per alert. The direct child is killed at the timeout. Its descendants can survive. A command that does not read stdin is killed at the timeout too.
 - Output is discarded. Each run appends one line to the actions log: time, `alert`, event name, result, and run time in ms. No output text.
-- One alert runs at a time. `--watch` prints the event first, then runs its alert and waits for it to end or time out. Later events wait. Worst case: each event waits up to 30 s.
+- One alert runs at a time. `--watch` prints the events first, then runs their alerts. The alerts of one read share one 30 s budget. An alert that starts after the budget is spent does not run: its log line says `skipped`. Later reads wait for the alerts to end or time out.
+- Alerts for events already printed still run after the reader closes stdout (for example `| head -1`). Only events that were not printed get no alert.
 - No `[alerts]` table means no alert runs. An unknown event name or a placeholder makes the config invalid: one `loopview:` line on stderr, and no alert. Events still print.
 
 ## Check the files

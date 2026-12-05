@@ -454,7 +454,7 @@ pub fn run(
         events.extend(waiting_events);
         last_waiting = next_waiting;
         events.extend(disk_poll(&mut disk_low, &mut disk_last, &mut disk, t));
-        // Every line goes out first. Then each alert runs one at a time, each bounded by its timeout.
+        // Every line goes out first. Then the alerts run one at a time, within one shared budget.
         let mut fired = Vec::new();
         let mut closed = false;
 
@@ -468,11 +468,13 @@ pub fn run(
                 fired.push((name.to_string(), e.to_string()));
             }
         }
-        for (name, line) in &fired {
-            if let Some(argv) = alerts.commands.get(name) {
-                let _ = actions::run_alert(name, argv, line, &alerts.log, t);
-            }
-        }
+        let runs: Vec<(&str, &[String], &str)> = fired
+            .iter()
+            .filter_map(|(name, line)| {
+                alerts.commands.get(name).map(|argv| (name.as_str(), argv.as_slice(), line.as_str()))
+            })
+            .collect();
+        actions::run_alerts(&runs, &alerts.log, t, actions::ALERT_BUDGET);
         if closed {
             return Ok(());
         }

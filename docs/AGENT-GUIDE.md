@@ -122,7 +122,7 @@ Fields of `usage_threshold`:
 - Fields: `session` is null. `source` is the watched source, the same value other events use for it (`claude` or `codex`). `from` and `to` are null. `free_bytes` and `threshold_bytes` are set. No path is printed.
 - A watch on `--hermes` only names the source `hermes`. The events schema does not list `hermes` yet, so a schema check fails for that line.
 
-An `[alerts]` table in the actions config can run one command per event name. The command gets the event line on stdin, once per line. Its argv is fixed and has no placeholders. Off unless you write the table. See [Alerts](../README.md#alerts-opt-in).
+An `[alerts]` table in the actions config can run one command per event name. The command gets the event line on stdin: one JSON line, ending in a newline. Its argv is fixed and has no placeholders. Timeout: 30 s per alert. The alerts of one watch read share 30 s in total. Later alerts in that read are skipped and logged as `skipped`. Off unless you write the table. See [Alerts](../README.md#alerts-opt-in).
 
 Agent hooks feed the events file that `--watch` reads. loopview never edits your agent config. See [Agent hooks](../README.md#agent-hooks-opt-in) for the hook names.
 

@@ -191,4 +191,39 @@ mod unix {
         assert!(!out.exists(), "no [alerts] table, yet a command ran");
         assert!(!std::fs::read_to_string(&log).unwrap_or_default().contains("alert"));
     }
+
+    #[test]
+    fn stub_that_never_reads_stdin_is_killed_at_the_timeout() {
+        let dir = scratch("nostdin");
+        let log = dir.join("alerts.log");
+        // A line far larger than the pipe buffer, and a child that never reads it.
+        let line = "x".repeat(1 << 20);
+        let argv = vec!["sleep".to_string(), "10".to_string()];
+        let start = Instant::now();
+        let outcome = actions::run_alert_with("looping", &argv, &line, &log, 1_700_000_000, Duration::from_secs(1));
+        assert_eq!(outcome, Outcome::Killed);
+        assert!(start.elapsed() < Duration::from_secs(5), "the stdin write blocked past the timeout");
+    }
+
+    #[test]
+    fn three_slow_alerts_in_one_read_share_the_budget_and_skip_the_rest() {
+        let dir = scratch("budget");
+        let log = dir.join("alerts.log");
+        let slow = vec!["sleep".to_string(), "5".to_string()];
+        let runs = [
+            ("session_started", slow.as_slice(), "{}"),
+            ("looping", slow.as_slice(), "{}"),
+            ("limit_stopped", slow.as_slice(), "{}"),
+        ];
+        let start = Instant::now();
+        actions::run_alerts(&runs, &log, 1_700_000_000, Duration::from_secs(1));
+        let elapsed = start.elapsed();
+        assert!(elapsed < Duration::from_secs(3), "budget of 1 s took {elapsed:?}");
+        let logged = std::fs::read_to_string(&log).unwrap();
+        let lines: Vec<&str> = logged.lines().collect();
+        assert_eq!(lines.len(), 3, "one log line per alert: {logged}");
+        assert!(lines[0].contains("\talert\tsession_started\ttimeout, killed\t"), "{logged}");
+        assert!(lines[1].contains("\talert\tlooping\tskipped\t0 ms"), "{logged}");
+        assert!(lines[2].contains("\talert\tlimit_stopped\tskipped\t0 ms"), "{logged}");
+    }
 }
