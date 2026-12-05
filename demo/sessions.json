@@ -1,9 +1,9 @@
 {
   "rate_limits": {
-    "claude": {"age_s": 30, "plan_type": null, "rate_limit_reached_type": null,
-      "primary": {"used_percent": 30.0, "window_minutes": 300, "resets_in_seconds": 7200, "history": [[5400, 12.0], [1830, 20.0], [30, 30.0]]},
+    "claude": {"age_s": 30, "closed": {"5h": {"windows": 12, "bad": 0}}, "plan_type": null, "rate_limit_reached_type": null,
+      "primary": {"used_percent": 65.0, "window_minutes": 300, "resets_in_seconds": 7200, "history": [[5400, 12.0], [1830, 20.0], [30, 65.0]]},
       "secondary": {"used_percent": 12.0, "window_minutes": 10080, "resets_in_seconds": 259200, "history": [[3600, 11.0], [30, 12.0]]}},
-    "codex": {"age_s": 600, "plan_type": "plus", "rate_limit_reached_type": null,
+    "codex": {"age_s": 600, "closed": {"5h": {"windows": 12, "bad": 2}}, "plan_type": "plus", "rate_limit_reached_type": null,
       "primary": {"used_percent": 42.0, "window_minutes": 300, "resets_in_seconds": 10800, "history": [[7200, 30.0], [3600, 36.0], [600, 42.0]]},
       "secondary": {"used_percent": 13.0, "window_minutes": 10080, "resets_in_seconds": 345600, "history": [[7200, 11.0], [600, 13.0]]}}
   },

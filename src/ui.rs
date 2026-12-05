@@ -168,7 +168,7 @@ const CARD_MIN_WIDTH: usize = 140;
 /// The Sessions Provider column: 9 wide holds `anthropic`, the longest provider name the Hermes adapter sets.
 const PROVIDER_W: usize = 9;
 
-/// The header's limit segment per source: `· codex 5h 42% resets 15:40 · wk 13% · claude 5h 30% ...`.
+/// The header's limit segment per source: `· codex 5h 42% resets 15:40 · wk 13% · claude 5h 65% ...`.
 /// It tries the long form, then the short one (no reset times), then drops the older snapshot and tries again.
 /// Empty when nothing fits in `room` columns, or when there is no snapshot. A reached limit is in the error colour.
 fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
@@ -1682,21 +1682,49 @@ fn rate_text(burn: Option<f64>) -> String {
 }
 
 /// The Sessions title's rate parts, one per live window: `codex 5h +4.1%/h`. Codex first, then Claude, each 5h then wk.
-fn session_title_rates(app: &App) -> Vec<String> {
+/// Each part is (with the forecast, without it). A forecast shows only when the back-test gate passed.
+fn session_title_rates(app: &App) -> Vec<(String, String)> {
     let now = app.metrics.generated_epoch.unwrap_or(app.now);
     let mut out = Vec::new();
     for key in ["codex", "claude"] {
         let Some(r) = app.metrics.rate_limits.get(key).map(|r| r.at(now)) else { continue };
         for (slot, w) in [("primary", &r.primary), ("secondary", &r.secondary)] {
             let Some(w) = w.as_ref().filter(|w| !w.stale) else { continue };
-            out.push(format!(
+            let plain = format!(
                 "{key} {} {}",
                 crate::ratelimit::label(w.window_minutes, slot),
                 rate_text(crate::ratelimit::burn_rate(w))
-            ));
+            );
+            let full = match forecast_text(app, key, w) {
+                Some(f) => format!("{plain} {f}"),
+                None => plain.clone(),
+            };
+            out.push((full, plain));
         }
     }
     out
+}
+
+/// The forecast part of a window: `out 14:20 7f3a9c21` (the time it runs out, then the 8-char id of the session with
+/// the largest window share of this source), or `end 120% 7f3a9c21` when it does not run out before reset.
+/// None when the gate did not pass or no session has a share.
+fn forecast_text(app: &App, key: &str, w: &crate::ratelimit::Window) -> Option<String> {
+    let f = crate::ratelimit::forecast(w)?;
+    let tool = if key == "claude" { crate::claude::Source::Claude } else { crate::claude::Source::Codex };
+    let top = app
+        .metrics
+        .sessions
+        .iter()
+        .filter(|s| s.source == tool)
+        .filter_map(|s| Some((s.window_share?, s)))
+        // Equal shares: the smaller id wins, so the pick does not depend on the list order.
+        .reduce(|a, b| if b.0 > a.0 || (b.0 == a.0 && b.1.id < a.1.id) { b } else { a })?;
+    let id: String = top.1.id.chars().take(8).collect();
+    let tail = match f.exhausts_at {
+        Some(t) => format!("full {}", crate::data::clock_at(&app.metrics.generated, t)?.get(..5)?),
+        None => format!("ends {:.0}%", f.end_percent),
+    };
+    Some(format!("{tail} top {id}"))
 }
 
 /// One session's requests: time, model, prompt and output tokens, tool names, error flag. Bksp goes back.
@@ -1784,8 +1812,12 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     // The window rates follow the sort label, one part each, in order. A part that does not fit is dropped whole.
     let mut title = format!("Agent sessions (sort: {})", app.session_sort.label());
     let room = (right_margin(area).width as usize).saturating_sub(2);
-    for part in session_title_rates(app) {
-        let next = format!("{title} · {part}");
+    for (full, plain) in session_title_rates(app) {
+        // The forecast is one part of the rate: a title that does not fit drops it whole, and keeps the rate.
+        let mut next = format!("{title} · {full}");
+        if next.chars().count() > room {
+            next = format!("{title} · {plain}");
+        }
         if next.chars().count() > room {
             break;
         }
@@ -3722,7 +3754,7 @@ mod render_tests {
     fn header_shows_codex_then_claude_when_both_fit() {
         let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 200, 24, false);
         let head = rows[0].trim_end();
-        let (codex, claude) = (head.find("codex 5h 42%"), head.find("claude 5h 30%"));
+        let (codex, claude) = (head.find("codex 5h 42%"), head.find("claude 5h 65%"));
         assert!(codex.is_some() && claude.is_some() && codex < claude, "both sources, codex first: {head:?}");
     }
 
@@ -3764,7 +3796,7 @@ mod render_tests {
         let (rows, _) = rows_of(app, Page::Cards, 120, 24, false);
         let head = rows[0].trim_end();
         assert!(head.contains("codex (20m ago) 5h 42%"), "age must follow the codex name: {head:?}");
-        assert!(head.contains("claude 5h 30%"), "claude source must show at 120 columns: {head:?}");
+        assert!(head.contains("claude 5h 65%"), "claude source must show at 120 columns: {head:?}");
     }
 
     /// The Sessions Provider column: a provider shows at 80 and at 120 columns, and a null one reads "no data".
@@ -3802,7 +3834,7 @@ mod render_tests {
     fn header_drops_the_older_source_when_both_do_not_fit() {
         let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 85, 24, false);
         let head = rows[0].trim_end();
-        assert!(head.contains("claude 5h 30%"), "newer source missing: {head:?}");
+        assert!(head.contains("claude 5h 65%"), "newer source missing: {head:?}");
         assert!(!head.contains("codex"), "older source kept: {head:?}");
         assert!(head.chars().count() <= 85, "header wider than 85: {head:?}");
     }
