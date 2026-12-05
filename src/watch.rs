@@ -15,8 +15,15 @@ use crate::procs::{RECENT_SECS, STALLED_SECS};
 use crate::ratelimit::{window_kind, RateLimits, Window};
 
 /// Every event name the schema allows.
-pub const EVENTS: [&str; 6] =
-    ["session_started", "health_changed", "session_gone", "looping", "rate_limit_reached", "usage_threshold"];
+pub const EVENTS: [&str; 7] = [
+    "session_started",
+    "health_changed",
+    "session_gone",
+    "looping",
+    "limit_stopped",
+    "rate_limit_reached",
+    "usage_threshold",
+];
 
 /// Usage percents that fire `usage_threshold`, ascending. shortcut: fixed thresholds, no rules config yet; upgrade to config when #236 lands.
 pub const THRESHOLDS: [u32; 2] = [80, 95];
@@ -26,11 +33,11 @@ pub type Usage = BTreeMap<String, (Option<i64>, Vec<u32>)>;
 
 use crate::ratelimit::RESET_JITTER_S;
 
-/// What a watch remembers per session id: source and health.
-pub type State = BTreeMap<String, (Source, Option<&'static str>)>;
+/// What a watch remembers per session id: source, health and the limit reason (set only while `limit_stopped`).
+pub type State = BTreeMap<String, (Source, Option<&'static str>, Option<&'static str>)>;
 
 pub fn state(sessions: &[Session]) -> State {
-    sessions.iter().map(|s| (s.id.clone(), (s.source, s.health))).collect()
+    sessions.iter().map(|s| (s.id.clone(), (s.source, s.health, s.limit_reason))).collect()
 }
 
 /// What a watch remembers per source: the limit its newest snapshot says was hit (`rate_limit_reached_type`).
@@ -124,17 +131,36 @@ fn source(s: Source) -> &'static str {
 
 fn event(time: i64, name: &str, id: &str, src: Source, from: Option<&str>, to: Option<&str>) -> Value {
     json!({"schema_version": SCHEMA_VERSION, "time": time, "event": name, "session": id, "source": source(src), "from": from, "to": to,
-        "provider": null, "tool": null, "window_kind": null, "threshold": null, "percent": null, "resets_at": null})
+        "provider": null, "tool": null, "window_kind": null, "threshold": null, "percent": null, "resets_at": null, "reason": null})
+}
+
+/// A `limit_stopped` event: the provider and tool of the source (Claude is anthropic, Codex is openai) and the reason.
+fn limit_event(time: i64, id: &str, src: Source, from: Option<&str>, reason: Option<&str>) -> Value {
+    let mut e = event(time, "limit_stopped", id, src, from, Some("limit_stopped"));
+    let (provider, tool) = match src {
+        Source::Codex => ("openai", "codex"),
+        _ => ("anthropic", "claude-code"),
+    };
+    e["provider"] = json!(provider);
+    e["tool"] = json!(tool);
+    e["reason"] = json!(reason);
+    e
 }
 
 /// The events that turn `old` into `new`. A new id is `session_started`. A health change to `gone`, or an id
-/// whose file is gone, is `session_gone`. A health change to `looping` is `looping`. Any other is `health_changed`.
+/// whose file is gone, is `session_gone`. A health change to `looping` is `looping`. A health change to
+/// `limit_stopped` is `limit_stopped` (once per stop: the health must leave it first). Any other is `health_changed`.
 pub fn diff(old: &State, new: &State, time: i64) -> Vec<Value> {
     let mut out = Vec::new();
-    for (id, (src, to)) in new {
+    for (id, (src, to, reason)) in new {
         match old.get(id) {
+            None if *to == Some("limit_stopped") => out.push(limit_event(time, id, *src, None, *reason)),
             None => out.push(event(time, "session_started", id, *src, None, *to)),
-            Some((_, from)) if from != to => {
+            Some((_, from, _)) if from != to => {
+                if *to == Some("limit_stopped") {
+                    out.push(limit_event(time, id, *src, *from, *reason));
+                    continue;
+                }
                 let name = match *to {
                     Some("gone") => "session_gone",
                     Some("looping") => "looping",
@@ -145,7 +171,7 @@ pub fn diff(old: &State, new: &State, time: i64) -> Vec<Value> {
             Some(_) => {}
         }
     }
-    for (id, (src, from)) in old.iter().filter(|(id, _)| !new.contains_key(*id)) {
+    for (id, (src, from, _)) in old.iter().filter(|(id, _)| !new.contains_key(*id)) {
         out.push(event(time, "session_gone", id, *src, *from, None));
     }
     out
@@ -263,7 +289,7 @@ mod tests {
     use super::*;
 
     fn st(items: &[(&str, Option<&'static str>)]) -> State {
-        items.iter().map(|(id, h)| (id.to_string(), (Source::Claude, *h))).collect()
+        items.iter().map(|(id, h)| (id.to_string(), (Source::Claude, *h, None))).collect()
     }
 
     #[test]
@@ -282,6 +308,27 @@ mod tests {
         let new = st(&[("a", Some("looping")), ("b", Some("alive"))]);
         let names: Vec<_> = diff(&old, &new, 5).iter().map(|e| (e["event"].clone(), e["to"].clone())).collect();
         assert_eq!(names, [(json!("looping"), json!("looping")), (json!("health_changed"), json!("alive"))]);
+    }
+
+    /// `limit_stopped` is one event per stop: entry gives one, a repeat poll none, and a resumed session that stops again gives one more.
+    #[test]
+    fn limit_stop_event_once_per_stop() {
+        let st = |h: Option<&'static str>, r: Option<&'static str>| -> State {
+            [("a".to_string(), (Source::Claude, h, r))].into()
+        };
+        let alive = st(Some("alive"), None);
+        let stop = st(Some("limit_stopped"), Some("rate_limit"));
+        let ev = diff(&alive, &stop, 5);
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0]["event"], json!("limit_stopped"));
+        assert_eq!(
+            (ev[0]["provider"].clone(), ev[0]["tool"].clone(), ev[0]["reason"].clone()),
+            (json!("anthropic"), json!("claude-code"), json!("rate_limit"))
+        );
+        assert!(diff(&stop, &stop, 6).is_empty());
+        let resumed = diff(&stop, &alive, 7);
+        assert_eq!(resumed[0]["event"], json!("health_changed"));
+        assert_eq!(diff(&alive, &stop, 8).len(), 1);
     }
 
     /// `set_health` from procs sets `looping`; the watch turns that move into one `looping` event.

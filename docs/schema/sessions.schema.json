@@ -56,6 +56,7 @@
         "cache_write_tokens",
         "output_tokens",
         "health",
+        "limit_reason",
         "top_tools",
         "parent_id",
         "repo",
@@ -174,6 +175,7 @@
           ],
           "enum": [
             "looping",
+            "limit_stopped",
             "waiting",
             "alive",
             "stalled",
@@ -181,7 +183,19 @@
             "no data",
             null
           ],
-          "description": "looping: a record in the last 2 h and the transcript ends with one tool failing 3 times or more in a row; it wins over the rest. waiting: the newest hook line (loopview --hook) at or after the last record is PermissionRequest, or Notification with notification_type permission_prompt, and the process is alive or stalled. A SessionEnd hook line there gives gone. alive, stalled or gone from the live agent processes. no data: no process data. null: no recent record."
+          "description": "looping: a record in the last 2 h and the transcript ends with one tool failing 3 times or more in a row; it wins over the rest. limit_stopped: a record in the last 2 h, the newest limit stop (a Claude 429 API error, or a Codex turn that ended with a usage limit) has no normal turn after it, and no looping. It wins over waiting, alive, stalled, gone and no data. A later turn ends it. waiting: the newest hook line (loopview --hook) at or after the last record is PermissionRequest, or Notification with notification_type permission_prompt, and the process is alive or stalled. A SessionEnd hook line there gives gone. alive, stalled or gone from the live agent processes. no data: no process data. null: no recent record."
+        },
+        "limit_reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "usage_limit",
+            "rate_limit",
+            null
+          ],
+          "description": "Set only while health is limit_stopped. usage_limit: Codex turn ended with UsageLimitExceeded. rate_limit: Claude API error 429. null otherwise. Never the error text."
         },
         "top_tools": {
           "type": "array",

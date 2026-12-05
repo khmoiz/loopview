@@ -51,7 +51,7 @@ $ loopview --json --claude-code tests/fixtures/claude_code | python3 -c 'import 
 ['rate_limits', 'schema_version', 'sessions'] 1 4
 ```
 
-Each session object has these keys: `id`, `source`, `model`, `provider`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `input_tokens`, `cache_read_tokens`, `cache_write_tokens`, `output_tokens`, `health`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time`, `window_share` and `requests`. Unknown values are `null`, never missing. `window_share` is the session's share (0 to 1) of its tool's tokens in the primary window. The tokens are the prompt plus output of each request with time in `(resets_at - window length, resets_at]`. The session's sum divided by the sum of all sessions of that tool gives the share. The shares of one tool sum to 1. `null` when the window or the total is missing, and for Hermes. `null` means no data. The four token fields are the session's totals: `input_tokens` is fresh input, `cache_read_tokens` and `cache_write_tokens` are the cache kinds, and `output_tokens` is output. `null` means the source does not report that kind (Codex never reports `cache_write_tokens`). `null` is not 0. The output holds counts and tool names only. It never holds prompt or output text.
+Each session object has these keys: `id`, `source`, `model`, `provider`, `cwd`, `started`, `last_record`, `turns`, `tool_calls`, `errors`, `peak_prompt_tokens`, `input_tokens`, `cache_read_tokens`, `cache_write_tokens`, `output_tokens`, `health`, `limit_reason`, `top_tools`, `parent_id`, `repo`, `branch`, `card`, `context_percent`, `context_time`, `window_share` and `requests`. Unknown values are `null`, never missing. `window_share` is the session's share (0 to 1) of its tool's tokens in the primary window. The tokens are the prompt plus output of each request with time in `(resets_at - window length, resets_at]`. The session's sum divided by the sum of all sessions of that tool gives the share. The shares of one tool sum to 1. `null` when the window or the total is missing, and for Hermes. `null` means no data. The four token fields are the session's totals: `input_tokens` is fresh input, `cache_read_tokens` and `cache_write_tokens` are the cache kinds, and `output_tokens` is output. `null` means the source does not report that kind (Codex never reports `cache_write_tokens`). `null` is not 0. The output holds counts and tool names only. It never holds prompt or output text.
 
 Hermes sessions (`--hermes`) have `source` `hermes`. Each subagent keeps its own row and tokens. Its parent does not add them, and `parent_id` names the parent. Count each row once when you total tokens per `provider`.
 
@@ -59,7 +59,7 @@ Hermes sessions (`--hermes`) have `source` `hermes`. Each subagent keeps its own
 
 Limits: Hermes is read with the `sqlite3` command, read-only, so `sqlite3` must be on PATH. `--hermes` works with `--json`, `--plain`, `--watch --json`, `--mcp` and the TUI. A db locked by a Hermes write waits up to 2 s, then `--watch` keeps the last good Hermes read and prints one `loopview:` line. A db path that is not valid UTF-8 is refused with one line.
 
-`health` is one of `looping`, `waiting`, `alive`, `stalled`, `gone`, `no data`, or `null`. `looping` wins over the other states.
+`health` is one of `looping`, `limit_stopped`, `waiting`, `alive`, `stalled`, `gone`, `no data`, or `null`. `looping` wins over the other states. `limit_stopped` comes next: the agent stopped at a usage limit and no normal turn came after it. Its `limit_reason` is `usage_limit` (Codex) or `rate_limit` (Claude 429), else `null`. A later turn means the session resumed, so the normal rules apply again. The reason kind is the only text read: no error text is kept.
 
 Each window in `rate_limits` (`primary` and `secondary`) has three fields that say which window it is:
 
@@ -90,7 +90,7 @@ $ loopview --json --claude-code tests/fixtures/claude_code --session d0000001 | 
 
 `--watch` keeps the process open. It reads a baseline first, then prints one line for each change. It prints no line at start.
 
-Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping`, `rate_limit_reached` and `usage_threshold`. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
+Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping`, `limit_stopped`, `rate_limit_reached` and `usage_threshold`. `limit_stopped` fires once when health enters `limit_stopped`: `reason` (`usage_limit` or `rate_limit`), `provider` and `tool` are set. It fires again only after the session resumed and stopped again. Other events have `reason` null. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
 
 `usage_threshold` fires when a rate-limit window's used percent crosses 80 or 95 upward. It fires once per threshold per window. It fires again only after the window resets: its reset time moves by more than 60 seconds. A drop below the threshold in the same window does not re-arm it. A stale window never fires. Two thresholds crossed in one step give two lines, lower first.
 

@@ -122,7 +122,7 @@ fn watch_events_match_the_events_schema() {
     let names: BTreeSet<String> =
         schema["properties"]["event"]["enum"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().into()).collect();
     assert_eq!(names, EVENTS.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>());
-    let new: State = [("x".to_string(), (loopview::claude::Source::Codex, Some("alive")))].into();
+    let new: State = [("x".to_string(), (loopview::claude::Source::Codex, Some("alive"), None))].into();
     let e = &diff(&State::new(), &new, 1)[0];
     assert_eq!(fields_drift("event", &keys(e), &keys(&schema["properties"])), Vec::<String>::new());
     assert_eq!(schema_required(&text), keys(e), "every event field is required");

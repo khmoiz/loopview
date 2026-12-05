@@ -1,4 +1,5 @@
 code/watch event=health_changed
+code/watch event=limit_stopped
 code/watch event=looping
 code/watch event=rate_limit_reached
 code/watch event=session_gone
@@ -70,6 +71,7 @@ json sessions[].health
 json sessions[].id
 json sessions[].input_tokens
 json sessions[].last_record
+json sessions[].limit_reason
 json sessions[].model
 json sessions[].output_tokens
 json sessions[].parent_id
@@ -106,6 +108,7 @@ mcp/get_session sessions[].health
 mcp/get_session sessions[].id
 mcp/get_session sessions[].input_tokens
 mcp/get_session sessions[].last_record
+mcp/get_session sessions[].limit_reason
 mcp/get_session sessions[].model
 mcp/get_session sessions[].output_tokens
 mcp/get_session sessions[].parent_id
@@ -176,6 +179,7 @@ mcp/list_sessions sessions[].health
 mcp/list_sessions sessions[].id
 mcp/list_sessions sessions[].input_tokens
 mcp/list_sessions sessions[].last_record
+mcp/list_sessions sessions[].limit_reason
 mcp/list_sessions sessions[].model
 mcp/list_sessions sessions[].output_tokens
 mcp/list_sessions sessions[].parent_id
@@ -208,6 +212,7 @@ mcp/recent_errors sessions[].health
 mcp/recent_errors sessions[].id
 mcp/recent_errors sessions[].input_tokens
 mcp/recent_errors sessions[].last_record
+mcp/recent_errors sessions[].limit_reason
 mcp/recent_errors sessions[].model
 mcp/recent_errors sessions[].output_tokens
 mcp/recent_errors sessions[].parent_id
@@ -227,6 +232,7 @@ mcp/recent_errors total
 mcp/recent_errors window_s
 schema/events event
 schema/events event=health_changed
+schema/events event=limit_stopped
 schema/events event=looping
 schema/events event=rate_limit_reached
 schema/events event=session_gone
@@ -235,6 +241,10 @@ schema/events event=usage_threshold
 schema/events from
 schema/events percent
 schema/events provider
+schema/events reason
+schema/events reason=null
+schema/events reason=rate_limit
+schema/events reason=usage_limit
 schema/events resets_at
 schema/events schema_version
 schema/events session
@@ -325,6 +335,7 @@ schema/sessions sessions[].errors
 schema/sessions sessions[].health
 schema/sessions sessions[].health=alive
 schema/sessions sessions[].health=gone
+schema/sessions sessions[].health=limit_stopped
 schema/sessions sessions[].health=looping
 schema/sessions sessions[].health=no data
 schema/sessions sessions[].health=null
@@ -333,6 +344,10 @@ schema/sessions sessions[].health=waiting
 schema/sessions sessions[].id
 schema/sessions sessions[].input_tokens
 schema/sessions sessions[].last_record
+schema/sessions sessions[].limit_reason
+schema/sessions sessions[].limit_reason=null
+schema/sessions sessions[].limit_reason=rate_limit
+schema/sessions sessions[].limit_reason=usage_limit
 schema/sessions sessions[].model
 schema/sessions sessions[].output_tokens
 schema/sessions sessions[].parent_id
@@ -361,6 +376,7 @@ watch event
 watch from
 watch percent
 watch provider
+watch reason
 watch resets_at
 watch schema_version
 watch session
