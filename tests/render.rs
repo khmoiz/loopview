@@ -2378,3 +2378,28 @@ fn no_number_is_cut_on_any_page_at_any_width() {
     assert!(shown > 100, "the demo shows only {shown} numbers");
     assert!(bad.is_empty(), "{} cases:\n{}", bad.len(), bad.join("\n"));
 }
+
+/// Health keeps the Value column whenever it keeps the Threshold column: the value is what the row is about.
+#[test]
+fn health_keeps_value_column_with_threshold_at_any_width() {
+    let app = demo_app(Page::Health, false);
+    for w in 30..=120 {
+        let rows = page(&app, w, 40);
+        if let Some(head) = rows.iter().find(|r| r.contains("Threshold") && r.contains("State")) {
+            assert!(head.contains("Value"), "{w} columns: {head}\n{}", rows.join("\n"));
+        }
+    }
+}
+
+/// Resumes: at 40 columns the writer models stay apart, so a reader can tell the two rows.
+#[test]
+fn resumes_writer_models_stay_distinct_at_40_columns() {
+    let app = demo_app(Page::Resumes, false);
+    let names: Vec<String> = page(&app, 40, 40)
+        .into_iter()
+        .filter(|r| r.contains('%'))
+        .map(|r| r.trim().split(|c: char| c.is_ascii_digit()).next().unwrap_or("").trim().to_string())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert_ne!(names[0], names[1], "{names:?}");
+}

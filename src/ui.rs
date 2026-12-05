@@ -449,15 +449,35 @@ pub fn fit_columns(cols: &[Col], width: usize, gap: usize) -> Vec<usize> {
     w
 }
 
+/// The least width that keeps `vals` apart: the shortest prefix that tells every value from the others, plus one column
+/// for the `…`. A set with two equal values needs the whole text.
+fn distinct_min(vals: &[&str]) -> usize {
+    let longest = vals.iter().map(|s| s.chars().count()).max().unwrap_or(0);
+    for k in 1..=longest {
+        let mut heads: Vec<String> = vals.iter().map(|s| s.chars().take(k).collect()).collect();
+        heads.sort();
+        heads.dedup();
+        if heads.len() == vals.len() {
+            return k + 1;
+        }
+    }
+    longest
+}
+
 /// A table of text cells whose columns fit `area` with `fit_columns`: `kinds` gives each column's kind. Text cells are
-/// cut at whole words, Number cells are shown whole, and a dropped column is not drawn.
+/// cut at whole words, Number cells are shown whole, and a dropped column is not drawn. A Text column is never cut
+/// so short that two of its values look the same.
 fn table_fit(f: &mut Frame, area: Rect, head: &[&str], data: Vec<Vec<String>>, kinds: &[Kind], t: &Theme) {
     let cols: Vec<Col> = (0..head.len())
-        .map(|i| Col {
-            kind: kinds[i],
-            natural: data.iter().map(|r| r[i].chars().count()).chain([head[i].chars().count()]).max().unwrap_or(0),
-            min: if kinds[i] == Kind::Text { 6 } else { 0 },
-            drop: None,
+        .map(|i| {
+            let vals: Vec<&str> = data.iter().map(|r| r[i].as_str()).collect();
+            let natural = vals.iter().map(|s| s.chars().count()).chain([head[i].chars().count()]).max().unwrap_or(0);
+            Col {
+                kind: kinds[i],
+                natural,
+                min: if kinds[i] == Kind::Text { distinct_min(&vals).max(6) } else { 0 },
+                drop: None,
+            }
         })
         .collect();
     let w = fit_columns(&cols, area.width as usize, 1);
