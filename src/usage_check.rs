@@ -280,76 +280,231 @@ pub fn closed_windows(mut snaps: Vec<Snap>, now: i64) -> Vec<Closed> {
     out
 }
 
-/// Local tokens of the requests (time, tokens) whose time is in `first..=last`.
-fn tokens_between(reqs: &[(i64, u64)], first: i64, last: i64) -> u64 {
+/// Token kinds of one request or window, in fit order: fresh input, cache read, cache write, output. A kind the source
+/// does not give is 0 (Codex has no cache write, so its cache write is always 0 and its weight is dropped).
+pub type Kinds = [u64; 4];
+
+/// Names of the kinds in `Kinds` order, for the weight line.
+const KIND_NAMES: [&str; 4] = ["fresh input", "cache read", "cache write", "output"];
+
+/// The weighted fit needs this many closed windows per weight (3 per active kind: 12 for 4 kinds).
+const WINDOWS_PER_KIND: usize = 3;
+
+/// One closed window: its token kinds summed over its requests, and its percent change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Point {
+    pub kinds: [f64; 4],
+    pub change: f64,
+}
+
+impl Point {
+    fn total(&self) -> f64 {
+        self.kinds.iter().sum()
+    }
+}
+
+/// Token kinds of the requests (time, kinds) whose time is in `first..=last`.
+fn kinds_between(reqs: &[(i64, Kinds)], first: i64, last: i64) -> [f64; 4] {
     // The start is exclusive: a Codex snapshot at the first request's time already includes that request.
-    reqs.iter().filter(|(t, _)| *t > first && *t <= last).map(|(_, n)| n).sum()
+    let mut out = [0.0; 4];
+    for (_, k) in reqs.iter().filter(|(t, _)| *t > first && *t <= last) {
+        for (o, v) in out.iter_mut().zip(k) {
+            *o += *v as f64;
+        }
+    }
+    out
 }
 
-/// Least squares through the origin: `points` are (tokens, percent change). Returns k and R^2 (None when no tokens).
-pub fn fit(points: &[(f64, f64)]) -> (f64, Option<f64>) {
-    let tp: f64 = points.iter().map(|(t, p)| t * p).sum();
-    let pp: f64 = points.iter().map(|(_, p)| p * p).sum();
-    let tt: f64 = points.iter().map(|(t, _)| t * t).sum();
-    let k = if pp > 0.0 { tp / pp } else { 0.0 };
-    let residual: f64 = points.iter().map(|(t, p)| (t - k * p).powi(2)).sum();
-    (k, (tt > 0.0).then(|| 1.0 - residual / tt))
+/// Gaussian elimination with partial pivoting. None when a pivot is below 1e-12 of the largest entry of `a`
+/// (singular or near singular).
+pub fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    let scale = a.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
+    if scale == 0.0 {
+        return None;
+    }
+    for c in 0..n {
+        let p = (c..n).max_by(|&x, &y| a[x][c].abs().total_cmp(&a[y][c].abs()))?;
+        if a[p][c].abs() <= 1e-12 * scale {
+            return None;
+        }
+        a.swap(c, p);
+        b.swap(c, p);
+        let row_c = a[c].clone();
+        for r in c + 1..n {
+            let f = a[r][c] / row_c[c];
+            for (x, y) in a[r][c..].iter_mut().zip(&row_c[c..]) {
+                *x -= f * y;
+            }
+            b[r] -= f * b[c];
+        }
+    }
+    let mut x = vec![0.0; n];
+    for r in (0..n).rev() {
+        let s: f64 = (r + 1..n).map(|j| a[r][j] * x[j]).sum();
+        x[r] = (b[r] - s) / a[r][r];
+    }
+    Some(x)
 }
 
-/// Share of the percent change that the tokens explain under `k`. Each window counts at most its own change.
-pub fn coverage(points: &[(f64, f64)], k: f64) -> Option<f64> {
-    let whole: f64 = points.iter().map(|(_, p)| p).sum();
-    (whole > 0.0 && k > 0.0).then(|| points.iter().map(|(t, p)| (t / k).min(*p)).sum::<f64>() / whole)
+/// Least squares through the origin of the percent changes on the kinds `active`: one weight per kind, in percent per
+/// token. Err when the matrix is singular. A negative weight is not an error here; the caller reports it.
+pub fn weights(points: &[Point], active: &[usize]) -> Result<Vec<f64>, &'static str> {
+    let n = active.len();
+    let (mut a, mut b) = (vec![vec![0.0; n]; n], vec![0.0; n]);
+    for p in points {
+        for (i, &ki) in active.iter().enumerate() {
+            b[i] += p.kinds[ki] * p.change;
+            for (j, &kj) in active.iter().enumerate() {
+                a[i][j] += p.kinds[ki] * p.kinds[kj];
+            }
+        }
+    }
+    solve(a, b).ok_or("kinds move together, the fit is singular")
 }
 
-/// One coverage line for a provider and window kind. Fewer than `MIN_WINDOWS` windows: no number.
-pub fn coverage_line(label: &str, points: &[(f64, f64)]) -> String {
+/// The weighted model: the kinds that have data, their weights, the percent each window gets from them, and whether a
+/// weight is negative (then the plain sum is used for coverage, and the weighted R^2 still prints).
+#[derive(Debug)]
+struct Weighted {
+    active: Vec<usize>,
+    w: Vec<f64>,
+    pred: Vec<f64>,
+    negative: bool,
+}
+
+fn weighted(points: &[Point]) -> Result<Weighted, String> {
+    let active: Vec<usize> = (0..4).filter(|&j| points.iter().any(|p| p.kinds[j] > 0.0)).collect();
+    if active.is_empty() {
+        return Err("no token kinds".to_string());
+    }
+    let need = WINDOWS_PER_KIND * active.len();
+    if points.len() < need {
+        return Err(format!("{} windows, weights need {need}", points.len()));
+    }
+    let w = weights(points, &active)?;
+    let pred = points.iter().map(|p| active.iter().zip(&w).map(|(&j, w)| p.kinds[j] * w).sum()).collect();
+    let negative = w.iter().any(|&v| v < 0.0);
+    Ok(Weighted { active, w, pred, negative })
+}
+
+fn changes(points: &[Point]) -> Vec<f64> {
+    points.iter().map(|p| p.change).collect()
+}
+
+/// The percent each window gets from the plain sum: its tokens over `k` (0 when `k` is 0).
+fn plain_pred(points: &[Point], k: f64) -> Vec<f64> {
+    points.iter().map(|p| if k > 0.0 { p.total() / k } else { 0.0 }).collect()
+}
+
+/// R^2 of a percent prediction: 1 minus the residual sum of squares over the sum of squared changes. None without change.
+/// Both models are least squares through the origin, so the zero prediction is a candidate and R^2 is never below 0.
+fn r2(pred: &[f64], y: &[f64]) -> Option<f64> {
+    let syy: f64 = y.iter().map(|v| v * v).sum();
+    (syy > 0.0).then(|| 1.0 - pred.iter().zip(y).map(|(p, v)| (v - p).powi(2)).sum::<f64>() / syy)
+}
+
+/// Plain sum: percent on the window totals, least squares through the origin: `p_hat = c * t` with
+/// `c = sum(t*p) / sum(t*t)`. Returns `k = 1 / c` (tokens per percent) and the R^2 of `p_hat`, on the percent scale.
+pub fn fit(points: &[Point]) -> (f64, Option<f64>) {
+    let tp: f64 = points.iter().map(|p| p.total() * p.change).sum();
+    let tt: f64 = points.iter().map(|p| p.total() * p.total()).sum();
+    let c = if tt > 0.0 { tp / tt } else { 0.0 };
+    let k = if c > 0.0 { 1.0 / c } else { 0.0 };
+    (k, r2(&plain_pred(points, k), &changes(points)))
+}
+
+/// Share of the percent change that the predicted percents explain. Each window counts at most its own change.
+pub fn coverage(pred: &[f64], y: &[f64]) -> Option<f64> {
+    let whole: f64 = y.iter().sum();
+    let explained: f64 = pred.iter().zip(y).map(|(p, v)| p.min(*v)).sum();
+    (whole > 0.0).then(|| explained / whole)
+}
+
+fn fmt_r2(r: Option<f64>) -> String {
+    r.map_or_else(|| "no data".to_string(), |r| format!("{r:.3}"))
+}
+
+/// One coverage line for a provider and window kind. Fewer than `MIN_WINDOWS` windows: no number. The plain sum and the
+/// weighted model are both fitted; the one with the higher R^2 is used, and the R^2 floor applies to it.
+pub fn coverage_line(label: &str, points: &[Point]) -> String {
     let independent = "independent: the provider's own percent";
     if points.len() < MIN_WINDOWS {
         return format!("{label}: not enough windows, {independent}");
     }
-    let (k, r2) = fit(points);
+    let y = changes(points);
+    let (k, r2_plain) = fit(points);
+    let plain = plain_pred(points, k);
+    let weighted = weighted(points);
+    let r2_weighted = weighted.as_ref().ok().and_then(|w| r2(&w.pred, &y));
+    // A negative weight keeps the weighted R^2 on the line, but the plain sum is the model used for coverage.
+    let usable = weighted.as_ref().is_ok_and(|w| !w.negative);
+    let use_weighted = usable
+        && match (r2_weighted, r2_plain) {
+            (Some(w), Some(p)) => w > p,
+            (Some(_), None) => true,
+            _ => false,
+        };
+    let (model, pred, r2_used) = match (&weighted, use_weighted) {
+        (Ok(w), true) => {
+            let parts: Vec<String> =
+                w.active.iter().zip(&w.w).map(|(&j, v)| format!("{} {:.3}", KIND_NAMES[j], v * 1e6)).collect();
+            (format!("weighted, percent per million tokens: {}", parts.join(", ")), w.pred.clone(), r2_weighted)
+        }
+        _ => (format!("plain sum, k = {k:.1} tokens per percent"), plain, r2_plain),
+    };
+    let note = match &weighted {
+        Err(why) => format!(" (weighted not used: {why})"),
+        Ok(w) if w.negative => " (weighted not used: a weight is negative)".to_string(),
+        Ok(_) if !use_weighted => " (weighted R^2 not higher)".to_string(),
+        Ok(_) => String::new(),
+    };
+    let rp = fmt_r2(r2_plain);
+    let rw = match &weighted {
+        Ok(_) => fmt_r2(r2_weighted),
+        Err(_) => "not fitted".to_string(),
+    };
     // Weak fit (or no tokens to fit): the share is not a measurement, so no coverage number and no verdict.
-    if r2.is_none_or(|r| r < MIN_R2) {
-        let shown = r2.map_or("no data".to_string(), |r| format!("{r:.3}"));
-        return format!("{label}: fit too weak to judge (R^2 {shown}, {} windows), {independent}", points.len());
-    }
-    let r2 = r2.map_or("no data".to_string(), |r| format!("{r:.3}"));
-    let Some(cov) = coverage(points, k) else {
+    if r2_used.is_none_or(|r| r < MIN_R2) {
         return format!(
-            "{label}: k = {k:.1} tokens per percent, R^2 = {r2}, windows = {}, coverage = no data, {independent}",
+            "{label}: fit too weak to judge (R^2 plain {rp}, R^2 weighted {rw}, {} windows){note}, {independent}",
             points.len()
         );
-    };
-    let verdict = if cov >= TARGET {
-        "on target".to_string()
-    } else {
-        "below target, likely gap: another machine, the web app or an unknown tool".to_string()
+    }
+    let cov_text = match coverage(&pred, &y).filter(|_| use_weighted || k > 0.0) {
+        None => "coverage = no data".to_string(),
+        Some(cov) => {
+            let verdict = if cov >= TARGET {
+                "on target".to_string()
+            } else {
+                "below target, likely gap: another machine, the web app or an unknown tool".to_string()
+            };
+            format!("coverage = {:.1}% (target 95%: {verdict})", cov * 100.0)
+        }
     };
     format!(
-        "{label}: k = {k:.1} tokens per percent, R^2 = {r2}, windows = {}, coverage = {:.1}% (target 95%: {verdict}), {independent}",
-        points.len(),
-        cov * 100.0
+        "{label}: model = {model}{note}, R^2 plain = {rp}, R^2 weighted = {rw}, windows = {}, {cov_text}, {independent}",
+        points.len()
     )
 }
 
 /// The coverage lines of one source: always the two window kinds, so a source with no history still shows its lines.
-/// `reqs` are the (time, tokens) of the requests of that source's tool.
+/// `reqs` are the (time, kinds) of the requests of that source's tool.
 pub fn coverage_lines(
     provider: &str,
     tool: &str,
     snaps: &BTreeMap<&str, Vec<Snap>>,
-    reqs: &[(i64, u64)],
+    reqs: &[(i64, Kinds)],
     now: i64,
 ) -> Vec<String> {
     ["5h", "weekly"]
         .into_iter()
         .map(|kind| {
             let closed = closed_windows(snaps.get(kind).cloned().unwrap_or_default(), now);
-            let points: Vec<(f64, f64)> = closed
+            let points: Vec<Point> = closed
                 .iter()
-                .filter(|c| c.change > 0.0)
-                .map(|c| (tokens_between(reqs, c.first, c.last) as f64, c.change))
+                .map(|c| Point { kinds: kinds_between(reqs, c.first, c.last), change: c.change })
+                .filter(|p| p.change > 0.0)
                 .collect();
             coverage_line(&format!("{tool} {kind} ({provider})"), &points)
         })
@@ -367,10 +522,9 @@ fn add_snaps(out: &mut BTreeMap<&str, Vec<Snap>>, history: &[RateLimits]) {
     }
 }
 
-/// Per request of the sessions of one agent tool: (time, prompt plus output). The prompt holds all input kinds,
-/// so the sum is the four kinds. Requests with no time are skipped.
-/// shortcut: plain token sum, no per-kind weights (cache reads cost less), upgrade with #262 when R^2 is low.
-fn requests(sessions: &[&Session], tool: &str) -> Vec<(i64, u64)> {
+/// Token kinds of the requests of the sessions of one agent tool, per request: (time, kinds). A kind the source does not
+/// give counts as 0; the fresh input falls back to the prompt less the cache kinds. Requests with no time are skipped.
+fn requests(sessions: &[&Session], tool: &str) -> Vec<(i64, Kinds)> {
     sessions
         .iter()
         .filter(|s| match s.source {
@@ -379,7 +533,11 @@ fn requests(sessions: &[&Session], tool: &str) -> Vec<(i64, u64)> {
             Source::Hermes => false,
         })
         .flat_map(|s| s.requests.iter())
-        .filter_map(|r| Some((r.time?, r.prompt + r.output)))
+        .filter_map(|r| {
+            let (cr, cw) = (r.cache_read_tokens.unwrap_or(0), r.cache_write_tokens.unwrap_or(0));
+            let fresh = r.input_tokens.unwrap_or(r.prompt.saturating_sub(cr + cw));
+            Some((r.time?, [fresh, cr, cw, r.output]))
+        })
         .collect()
 }
 
@@ -650,48 +808,90 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// A closed window with these kinds (fresh input, cache read, cache write, output) and this percent change.
+    fn pt(kinds: [f64; 4], change: f64) -> Point {
+        Point { kinds, change }
+    }
+
     /// Synthetic: each window's tokens are exactly k * percent. Coverage is 100%, R^2 is 1.
     #[test]
     fn coverage_full_when_tokens_match_the_percent() {
-        let points = [(10_000.0, 10.0), (20_000.0, 20.0), (5_000.0, 5.0)];
+        let points = [
+            pt([10_000.0, 0.0, 0.0, 0.0], 10.0),
+            pt([20_000.0, 0.0, 0.0, 0.0], 20.0),
+            pt([5_000.0, 0.0, 0.0, 0.0], 5.0),
+        ];
         let (k, r2) = fit(&points);
         assert!((k - 1_000.0).abs() < 1e-9);
         assert!((r2.expect("r2") - 1.0).abs() < 1e-9);
-        assert!((coverage(&points, k).expect("coverage") - 1.0).abs() < 1e-9);
-        assert!(coverage_line("codex 5h (openai)", &points).contains("coverage = 100.0% (target 95%: on target)"));
+        let line = coverage_line("codex 5h (openai)", &points);
+        assert!(line.contains("model = plain sum, k = 1000.0 tokens per percent"), "{line}");
+        assert!(line.contains("coverage = 100.0% (target 95%: on target)"), "{line}");
     }
 
-    /// Synthetic: two of four equal windows have all their tokens, two have none. Fit k = 500, R^2 0.5 (below the floor):
-    /// the share is not printed.
+    /// Synthetic: two of four equal windows have all their tokens, two have none. Under the ruling both models predict
+    /// percent through the origin. Plain: c = sum(t*p) / sum(t*t) = (2 * 10000 * 10) / (2 * 10000^2) = 0.001, so
+    /// p_hat = 10, 10, 0, 0. SSE = 200, sum(p^2) = 400, R^2 = 1 - 200/400 = 0.5 (below the floor): no share is printed.
+    /// One active kind makes the weighted model the same fit, so it does not beat the plain sum.
     #[test]
     fn coverage_half_with_weak_fit_prints_no_share() {
-        let points = [(10_000.0, 10.0), (10_000.0, 10.0), (0.0, 10.0), (0.0, 10.0)];
+        let points = [
+            pt([10_000.0, 0.0, 0.0, 0.0], 10.0),
+            pt([10_000.0, 0.0, 0.0, 0.0], 10.0),
+            pt([0.0; 4], 10.0),
+            pt([0.0; 4], 10.0),
+        ];
         let (k, r2) = fit(&points);
-        assert!((k - 500.0).abs() < 1e-9);
+        assert!((k - 1_000.0).abs() < 1e-9);
         assert!((r2.expect("r2") - 0.5).abs() < 1e-9);
-        assert!((coverage(&points, k).expect("coverage") - 0.5).abs() < 1e-9);
         let line = coverage_line("codex 5h (openai)", &points);
-        assert!(line.starts_with("codex 5h (openai): fit too weak to judge (R^2 0.500, 4 windows)"), "{line}");
+        assert!(
+            line.starts_with(
+                "codex 5h (openai): fit too weak to judge (R^2 plain 0.500, R^2 weighted 0.500, 4 windows) (weighted R^2 not higher)"
+            ),
+            "{line}"
+        );
         assert!(!line.contains("coverage =") && !line.contains("target 95%") && !line.contains("likely gap"), "{line}");
     }
 
-    /// Synthetic: good fit (R^2 0.96) and 91.7% coverage: below target, the gap is named.
+    /// Scale: the R^2 is taken on the percent, the scale the fit predicts. Hand-checked: t = (1, 10), p = (10, 1).
+    /// c = (1*10 + 10*1) / (1 + 100) = 20/101 = 0.19802. p_hat = (0.19802, 1.98020). SSE = 9.80198^2 + 0.98020^2 =
+    /// 96.0788 + 0.9608 = 97.0396. R^2 = 1 - 97.0396 / 101 = 0.03921. The old formula (tokens on percent) gives -23.5.
+    #[test]
+    fn r2_is_on_the_percent_scale_and_never_negative() {
+        let points = [pt([1.0, 0.0, 0.0, 0.0], 10.0), pt([10.0, 0.0, 0.0, 0.0], 1.0)];
+        let (_, r2) = fit(&points);
+        let r2 = r2.expect("r2");
+        assert!((r2 - 0.03921).abs() < 1e-4, "{r2}");
+        assert!(r2 >= 0.0);
+    }
+
+    /// Synthetic: good fit (R^2 0.964) and 89.3% coverage: below target, the gap is named.
+    /// Plain: c = (3 * 10000 * 10 + 15000 * 10) / (3 * 10000^2 + 15000^2) = 450000 / 5.25e8 = 0.000857, so
+    /// p_hat = 8.57, 8.57, 8.57, 12.86. SSE = 14.29, R^2 = 1 - 14.29 / 400 = 0.964. Coverage = (3 * 8.57 + 10) / 40 = 89.3%.
     #[test]
     fn coverage_good_fit_below_target_names_the_gap() {
-        let points = [(10_000.0, 10.0), (10_000.0, 10.0), (10_000.0, 10.0), (15_000.0, 10.0)];
+        let points = [
+            pt([10_000.0, 0.0, 0.0, 0.0], 10.0),
+            pt([10_000.0, 0.0, 0.0, 0.0], 10.0),
+            pt([10_000.0, 0.0, 0.0, 0.0], 10.0),
+            pt([15_000.0, 0.0, 0.0, 0.0], 10.0),
+        ];
         let (_, r2) = fit(&points);
         assert!(r2.expect("r2") >= MIN_R2);
         let line = coverage_line("codex 5h (openai)", &points);
-        assert!(line.contains("coverage = 91.7% (target 95%: below target, likely gap:"), "{line}");
+        assert!(line.contains("coverage = 89.3% (target 95%: below target, likely gap:"), "{line}");
     }
 
     /// Synthetic: two closed windows. Fewer than 3: no fit and no number.
     #[test]
     fn coverage_too_few_windows_prints_no_number() {
-        let line = coverage_line("codex 5h (openai)", &[(1_000.0, 10.0), (2_000.0, 20.0)]);
+        let line = coverage_line(
+            "codex 5h (openai)",
+            &[pt([1_000.0, 0.0, 0.0, 0.0], 10.0), pt([2_000.0, 0.0, 0.0, 0.0], 20.0)],
+        );
         assert!(line.starts_with("codex 5h (openai): not enough windows"), "{line}");
-        assert!(!line.contains("k ="));
-        assert!(!line.contains("coverage") && !line.contains("R^2"));
+        assert!(!line.contains("k =") && !line.contains("coverage") && !line.contains("R^2"));
     }
 
     /// No history for a source (Claude with no events file): both lines say not enough windows.
@@ -707,8 +907,85 @@ mod tests {
         );
     }
 
-    /// Reset-jitter rule: reset times within 60 s are one window; a reset 200 s later is another. A window that resets
-    /// in the future is not closed.
+    /// Synthetic windows whose percent is exactly 1e-5 per fresh token, 1e-6 per cache read token and 2e-5 per output
+    /// token. Windows with heavy cache reads and light output (and the reverse) make the plain sum misfit; the weights
+    /// recover the rates exactly.
+    fn cheap_cache_windows() -> Vec<Point> {
+        let fresh = [90e3, 5e3, 70e3, 10e3, 80e3, 20e3, 60e3, 3e3, 50e3, 30e3, 40e3, 25e3];
+        let cache = [100e3, 3e6, 200e3, 2.5e6, 100e3, 2e6, 300e3, 3.5e6, 200e3, 1.5e6, 1e6, 2.8e6];
+        let out = [100e3, 100e3, 160e3, 40e3, 120e3, 60e3, 180e3, 20e3, 80e3, 140e3, 60e3, 30e3];
+        (0..12)
+            .map(|i| pt([fresh[i], cache[i], 0.0, out[i]], fresh[i] * 1e-5 + cache[i] * 1e-6 + out[i] * 2e-5))
+            .collect()
+    }
+
+    /// Cache reads are cheap: the weighted fit passes the R^2 floor and the plain sum does not.
+    #[test]
+    fn cheap_cache_reads_pass_the_floor_only_with_weights() {
+        let points = cheap_cache_windows();
+        let (_, r2_plain) = fit(&points);
+        assert!(r2_plain.expect("r2") < MIN_R2, "{r2_plain:?}");
+        let line = coverage_line("codex 5h (openai)", &points);
+        assert!(
+            line.contains(
+                "model = weighted, percent per million tokens: fresh input 10.000, cache read 1.000, output 20.000"
+            ),
+            "{line}"
+        );
+        assert!(line.contains("coverage = 100.0% (target 95%: on target)"), "{line}");
+        assert!(!line.contains("fit too weak") && !line.contains("cache write"), "{line}");
+    }
+
+    /// Seven windows: no weights, the plain sum, and the line says why.
+    #[test]
+    fn too_few_windows_for_weights_uses_the_plain_sum_with_a_note() {
+        let points = &cheap_cache_windows()[..7];
+        assert_eq!(weighted(points).err().as_deref(), Some("7 windows, weights need 9"));
+        let line = coverage_line("codex 5h (openai)", points);
+        assert!(line.contains("(weighted not used: 7 windows, weights need 9)"), "{line}");
+    }
+
+    /// Cache writes are always 2 * fresh input: two kinds move together, the matrix is singular, the plain sum is used.
+    #[test]
+    fn proportional_kinds_are_singular_so_the_plain_sum_is_used() {
+        let points: Vec<Point> = cheap_cache_windows()
+            .iter()
+            .map(|p| pt([p.kinds[0], p.kinds[1], 2.0 * p.kinds[0], p.kinds[3]], p.change))
+            .collect();
+        let why = weighted(&points).expect_err("singular");
+        assert!(why.contains("singular"), "{why}");
+        let line = coverage_line("codex 5h (openai)", &points);
+        assert!(line.contains("weighted not used: kinds move together, the fit is singular"), "{line}");
+    }
+
+    /// Output counts against the percent (its exact fit is -0.5 per output token): a negative weight, so the plain sum.
+    #[test]
+    fn negative_weight_uses_the_plain_sum() {
+        let fresh = [20_000.0, 30_000.0, 40_000.0, 50_000.0, 60_000.0, 70_000.0, 80_000.0, 90_000.0];
+        let out = [2_000.0, 9_000.0, 5_000.0, 8_000.0, 3_000.0, 7_000.0, 4_000.0, 6_000.0];
+        let points: Vec<Point> = (0..8).map(|i| pt([fresh[i], 0.0, 0.0, out[i]], fresh[i] - 0.5 * out[i])).collect();
+        assert!(weighted(&points).expect("fit").negative);
+        let line = coverage_line("codex 5h (openai)", &points);
+        assert!(line.contains("(weighted not used: a weight is negative)"), "{line}");
+        assert!(line.contains("R^2 weighted = 1.000"), "{line}");
+        assert!(!line.contains("weighted, percent"), "{line}");
+    }
+
+    /// Hand-checked: rows (1,0)->2, (0,1)->3 and (1,1)->5 give the weights 2 and 3 exactly.
+    /// Normal equations [[2,1],[1,2]] w = [7,8]: w = (7*2 - 8)/3 = 2 and (2*8 - 7)/3 = 3.
+    #[test]
+    fn solver_fits_two_kinds_by_hand() {
+        let points = [pt([1.0, 0.0, 0.0, 0.0], 2.0), pt([0.0, 0.0, 0.0, 1.0], 3.0), pt([1.0, 0.0, 0.0, 1.0], 5.0)];
+        let w = weights(&points, &[0, 3]).expect("weights");
+        assert!((w[0] - 2.0).abs() < 1e-9 && (w[1] - 3.0).abs() < 1e-9, "{w:?}");
+    }
+
+    #[test]
+    fn solver_reports_singular_and_near_singular() {
+        assert!(solve(vec![vec![1.0, 2.0], vec![2.0, 4.0]], vec![1.0, 2.0]).is_none());
+        assert!(solve(vec![vec![1.0, 2.0], vec![2.0, 4.0 + 1e-15]], vec![1.0, 2.0]).is_none());
+    }
+
     #[test]
     fn reset_jitter_joins_windows_within_sixty_seconds() {
         let snap = |time, percent, resets| Snap { time, percent, resets };
@@ -729,7 +1006,13 @@ mod tests {
     /// already holds it), the end inclusive.
     #[test]
     fn tokens_count_requests_inside_the_window_span() {
-        let reqs = [(99, 1), (100, 10), (150, 100), (200, 1_000), (201, 10_000)];
-        assert_eq!(tokens_between(&reqs, 100, 200), 1_100);
+        let reqs: [(i64, Kinds); 5] = [
+            (99, [1, 0, 0, 0]),
+            (100, [10, 0, 0, 0]),
+            (150, [100, 20, 3, 4]),
+            (200, [1_000, 0, 0, 0]),
+            (201, [10_000, 0, 0, 0]),
+        ];
+        assert_eq!(kinds_between(&reqs, 100, 200), [1_100.0, 20.0, 3.0, 4.0]);
     }
 }

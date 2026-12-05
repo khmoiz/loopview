@@ -182,7 +182,7 @@ loopview: --board takes letters, digits, '-' and '_' only: a b
 | `codex parse` | none (report) | Same source, not independent. `tokens_used` is the same running total loopview reads. This line shows loopview reads that total. It is not an accuracy figure. |
 | `codex token ratio` | none (report) | Same source, not independent. loopview total over `tokens_used`, summed. |
 | `codex per-response sum` | none (report) | Per-response records over the running total, all sessions. Per-request rows explain this share. Compaction removes the rest. Never fails. |
-| `coverage` per provider and window kind (`claude-code 5h`, `codex 5h`, `codex weekly`, ...) | 95% minimum, 99% goal | Independent: the provider's own percent. Local tokens are the only side loopview counts. Below 95%: the line names the likely gap. Fewer than 3 closed windows: `not enough windows`, no number. |
+| `coverage` per provider and window kind (`claude-code 5h`, `codex 5h`, `codex weekly`, ...) | 95% minimum, 99% goal | Independent: the provider's own percent. Local tokens are the only side loopview counts. Below 95%: the line names the likely gap. Fewer than 3 closed windows: `not enough windows`, no number. Weighted model: at least 3 closed windows per active kind (12 for four kinds). The higher R² model gives the coverage. |
 | `hermes` | none | Same source, not independent. Hermes reads its own state.db, which loopview also reads. |
 | `claude-code` | none | No independent source. |
 
@@ -192,17 +192,25 @@ Coverage formula. A window is one `resets_at` value. Reset times within 60 s of 
 - `t` = local tokens of the tool's requests whose time is from the first to the last snapshot, both included. A request's tokens are its prompt plus its output. The prompt holds every input kind, so the sum covers all four kinds.
 - `p` = `change`.
 
-Fit, per provider and window kind, through the origin: `k = sum(t·p) / sum(p²)`, in tokens per percent. `R² = 1 − sum((t − k·p)²) / sum(t²)`.
+Plain sum, per provider and window kind, through the origin: `p_hat = c · t` with `c = sum(t·p) / sum(t²)`. `k = 1 / c` is tokens per percent. Both models predict the percent from local tokens, so both R² values use the percent scale: `R² = 1 − sum((p − p_hat)²) / sum(p²)`. Each model is a least-squares fit through the origin, so R² is never below 0. Values printed before #262 used the tokens scale and do not compare with these.
 
-Coverage: `sum(min(t / k, p)) / sum(p)`. Each window counts at most its own change, so one window cannot push the share above 100%.
+Weighted model (#262), per provider and window kind: one weight per token kind (fresh input, cache read, cache write, output). `p_hat = sum(w_i · t_i)`, by least squares through the origin on the closed windows. `t_i` is the window's tokens of kind i, from the same requests as `t`. Each request keeps its own per-kind counts. The session totals are not used for this.
 
-Sources. Claude Code needs the statusline events file for history: one line per snapshot, with its `.1` copy. Without it, Claude Code gives `not enough windows`. Codex keeps a `token_count` snapshot on every record of a rollout.
+- Used only with at least 3 closed windows for each active kind (12 for four kinds).
+- The normal equations are solved by Gaussian elimination. A singular or near-singular matrix (a pivot below 1e-12 of the largest entry) uses the plain sum, and the line says `kinds move together, the fit is singular`.
+- A negative weight uses the plain sum for coverage. The line still prints the weighted R² and says `a weight is negative`.
+- A kind that is 0 in every window gets no weight. Codex has no cache write, so its cache write is dropped.
+- Both R² values print. The model with the higher R² gives the coverage, unless a weight is negative. Its weights print as percent per million tokens. A line that does not use the weights names why: `weighted not used: <reason>`.
 
-Fit floor. Below R² 0.8 the tokens do not track the percent. The share is then not a measurement, so the line prints `fit too weak to judge` with no coverage number, no target verdict and no likely gap.
+Coverage: `sum(min(p_hat, p)) / sum(p)`. Each window counts at most its own change, so one window cannot push the share above 100%.
 
-Limit. `k` is fitted from local tokens. A gap that is the same share of every window (for example steady web-app use) is absorbed into `k` and is invisible: coverage still shows 100%. Coverage catches only gaps that vary between windows.
+Sources. Claude Code needs the statusline events file for history: one line per snapshot, with its `.1` copy. Without it, Claude Code gives `not enough windows`. Codex keeps a `token_count` snapshot on every record of a rollout. Hermes sessions are not in the fit: Hermes has no per-request rows, and the fit covers Claude Code and Codex only.
 
-shortcut: plain token sum, no per-kind weights (cache reads cost less than fresh input). Upgrade with #262 when R² is low.
+Codex compaction. Compaction removes history from a rollout file. A window that spans the removal counts fewer request tokens, so its coverage reads low. The fit cannot see the removed tokens, and the line does not name the cause.
+
+Fit floor. The higher R² must reach 0.8. Below it the tokens do not track the percent. The share is then not a measurement, so the line prints `fit too weak to judge` with both R² values, no coverage number, no target verdict and no likely gap.
+
+Limit. A gap that is the same share of every window (for example steady web-app use) is absorbed into the fit. It is invisible: coverage still shows 100%. The weights do not remove this limit. Coverage catches only gaps that vary between windows.
 
 Each metric line prints its target and `on target`, `below target` or `no data`.
 
