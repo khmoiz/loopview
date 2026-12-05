@@ -167,8 +167,23 @@ loopview: --board takes letters, digits, '-' and '_' only: a b
 | `codex parse` | none (report) | Same source, not independent. `tokens_used` is the same running total loopview reads. This line shows loopview reads that total. It is not an accuracy figure. |
 | `codex token ratio` | none (report) | Same source, not independent. loopview total over `tokens_used`, summed. |
 | `codex per-response sum` | none (report) | Per-response records over the running total, all sessions. Per-request rows explain this share. Compaction removes the rest. Never fails. |
+| `coverage` per provider and window kind (`claude-code 5h`, `codex 5h`, `codex weekly`, ...) | 95% minimum, 99% goal | Independent: the provider's own percent. Local tokens are the only side loopview counts. Below 95%: the line names the likely gap. Fewer than 3 closed windows: `not enough windows`, no number. |
 | `hermes` | none | Same source, not independent. Hermes reads its own state.db, which loopview also reads. |
 | `claude-code` | none | No independent source. |
+
+Coverage formula. A window is one `resets_at` value. Reset times within 60 s of each other are one window. A window is closed when its reset time is past. For each closed window with a percent change above zero:
+
+- `change` = percent of the last snapshot minus percent of the first snapshot. Snapshots are the source's rate-limit records of one window kind (`5h` or `weekly`).
+- `t` = local tokens of the tool's requests whose time is from the first to the last snapshot, both included. A request's tokens are its prompt plus its output. The prompt holds every input kind, so the sum covers all four kinds.
+- `p` = `change`.
+
+Fit, per provider and window kind, through the origin: `k = sum(t·p) / sum(p²)`, in tokens per percent. `R² = 1 − sum((t − k·p)²) / sum(t²)`.
+
+Coverage: `sum(min(t / k, p)) / sum(p)`. Each window counts at most its own change, so one window cannot push the share above 100%.
+
+Sources. The Claude Code statusline events file keeps one line per snapshot, with its `.1` copy. Codex keeps a `token_count` snapshot on every record of a rollout. A source with no history gives `not enough windows`.
+
+shortcut: plain token sum, no per-kind weights (cache reads cost less than fresh input). Upgrade to a weighted fit when R² is low.
 
 Each metric line prints its target and `on target`, `below target` or `no data`.
 
