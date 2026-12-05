@@ -107,12 +107,15 @@ fn drain(rx: &mpsc::Receiver<()>) {
 /// Watches the dirs and writes events to `out` until the reader closes it (a closed pipe ends the watch with Ok).
 /// `read` gives all sessions with health set, and the newest rate-limit snapshot per source.
 /// `extra` is one more dir watched without its subdirs (the hook sink folder).
+/// `db` is the Hermes state db. Its folder is watched without subdirs, and only events on `state.db` and
+/// `state.db-wal` count there, so the reads of sqlite (`-shm`) and other files in that folder do not wake the loop.
 /// `sources` is each transcript dir with its agent name (`Claude Code` or `Codex`). A missing one is an error: the
 /// folder is not created, so the watch never starts half-blind.
-/// Errors: a source dir that does not exist, or a dir that cannot be watched.
+/// Errors: a source dir that does not exist, a db that does not exist, or a dir that cannot be watched.
 pub fn run(
     sources: &[(&str, PathBuf)],
     extra: Option<&std::path::Path>,
+    db: Option<&std::path::Path>,
     mut read: impl FnMut() -> (Vec<Session>, BTreeMap<String, RateLimits>),
     now: impl Fn() -> i64,
     out: &mut impl Write,
@@ -122,10 +125,26 @@ pub fn run(
             return Err(format!("no folder {}: run {agent} once, or pass the folder as an argument", d.display()));
         }
     }
+    if let Some(p) = db.filter(|p| !p.is_file()) {
+        return Err(format!("no Hermes db at {}: pass --hermes DB", p.display()));
+    }
+    let db_dir =
+        db.map(|p| p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new(".")).to_path_buf());
+    let db_files: Vec<PathBuf> =
+        db.map(|p| vec![p.to_path_buf(), PathBuf::from(format!("{}-wal", p.display()))]).unwrap_or_default();
     let (tx, rx) = mpsc::channel();
+    let (dir_c, extra_c) = (db_dir.clone(), extra.map(PathBuf::from));
     let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
         // Access events (a file read) change nothing; skip them, or our own reads wake us again.
-        if e.is_ok_and(|e| !e.kind.is_access()) {
+        let relevant = |p: &PathBuf| match &dir_c {
+            Some(d) => {
+                p.parent() != Some(d.as_path())
+                    || db_files.contains(p)
+                    || extra_c.as_ref().is_some_and(|x| p.starts_with(x))
+            }
+            None => true,
+        };
+        if e.is_ok_and(|e| !e.kind.is_access() && (e.paths.is_empty() || e.paths.iter().any(relevant))) {
             let _ = tx.send(());
         }
     })
@@ -134,6 +153,9 @@ pub fn run(
         watcher.watch(d, RecursiveMode::Recursive).map_err(|e| format!("cannot watch {}: {e}", d.display()))?;
     }
     if let Some(d) = extra {
+        watcher.watch(d, RecursiveMode::NonRecursive).map_err(|e| format!("cannot watch {}: {e}", d.display()))?;
+    }
+    if let Some(d) = &db_dir {
         watcher.watch(d, RecursiveMode::NonRecursive).map_err(|e| format!("cannot watch {}: {e}", d.display()))?;
     }
     let (mut sessions, rates) = read();
@@ -283,7 +305,7 @@ mod tests {
                 r.fetch_add(1, Ordering::SeqCst);
                 (Vec::new(), BTreeMap::new())
             };
-            run(&dirs, None, read, || 0, &mut std::io::sink())
+            run(&dirs, None, None, read, || 0, &mut std::io::sink())
         });
         let wait_for = |n: usize| {
             let end = std::time::Instant::now() + Duration::from_secs(5);

@@ -57,7 +57,7 @@ Hermes sessions (`--hermes`) have `source` `hermes`. Each subagent keeps its own
 
 `provider` comes from Hermes's own record of the billing provider. When that is blank, a fixed table of model prefixes gives it: `claude-` is anthropic, `gpt-` and `codex` are openai. Any other model keeps `provider` null. Treat null as "unknown provider", never as a guess.
 
-Limits: Hermes is read with the `sqlite3` command, read-only, so `sqlite3` must be on PATH. `--hermes` works with `--json`, `--plain` and the TUI. `--watch` and `--mcp` do not read Hermes yet (#243).
+Limits: Hermes is read with the `sqlite3` command, read-only, so `sqlite3` must be on PATH. `--hermes` works with `--json`, `--plain`, `--watch --json`, `--mcp` and the TUI. A db locked by a Hermes write waits up to 2 s, then `--watch` keeps the last good Hermes read and prints one `loopview:` line. A db path that is not valid UTF-8 is refused with one line.
 
 `health` is one of `looping`, `waiting`, `alive`, `stalled`, `gone`, `no data`, or `null`. `looping` wins over the other states.
 
@@ -68,6 +68,8 @@ Each window in `rate_limits` (`primary` and `secondary`) has three fields that s
 - `window_kind`: `5h` for a 300 minute window, `weekly` for a 10080 minute window, `null` for any other length.
 
 Read `window_kind` from these fields, not from `primary` or `secondary`. The same three fields appear in the MCP `list_sessions` reply.
+
+Each window also has `plan`, the plan the source reports: Codex `plan_type`. Claude gives no plan, so it is `null`. No source gives an account id yet. So two accounts of one provider with the same plan cannot be told apart. That is a follow-up to #219.
 
 Each window also has `observed_at`: epoch seconds of the source record (the statusline snapshot time for Claude, the Codex transcript record time for Codex). `null` when the source has no time. Top-level `generated_at` is the view time (epoch seconds). The age of a window is `generated_at - observed_at`. A negative age (clock skew) counts as 0.
 
