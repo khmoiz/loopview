@@ -91,12 +91,13 @@ pub fn forecast(w: &Window) -> Option<Forecast> {
 }
 
 /// Back-tests the closed windows of one window kind in `history` (one source's snapshots). For each closed window
-/// (reset times within `RESET_JITTER_S` are one window): the snapshot nearest to 1 h before reset gives the burn
-/// rate from the run of snapshots up to it; that burn projects the end percent. Error = |projection - last observed|.
-/// A window with fewer than 2 snapshots up to that point, or with no run, is skipped. Closed = reset at or before
-/// the newest snapshot in `history`.
-/// Hand-worked (test `backtest_projects_from_one_hour_before_reset`): 10% at 0 s, 20% at 3600 s (the target is 1 h before
-/// a reset at 7200 s), reset 7200 s. Burn = (20 - 10) / 1 = 10 %/h. Projection = 20 + 10 × 1 = 30. Last observed 33: error 3.
+/// (reset times within `RESET_JITTER_S` are one window). The base is the last snapshot at or before 1 h before reset.
+/// The run up to the base gives the burn rate, and that burn projects the end percent. The actual is the newest
+/// snapshot after the base and before reset. Error = |projection - actual|. A window is skipped when it has fewer than
+/// 2 snapshots up to the base, no run, or no snapshot between the base and reset. Closed = reset at or before the
+/// newest snapshot in `history`.
+/// Hand-worked (test `backtest_projects_from_one_hour_before_reset`): 10% at 0 s, 20% at 3600 s (the base, 1 h before a
+/// reset at 7200 s), 25% at 6000 s (the actual). Burn = (20 - 10) / 1 = 10 %/h. Projection = 20 + 10 × 1 = 30. Error 5.
 /// Returns (back-tested windows, within, max error, skipped closed windows).
 pub fn backtest(history: &[RateLimits], kind: &str) -> (usize, usize, Option<f64>, usize) {
     let mut snaps: Vec<(i64, f64, i64)> = Vec::new();
@@ -124,7 +125,8 @@ pub fn backtest(history: &[RateLimits], kind: &str) -> (usize, usize, Option<f64
             continue;
         }
         let target = resets - 3600;
-        let Some(star) = group.iter().min_by_key(|s| ((s.0 - target).abs(), s.0)) else {
+        // The base is the last snapshot at or before the 1 h point. A later snapshot is never the base.
+        let Some(star) = group.iter().filter(|s| s.0 <= target).max_by_key(|s| s.0) else {
             skipped += 1;
             continue;
         };
@@ -138,8 +140,12 @@ pub fn backtest(history: &[RateLimits], kind: &str) -> (usize, usize, Option<f64
         let burn = (star.1 - p0) / ((star.0 - t0) as f64 / 3600.0);
         // The projection is capped at 100, as `forecast` is.
         let projection = (star.1 + burn * ((resets - star.0) as f64 / 3600.0)).min(100.0);
-        let last = group.iter().max_by_key(|s| s.0).map_or(star.1, |s| s.1);
-        errors.push((projection - last).abs());
+        // The actual end is the newest snapshot after the base and before reset. None: skipped, never an error of 0.
+        let Some(actual) = group.iter().filter(|s| s.0 > star.0 && s.0 < resets).max_by_key(|s| s.0) else {
+            skipped += 1;
+            continue;
+        };
+        errors.push((projection - actual.1).abs());
     }
     let within = errors.iter().filter(|e| **e <= BACKTEST_TOL).count();
     let max = errors.iter().cloned().fold(None, |m: Option<f64>, e| Some(m.map_or(e, |m| m.max(e))));
@@ -434,13 +440,14 @@ fn demo_closed(spec: &Value, now: i64) -> Vec<RateLimits> {
                     t,
                 )
             };
-            // Nine points up to 1 h before reset (the last at exactly that time). The last observed value comes 1 min after
-            // reset: a window is closed only once a snapshot is past its reset.
+            // Nine points up to 1 h before reset (the last at exactly that time), then the actual end 10 min before reset.
             for k in 0..=8 {
                 let t = start + (span - 3600) * k / 8;
                 out.extend(snap(t, 100.0 * (t - start) as f64 / span as f64));
             }
-            out.extend(snap(resets + 60, 100.0 + err));
+            out.extend(snap(resets - 600, 100.0 + err));
+            // A snapshot after reset closes the window (a window is closed once a snapshot is past its reset).
+            out.extend(snap(resets + 60, 0.0));
         }
     }
     out
@@ -969,15 +976,38 @@ mod forecast_tests {
         assert!(forecast(&live(60.0, 0, 7200, (-3600, 30.0), None)).is_none());
     }
 
-    /// Hand-worked: 10% at 0 s, 20% at 3600 s, 25% at 6000 s, 33% at 7300 s, one reset at 7200 s. The snapshot nearest to
-    /// 1 h before reset (3600 s) is 20%. Burn = (20 - 10) / 1 = 10 %/h.
-    /// Projection = 20 + 10 × 1 = 30. Last observed 33: error 3.
+    /// Hand-worked: 10% at 0 s, 20% at 3600 s (base, 1 h before reset at 7200 s), 25% at 6000 s (actual), 33% at 7300 s
+    /// (after reset, not the actual). Burn = 10 %/h, projection 30, error |30 - 25| = 5.
     #[test]
     fn backtest_projects_from_one_hour_before_reset() {
         let hist = [snap5(0, 10.0, 7200), snap5(3600, 20.0, 7200), snap5(6000, 25.0, 7200), snap5(7300, 33.0, 7200)];
         let (n, within, max, _) = backtest(&hist, "5h");
-        assert_eq!((n, within), (1, 1));
-        assert!((max.expect("error") - 3.0).abs() < 1e-9);
+        assert_eq!((n, within), (1, 1), "error 5 is within 5 points");
+        assert!((max.expect("error") - 5.0).abs() < 1e-9);
+    }
+
+    /// The base is never a later snapshot, even a closer one. Base 3000 s (20%, the last at or before 3600 s). The 3660 s
+    /// snapshot (99%) is closer to the point but is not used. Burn = (20 - 10) / (3000/3600) = 12 %/h. Projection
+    /// = 20 + 12 × 4200/3600 = 34. Actual = 30% at 6000 s. Error 4. Using 3660 s would give error 70.
+    #[test]
+    fn backtest_never_uses_a_later_base() {
+        let hist = [
+            snap5(0, 10.0, 7200),
+            snap5(3000, 20.0, 7200),
+            snap5(3660, 99.0, 7200),
+            snap5(6000, 30.0, 7200),
+            snap5(7300, 0.0, 7200),
+        ];
+        let (n, _, max, skipped) = backtest(&hist, "5h");
+        assert_eq!((n, skipped), (1, 0));
+        assert!((max.expect("error") - 4.0).abs() < 1e-9);
+    }
+
+    /// No snapshot between the base (20% at 3600 s) and reset: the window is skipped, never scored as error 0.
+    #[test]
+    fn backtest_skips_a_window_with_no_actual() {
+        let hist = [snap5(0, 10.0, 7200), snap5(3600, 20.0, 7200), snap5(7300, 50.0, 7200)];
+        assert_eq!(backtest(&hist, "5h"), (0, 0, None, 1));
     }
 
     /// Fewer than 2 snapshots up to the point: the window is skipped, not counted.
