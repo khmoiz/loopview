@@ -56,6 +56,7 @@ fn source(s: Source) -> &'static str {
     match s {
         Source::Claude => "claude",
         Source::Codex => "codex",
+        Source::Hermes => "hermes",
     }
 }
 

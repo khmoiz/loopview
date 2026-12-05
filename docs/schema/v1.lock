@@ -62,6 +62,7 @@ json sessions[].last_record
 json sessions[].model
 json sessions[].parent_id
 json sessions[].peak_prompt_tokens
+json sessions[].provider
 json sessions[].repo
 json sessions[].requests
 json sessions[].requests[].error
@@ -92,6 +93,7 @@ mcp/get_session sessions[].last_record
 mcp/get_session sessions[].model
 mcp/get_session sessions[].parent_id
 mcp/get_session sessions[].peak_prompt_tokens
+mcp/get_session sessions[].provider
 mcp/get_session sessions[].repo
 mcp/get_session sessions[].requests
 mcp/get_session sessions[].requests[].error
@@ -149,6 +151,7 @@ mcp/list_sessions sessions[].last_record
 mcp/list_sessions sessions[].model
 mcp/list_sessions sessions[].parent_id
 mcp/list_sessions sessions[].peak_prompt_tokens
+mcp/list_sessions sessions[].provider
 mcp/list_sessions sessions[].repo
 mcp/list_sessions sessions[].requests
 mcp/list_sessions sessions[].source
@@ -175,6 +178,7 @@ mcp/recent_errors sessions[].last_record
 mcp/recent_errors sessions[].model
 mcp/recent_errors sessions[].parent_id
 mcp/recent_errors sessions[].peak_prompt_tokens
+mcp/recent_errors sessions[].provider
 mcp/recent_errors sessions[].repo
 mcp/recent_errors sessions[].requests
 mcp/recent_errors sessions[].source
@@ -274,6 +278,7 @@ schema/sessions sessions[].last_record
 schema/sessions sessions[].model
 schema/sessions sessions[].parent_id
 schema/sessions sessions[].peak_prompt_tokens
+schema/sessions sessions[].provider
 schema/sessions sessions[].repo
 schema/sessions sessions[].requests
 schema/sessions sessions[].requests[].error
@@ -285,6 +290,7 @@ schema/sessions sessions[].requests[].tools
 schema/sessions sessions[].source
 schema/sessions sessions[].source=claude_code
 schema/sessions sessions[].source=codex
+schema/sessions sessions[].source=hermes
 schema/sessions sessions[].started
 schema/sessions sessions[].tool_calls
 schema/sessions sessions[].top_tools

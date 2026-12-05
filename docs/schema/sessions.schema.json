@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "loopview --json output (sessions)",
-  "description": "The sessions part of `loopview --json`. schema_version is 1 and is bumped only when a field is removed or changes meaning. `sessions` is present only when --claude-code, --codex or --demo is on. Flow fields are not described here. Unknown values are null, never missing. Counts and names only: no prompt, code or tool text. cwd is the project folder from the transcript. rate_limits is the newest limit snapshot per source: codex from the transcripts, claude from `loopview --statusline` lines (null when the source has none).",
+  "description": "The sessions part of `loopview --json`. schema_version is 1 and is bumped only when a field is removed or changes meaning. `sessions` is present only when --claude-code, --codex, --hermes or --demo is on. Flow fields are not described here. Unknown values are null, never missing. Counts and names only: no prompt, code or tool text. cwd is the project folder from the transcript. rate_limits is the newest limit snapshot per source: codex from the transcripts, claude from `loopview --statusline` lines (null when the source has none).",
   "type": "object",
   "required": [
     "schema_version"
@@ -39,6 +39,7 @@
         "id",
         "source",
         "model",
+        "provider",
         "cwd",
         "started",
         "last_record",
@@ -64,7 +65,8 @@
         "source": {
           "enum": [
             "claude_code",
-            "codex"
+            "codex",
+            "hermes"
           ],
           "description": "The agent that wrote the transcript."
         },
@@ -74,6 +76,13 @@
             "null"
           ],
           "description": "Last model seen in the session."
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LLM provider. Hermes only: billing_provider, else from the model prefix (claude- is anthropic, gpt- and codex are openai). Null otherwise."
         },
         "cwd": {
           "type": [
