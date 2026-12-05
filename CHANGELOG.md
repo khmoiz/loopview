@@ -4,7 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.13.0)
 
-- Added: `--watch --json` event `usage_threshold` when a rate-limit window's used percent crosses 80 or 95 upward. Once per threshold per window, again after the window resets. Fields `provider`, `tool`, `window_kind`, `threshold` and `percent` (null on other events). Additive, schema_version stays 1. Issue #220.
+- Added: `--watch --json` event `usage_threshold` when a rate-limit window's used percent crosses 80 or 95 upward. Once per threshold per window, again after the window resets. Fields `provider`, `tool`, `window_kind`, `threshold`, `percent` and `resets_at` (null on other events). A reset time within 60 s is one window. Additive, schema_version stays 1. Issue #220.
 - Added: each session has `input_tokens`, `cache_read_tokens`, `cache_write_tokens` and `output_tokens` in `--json` and MCP. A source that does not report a kind gives null. Additive, schema_version stays 1. Issue #238.
 - Added: `--hermes [DB]` reads Hermes sessions read only through sqlite3. `source` gains `hermes` and sessions gain `provider`. Additive, schema_version stays 1. Issue #222.
 - Added: `--watch --json --hermes` and `--mcp --hermes` read Hermes sessions too; `list_sessions` takes `source` `hermes`. The watch reads on each write to the db and its `-wal` file, with no timer. Issue #243.

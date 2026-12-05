@@ -24,6 +24,10 @@ pub const THRESHOLDS: [u32; 2] = [80, 95];
 /// What a watch remembers per window (`source/slot`): its reset time and the thresholds already reported in it.
 pub type Usage = BTreeMap<String, (Option<i64>, Vec<u32>)>;
 
+/// Codex sends `resets_at` as record time plus seconds left, so one window can show reset times a second apart.
+/// Reset times within this many seconds are the same window.
+const RESET_JITTER_S: i64 = 60;
+
 /// What a watch remembers per session id: source and health.
 pub type State = BTreeMap<String, (Source, Option<&'static str>)>;
 
@@ -51,9 +55,10 @@ pub fn diff_reached(old: &Reached, new: &Reached, sessions: &[Session], time: i6
 }
 
 /// The `usage_threshold` events for the windows that newly reached a threshold, and the state to remember.
-/// A threshold fires once per window: it is armed again when the window's reset time changes or its percent falls
-/// below it. A stale window fires nothing and keeps its state. A window of a source with no session is skipped,
-/// so the first session of that source gets its event. Lower thresholds come first.
+/// A threshold fires once per window. It is armed again only when the window's reset time moves by more than
+/// `RESET_JITTER_S`. A drop below the threshold in the same window does not re-arm it. A stale window fires nothing
+/// and keeps its state. A window of a source with no session is skipped, so the first session of that source gets
+/// its event. Lower thresholds come first.
 pub fn usage_crossings(
     old: &Usage,
     rates: &BTreeMap<String, RateLimits>,
@@ -68,13 +73,15 @@ pub fn usage_crossings(
             let Some(w) = w.filter(|w| !w.stale) else { continue };
             let key = format!("{src}/{slot}");
             let (mut reset, mut fired) = old.get(&key).cloned().unwrap_or((None, Vec::new()));
-            if reset != w.resets_at {
+            let same = match (reset, w.resets_at) {
+                (Some(a), Some(b)) => (a - b).abs() <= RESET_JITTER_S,
+                (a, b) => a == b,
+            };
+            if !same {
                 (reset, fired) = (w.resets_at, Vec::new());
             }
             for t in THRESHOLDS {
-                if w.used_percent < f64::from(t) {
-                    fired.retain(|x| *x != t);
-                } else if !fired.contains(&t) {
+                if !fired.contains(&t) && w.used_percent >= f64::from(t) {
                     fired.push(t);
                     events.push(usage_event(now, s, &w, t));
                 }
@@ -92,6 +99,7 @@ fn usage_event(time: i64, s: &Session, w: &Window, t: u32) -> Value {
     e["window_kind"] = json!(window_kind(w.window_minutes));
     e["threshold"] = json!(t);
     e["percent"] = json!(w.used_percent);
+    e["resets_at"] = json!(w.resets_at);
     e
 }
 
@@ -118,7 +126,7 @@ fn source(s: Source) -> &'static str {
 
 fn event(time: i64, name: &str, id: &str, src: Source, from: Option<&str>, to: Option<&str>) -> Value {
     json!({"schema_version": SCHEMA_VERSION, "time": time, "event": name, "session": id, "source": source(src), "from": from, "to": to,
-        "provider": null, "tool": null, "window_kind": null, "threshold": null, "percent": null})
+        "provider": null, "tool": null, "window_kind": null, "threshold": null, "percent": null, "resets_at": null})
 }
 
 /// The events that turn `old` into `new`. A new id is `session_started`. A health change to `gone`, or an id
@@ -356,6 +364,7 @@ mod tests {
             (&ev[0]["provider"], &ev[0]["tool"], &ev[0]["session"]),
             (&json!("anthropic"), &json!("claude-code"), &json!("a"))
         );
+        assert_eq!(ev[0]["resets_at"], json!(9_000));
         // Still above 80 on the third snapshot: no second event.
         let (ev, _) = usage_crossings(&s, &snap(90.0, 9_000, now + 2), &sessions, now + 2);
         assert!(ev.is_empty());
@@ -391,6 +400,57 @@ mod tests {
         let (ev, after) = usage_crossings(&s, &snap(97.0, 9_000, now - 2_000), &sessions, now);
         assert!(ev.is_empty());
         assert_eq!(after, s);
+    }
+
+    /// Claude at `claude_pct` and Codex at `codex_pct`, both on a 5h window resetting at `resets`.
+    fn both(claude_pct: f64, codex_pct: f64, resets: i64, time: i64) -> BTreeMap<String, RateLimits> {
+        let mut m = snap(claude_pct, resets, time);
+        let v = json!({"primary": {"used_percent": codex_pct, "window_minutes": 300, "resets_at": resets}});
+        let mut r = crate::ratelimit::from_payload(&v, time).unwrap();
+        crate::ratelimit::tag(&mut r, "openai", "codex");
+        m.insert("codex".to_string(), r);
+        m
+    }
+
+    #[test]
+    fn usage_threshold_one_window_with_jittered_reset_fires_once() {
+        let (sessions, now) = ([claude("a", 1)], 5_000);
+        let (ev, s) = usage_crossings(&Usage::new(), &snap(85.0, 9_000, now), &sessions, now);
+        assert_eq!(ev.len(), 1);
+        // Codex moves the reset by 1 s between records of the same window: no second event.
+        let (ev, s) = usage_crossings(&s, &snap(86.0, 9_001, now + 1), &sessions, now + 1);
+        assert!(ev.is_empty());
+        let (ev, s) = usage_crossings(&s, &snap(86.0, 8_999, now + 2), &sessions, now + 2);
+        assert!(ev.is_empty());
+        // 61 s apart is a different window: armed again.
+        let (ev, _) = usage_crossings(&s, &snap(86.0, 9_061, now + 3), &sessions, now + 3);
+        assert_eq!(ev.len(), 1);
+    }
+
+    #[test]
+    fn usage_threshold_drop_and_rise_in_one_window_fires_no_second_event() {
+        let (sessions, now) = ([claude("a", 1)], 5_000);
+        let (ev, s) = usage_crossings(&Usage::new(), &snap(85.0, 9_000, now), &sessions, now);
+        assert_eq!(ev.len(), 1);
+        let (ev, s) = usage_crossings(&s, &snap(70.0, 9_000, now + 1), &sessions, now + 1);
+        assert!(ev.is_empty());
+        // The rule: a drop does not re-arm within the same window. Only a reset does.
+        let (ev, _) = usage_crossings(&s, &snap(85.0, 9_000, now + 2), &sessions, now + 2);
+        assert!(ev.is_empty());
+    }
+
+    #[test]
+    fn usage_threshold_claude_and_codex_in_one_step_each_fire_with_their_tool() {
+        let sessions = [
+            claude("a", 1),
+            Session { id: "b".into(), source: Source::Codex, last_record: Some(1), ..Default::default() },
+        ];
+        let (ev, _) = usage_crossings(&Usage::new(), &both(85.0, 85.0, 9_000, 5_000), &sessions, 5_000);
+        let got: Vec<_> = ev.iter().map(|e| (e["session"].clone(), e["tool"].clone(), e["provider"].clone())).collect();
+        assert_eq!(
+            got,
+            [(json!("a"), json!("claude-code"), json!("anthropic")), (json!("b"), json!("codex"), json!("openai"))]
+        );
     }
 
     #[test]

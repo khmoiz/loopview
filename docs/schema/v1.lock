@@ -223,6 +223,7 @@ schema/events event=usage_threshold
 schema/events from
 schema/events percent
 schema/events provider
+schema/events resets_at
 schema/events schema_version
 schema/events session
 schema/events source
@@ -339,6 +340,7 @@ watch event
 watch from
 watch percent
 watch provider
+watch resets_at
 watch schema_version
 watch session
 watch source
