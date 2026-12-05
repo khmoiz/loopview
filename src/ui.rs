@@ -1923,13 +1923,13 @@ const SESSION_DROP: [SCol; 11] = [
     SCol::Top,
     SCol::Branch,
     SCol::Card,
-    SCol::Health,
     SCol::Provider,
-    SCol::Model,
     SCol::Ctx,
-    SCol::Errors,
     SCol::Tools,
     SCol::Turns,
+    SCol::Errors,
+    SCol::Model,
+    SCol::Health,
     SCol::Peak,
 ];
 
@@ -4267,6 +4267,17 @@ mod render_tests {
         assert!(wide.iter().any(|r| r.contains("Branch")), "Branch missing at 160 columns");
         assert!(wide.iter().any(|r| r.contains("feat/rate-headroom")), "demo branch missing");
         assert!(wide.iter().any(|r| r.contains("4e1c9a2")), "detached sha missing");
+    }
+
+    /// Health is the state column: at 60 columns it stays and Provider goes first (order: SESSION_DROP).
+    #[test]
+    fn sessions_health_is_shown_at_60_columns() {
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, 60, 34, false);
+        let head = rows.iter().find(|r| r.contains("Turns")).expect("sessions header");
+        assert!(head.contains("Health"), "60 columns: Health header missing: {head:?}");
+        assert!(!head.contains("Provider"), "60 columns: Provider should go before Health: {head:?}");
+        let row = rows.iter().find(|r| r.contains("7f3a9c21")).expect("demo row");
+        assert!(row.contains("alive") && row.contains("148.2 k"), "60 columns: {row:?}");
     }
 
     /// Top tools: at 120 columns the first tool is whole (demo Codex row: `apply_patch 40`). At 80 the column has 10
