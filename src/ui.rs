@@ -1044,7 +1044,7 @@ struct Bars<'a> {
 }
 
 fn bars_panel(f: &mut Frame, area: Rect, b: &Bars, t: &Theme) {
-    let body = section(f, area, &format!("{} · {}", sess_text(&b.title), sess_text(&b.now)), t);
+    let body = section(f, area, &format!("{} · {}", sess_text(b.title), sess_text(&b.now)), t);
     if body.height < 3 || body.width < 8 {
         return;
     }
