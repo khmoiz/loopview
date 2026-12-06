@@ -15,7 +15,7 @@ use loopview::rules;
 use loopview::theme::Theme;
 use loopview::usage_check;
 use loopview::{claude, codex, gitinfo, hermes, ratelimit, worktree_disk};
-use loopview::{data, disk, mcp, plain, session_source, ui, watch};
+use loopview::{data, disk, mcp, plain, scope, session_source, ui, watch};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
 
@@ -64,6 +64,12 @@ struct Cli {
         conflicts_with_all = ["check", "mcp", "watch", "hook", "statusline", "dry_clean", "clean"]
     )]
     limit: Option<usize>,
+    /// With --json or --mcp: which sessions the caller sees. self and children need --as. Default all.
+    #[arg(long, value_name = "SCOPE", value_parser = scope::parse)]
+    scope: Option<scope::Scope>,
+    /// With --scope self or children: the caller's session id (exact). Not --session (request rows).
+    #[arg(long = "as", value_name = "ID")]
+    as_id: Option<String>,
     /// TUI only, not --plain: narrow Cards and Flow rows to these terms (any term matches; Esc clears).
     #[arg(long, value_name = "TEXT")]
     filter: Option<String>,
@@ -158,6 +164,11 @@ fn parse_limit(text: &str) -> Result<usize, String> {
         Ok(n) if n >= 1 => Ok(n),
         _ => Err(bad()),
     }
+}
+
+/// The scope the flags name. Checked before this runs, so an absent flag means all.
+fn scope_of(cli: &Cli) -> scope::Scope {
+    cli.scope.unwrap_or(scope::Scope::All)
 }
 
 /// Keeps the sessions active in the last `since` seconds, then the newest `limit` (by `last_record`, newest first).
@@ -413,6 +424,16 @@ fn view(cli: &Cli) -> ExitCode {
         let repo = dir.clone().unwrap_or_else(|| PathBuf::from("."));
         return worktree_disk::run_clean(&repo, code, cli.json);
     }
+    if cli.scope.is_some() || cli.as_id.is_some() {
+        if !(cli.json || cli.mcp) || cli.watch {
+            eprintln!("loopview: --scope and --as need --json or --mcp (not --watch), e.g. loopview --hermes --json --scope children --as <ID>");
+            return ExitCode::from(2);
+        }
+        if let Err(why) = scope::check(cli.scope, cli.as_id.as_deref()) {
+            eprintln!("loopview: {why}");
+            return ExitCode::from(2);
+        }
+    }
     if cli.mcp {
         return serve_mcp(cli);
     }
@@ -550,6 +571,11 @@ fn view(cli: &Cli) -> ExitCode {
         );
         return ExitCode::from(2);
     }
+    // --scope runs first: it picks whose sessions are in view, then --since and --limit narrow that set.
+    if let Err(why) = scope::apply(&mut metrics.sessions, scope_of(cli), cli.as_id.as_deref()) {
+        eprintln!("loopview: {why}");
+        return ExitCode::from(2);
+    }
     // --since and --limit narrow what --json and --plain print. The TUI keeps every session.
     // --session looks up the full set: an id is already a precise filter, so the window does not apply to it.
     let left_out = if text_out && cli.session.is_none() {
@@ -658,8 +684,19 @@ fn serve_mcp(cli: &Cli) -> ExitCode {
         return ExitCode::from(2);
     }
     let mut caches = (claude::Cache::default(), codex::Cache::default());
+    // The scope is fixed here. A caller id that matches no session at start is a usage error (exit 2).
+    let (caller, scope) = (cli.as_id.clone(), scope_of(cli));
+    let (mut first, _, _) = mcp_sessions(cli, &mut caches);
+    if let Err(why) = scope::apply(&mut first, scope, caller.as_deref()) {
+        eprintln!("loopview: {why}");
+        return ExitCode::from(2);
+    }
     let load = move || {
-        let (sessions, rates, unreadable) = mcp_sessions(cli, &mut caches);
+        let (mut sessions, rates, unreadable) = mcp_sessions(cli, &mut caches);
+        // Fail closed: if the caller's session has gone, every tool sees no session.
+        if scope::apply(&mut sessions, scope, caller.as_deref()).is_err() {
+            sessions.clear();
+        }
         (sessions, mcp_card_ids(cli), rates, unreadable)
     };
     let stdin = std::io::stdin().lock();

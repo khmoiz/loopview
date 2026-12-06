@@ -19,6 +19,7 @@ pub mod plain;
 pub mod procs;
 pub mod ratelimit;
 pub mod rules;
+pub mod scope;
 pub mod session_source;
 pub mod theme;
 pub mod ui;
