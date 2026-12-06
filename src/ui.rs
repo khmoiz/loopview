@@ -111,130 +111,165 @@ fn confirm(f: &mut Frame, area: Rect, p: &Pending, t: &Theme) {
     f.render_widget(Paragraph::new(lines).block(block), rect);
 }
 
+/// A header segment that the header can drop. The steps below drop in this order, first listed first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Seg {
+    Zone,
+    Metrics,
+    CodexWeek,
+    ClaudeWeek,
+    CodexFigure,
+    CodexLabel,
+    ClaudeFigure,
+    ClaudeLabel,
+    Checked,
+    State,
+}
+
+/// The fixed drop order. The header drops the first `k` steps, the least `k` that fits the width. So a step dropped at
+/// one width stays dropped at every narrower width. The app name and board are never dropped. The metrics date goes
+/// before the weekly parts, the weekly parts before the 5h figures, the 5h figures one at a time before the 5h labels,
+/// and the checked time after the 5h labels. The state goes last.
+const HEADER_DROPS: [Seg; 10] = [
+    Seg::Zone,
+    Seg::Metrics,
+    Seg::CodexWeek,
+    Seg::ClaudeWeek,
+    Seg::CodexFigure,
+    Seg::CodexLabel,
+    Seg::ClaudeFigure,
+    Seg::ClaudeLabel,
+    Seg::Checked,
+    Seg::State,
+];
+
+/// A header part: the step that drops it (None: never dropped) and its spans, in display order.
+type Part = (Option<Seg>, Vec<Span<'static>>);
+
 fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
     if let (Page::Flow, Some(flow)) = (app.page, app.flow.as_ref()) {
         return flow_header(flow, app, t);
     }
+    let parts = header_parts(app, t);
+    let mut line = Line::default();
+    for k in 0..=HEADER_DROPS.len() {
+        let dropped = &HEADER_DROPS[..k];
+        let spans: Vec<Span<'static>> = parts
+            .iter()
+            .filter(|(seg, _)| match seg {
+                None => true,
+                Some(s) => !dropped.contains(s),
+            })
+            .flat_map(|(_, sp)| sp.clone())
+            .collect();
+        line = Line::from(spans);
+        if line.width() <= w {
+            break;
+        }
+    }
+    line
+}
+
+fn header_parts(app: &App, t: &Theme) -> Vec<Part> {
     let g = &app.metrics.generated;
-    let mut spans = vec![
-        Span::styled("loopview", t.text()),
-        Span::styled(" · ", t.dim()),
-        Span::styled(app.board.clone(), t.text()),
-    ];
-    // The index of the metrics span, where the zone goes when the header has room for it.
-    let mut metrics_at = None;
+    let mut parts: Vec<Part> = vec![(
+        None,
+        vec![
+            Span::styled("loopview", t.text()),
+            Span::styled(" · ", t.dim()),
+            Span::styled(app.board.clone(), t.text()),
+        ],
+    )];
     if g.is_empty() && !app.metrics.sessions.is_empty() {
         // Transcripts only: there is no metrics file to date, so the count of sessions read stands in.
         let n = app.metrics.sessions.len();
-        spans.push(Span::styled(format!(" · {n} sessions"), t.text()));
+        parts.push((None, vec![Span::styled(format!(" · {n} sessions"), t.text())]));
     } else {
-        // Local time: `metrics 2026-12-05 13:44`, then the zone once (`EST`) if the header has room for it.
-        // The metrics time goes whole or not at all: it is dropped when the header has no room for it.
+        // Local time: `metrics 2026-12-05 13:44`, then the zone once (`EST`).
         let date = match crate::data::parse_iso(g) {
             Some(at) => crate::data::local_stamp(at, app.utc_offset),
             None => "no data".to_string(),
         };
         let scope = scope_label(app.metrics.scope.as_deref());
-        let part_w = " · ".len() + scope.len() + " · metrics ".len() + date.chars().count();
-        if Line::from(spans.clone()).width() + part_w + 3 + state_span(app.metrics.overall, t).width() <= w {
-            spans.push(Span::styled(" · ", t.dim()));
-            spans.push(Span::styled(scope, t.text()));
-            spans.push(Span::styled(" · metrics ", t.dim()));
-            metrics_at = Some(spans.len());
-            spans.push(Span::styled(date, t.text()));
-        }
+        parts.push((
+            Some(Seg::Metrics),
+            vec![
+                Span::styled(" · ", t.dim()),
+                Span::styled(scope, t.text()),
+                Span::styled(" · metrics ", t.dim()),
+                Span::styled(date, t.text()),
+            ],
+        ));
+        parts.push((Some(Seg::Zone), vec![Span::styled(format!(" {}", app.zone), t.text())]));
     }
-    // The rate-limit segment goes before the state, and only when the whole header still fits in `w`.
-    let state = state_span(app.metrics.overall, t);
-    let room = w.saturating_sub(Line::from(spans.clone()).width() + state.width() + 3);
-    let rates = rate_spans(app, t, room);
-    let used: usize = rates.iter().map(|s| s.content.chars().count()).sum();
-    spans.extend(rates);
-    // The read time comes last, in the local clock. It is dropped whole when the rates leave no room.
-    let mut read_w = 0;
+    parts.extend(rate_parts(app, t));
     if let Some(at) = app.sessions_read.filter(|_| !app.metrics.sessions.is_empty()) {
+        // The checked time is the time of the last source check, in the local clock.
         let clock = crate::claude::hms(Some(at), app.utc_offset);
-        let read = format!(" · read {}", clock.get(..5).unwrap_or("?"));
-        if read.chars().count() <= room.saturating_sub(used) {
-            read_w = read.chars().count();
-            spans.push(Span::styled(read, t.dim()));
+        let text = format!(" · checked {}", clock.get(..5).unwrap_or("?"));
+        parts.push((Some(Seg::Checked), vec![Span::styled(text, t.dim())]));
+    }
+    parts.push((Some(Seg::State), vec![Span::styled(" · ", t.dim()), state_span(app.metrics.overall, t)]));
+    parts
+}
+
+/// One window's text as the header shows it: the label word, then the figure (`42% rate 1.2%/h resets 15:40`).
+/// `primary` picks the 5h window, else the weekly one. None when the source has no such window.
+fn window_text(r: &crate::ratelimit::RateLimits, offset: i64, primary: bool) -> Option<(String, String, bool)> {
+    let mut one = r.clone();
+    if primary {
+        one.secondary = None;
+    } else {
+        one.primary = None;
+    }
+    for w in [one.primary.as_mut(), one.secondary.as_mut()].into_iter().flatten() {
+        w.age_s = None;
+    }
+    let (text, reached) = crate::ratelimit::segments_with_rate(&one, offset, true, true).into_iter().next()?;
+    let (label, figure) =
+        text.split_once(' ').map_or((text.clone(), String::new()), |(l, f)| (l.to_string(), f.to_string()));
+    Some((label, figure, reached))
+}
+
+/// The rate-limit parts per source, Codex then Claude. Each source is a name with its age, a 5h label and figure, and a
+/// weekly part: `· codex (12m ago) 5h 42% resets 15:40 · wk 13%`. An old snapshot shows its age after the name.
+fn rate_parts(app: &App, t: &Theme) -> Vec<Part> {
+    let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
+    let offset = app.utc_offset;
+    let mut out: Vec<Part> = Vec::new();
+    let sources = [
+        ("codex", Seg::CodexLabel, Seg::CodexFigure, Seg::CodexWeek),
+        ("claude", Seg::ClaudeLabel, Seg::ClaudeFigure, Seg::ClaudeWeek),
+    ];
+    for (name, label_seg, figure_seg, week_seg) in sources {
+        let Some(r) = app.metrics.rate_limits.get(name) else { continue };
+        let r = r.at(rate_now);
+        let style = |reached: bool| if reached { paint(t, STUCK_C) } else { t.text() };
+        let mut label = vec![Span::styled(" · ", t.dim()), Span::styled(format!("{name} "), t.text())];
+        if let Some(a) = crate::ratelimit::age_label(rate_now - r.time) {
+            // An old value is still within its window but can be low: usage only grows until the reset.
+            label.push(Span::styled(format!("{a} "), data_age(rate_now - r.time, t).1));
+        }
+        let five = window_text(&r, offset, true);
+        if let Some((lab, _, reached)) = &five {
+            label.push(Span::styled(lab.clone(), style(*reached)));
+        }
+        out.push((Some(label_seg), label));
+        if let Some((_, figure, reached)) = five {
+            out.push((Some(figure_seg), vec![Span::styled(format!(" {figure}"), style(reached))]));
+        }
+        if let Some((lab, figure, reached)) = window_text(&r, offset, false) {
+            let text = if figure.is_empty() { lab } else { format!("{lab} {figure}") };
+            out.push((Some(week_seg), vec![Span::styled(" · ", t.dim()), Span::styled(text, style(reached))]));
         }
     }
-    // The zone goes after the metrics time, and only when it fits after the rates and the read time.
-    let zone = format!(" {}", app.zone);
-    if let Some(i) = metrics_at.filter(|_| zone.chars().count() <= room.saturating_sub(used + read_w)) {
-        spans[i].content.to_mut().push_str(&zone);
-    }
-    spans.push(Span::styled(" · ", t.dim()));
-    spans.push(state);
-    Line::from(spans)
+    out
 }
 
 /// Narrowest width that shows the Sessions Branch and Ctx columns.
 const BRANCH_MIN_WIDTH: usize = 120;
 /// Narrowest width that shows the Sessions Card column.
 const CARD_MIN_WIDTH: usize = 140;
-
-/// The header's limit segment per source: `· codex 5h 42% resets 15:40 · wk 13% · claude 5h 65% ...`.
-/// It tries the long form, then the short one (no reset times), then drops the older snapshot and tries again.
-/// Empty when nothing fits in `room` columns, or when there is no snapshot. A reached limit is in the error colour.
-fn rate_spans(app: &App, t: &Theme, room: usize) -> Vec<Span<'static>> {
-    let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
-    let offset = app.utc_offset;
-    // Codex first, then Claude. When both do not fit, the older snapshot goes first.
-    let mut sources: Vec<(String, crate::ratelimit::RateLimits)> = ["codex", "claude"]
-        .iter()
-        .filter_map(|k| Some((k.to_string(), app.metrics.rate_limits.get(*k)?.at(rate_now))))
-        .collect();
-    // One source's spans: `· codex (12m ago) 5h 42% resets 15:40 · wk 13%`. The age is the source's, so it sits right after
-    // the name, and the windows show no age of their own. Empty when it has no window. `with_age` false drops the age.
-    let without_age = |r: &crate::ratelimit::RateLimits| {
-        let mut r = r.clone();
-        for w in [r.primary.as_mut(), r.secondary.as_mut()].into_iter().flatten() {
-            w.age_s = None;
-        }
-        r
-    };
-    let one = |source: &str,
-               r: &crate::ratelimit::RateLimits,
-               full: bool,
-               with_age: bool,
-               rate: bool|
-     -> Vec<Span<'static>> {
-        let segs = crate::ratelimit::segments_with_rate(&without_age(r), offset, full, rate);
-        let age = crate::ratelimit::age_label(rate_now - r.time).filter(|_| with_age);
-        let mut out = Vec::new();
-        for (i, (text, reached)) in segs.into_iter().enumerate() {
-            out.push(Span::styled(" · ", t.dim()));
-            if i == 0 {
-                out.push(Span::styled(format!("{source} "), t.text()));
-                if let Some(a) = &age {
-                    // An old snapshot is still within its window but can be low: usage only grows until the reset.
-                    out.push(Span::styled(format!("{a} "), data_age(rate_now - r.time, t).1));
-                }
-            }
-            out.push(Span::styled(text, if reached { paint(t, STUCK_C) } else { t.text() }));
-        }
-        out
-    };
-    loop {
-        // Full with the burn rate, full (reset times, source age), short (source age), then short without the age: the
-        // rate goes first, then the age, so an old value still shows its age whenever the source fits.
-        for (full, with_age, rate) in
-            [(true, true, true), (true, true, false), (false, true, false), (false, false, false)]
-        {
-            let spans: Vec<Span<'static>> = sources.iter().flat_map(|(k, r)| one(k, r, full, with_age, rate)).collect();
-            if !spans.is_empty() && Line::from(spans.clone()).width() <= room {
-                return spans;
-            }
-        }
-        if sources.len() <= 1 {
-            return Vec::new();
-        }
-        let oldest = sources.iter().enumerate().min_by_key(|(_, (_, r))| r.time).map_or(0, |(i, _)| i);
-        sources.remove(oldest);
-    }
-}
 
 /// Seconds of data age after which the Flow header turns amber (two engine cycles) and red (five cycles).
 pub const DATA_AMBER_SECS: i64 = 6 * 60;
@@ -4161,12 +4196,17 @@ mod render_tests {
             app
         };
         let (rows, _) = rows_of(setup(), Page::Sessions, 120, 40, false);
-        assert!(rows[0].contains("metrics 1970-01-01 17:00"), "metrics time not local: {:?}", rows[0]);
-        assert!(rows[0].contains("read 17:02"), "read time missing or not local: {:?}", rows[0]);
-        assert!(!rows[0].contains("14:00") && !rows[0].contains("read 14:"), "UTC clock shown: {:?}", rows[0]);
+        // At 120 columns the metrics date drops first (#339); the checked time stays, in the local clock.
+        assert!(rows[0].contains("checked 17:02"), "read time missing or not local: {:?}", rows[0]);
+        assert!(!rows[0].contains("14:00") && !rows[0].contains("checked 14:"), "UTC clock shown: {:?}", rows[0]);
         // The zone goes after the metrics time when the header has room for it (not at 120 columns with the full rates).
-        let (wide, _) = rows_of(setup(), Page::Sessions, 200, 40, false);
-        assert!(wide[0].contains("metrics 1970-01-01 17:00 MSK"), "zone missing at 200 columns: {:?}", wide[0]);
+        // The full rates need about 260 columns, so the metrics date and zone show there (#339).
+        let (wide, _) = rows_of(setup(), Page::Sessions, 260, 40, false);
+        assert!(
+            wide[0].contains("metrics 1970-01-01 17:00 MSK"),
+            "metrics time or zone missing at 260 columns: {:?}",
+            wide[0]
+        );
     }
 
     #[test]
@@ -4179,12 +4219,28 @@ mod render_tests {
         assert!(head.chars().count() <= 120, "header wider than 120: {head:?}");
     }
 
+    /// Over 40 to 200 columns, a header segment that drops stays dropped at every narrower width, and the header
+    /// fits the width. The markers are the segments of the drop order (#339).
     #[test]
-    fn header_read_time_is_dropped_before_any_rate_part() {
-        let mut app = demo_with_limits(false);
-        app.sessions_read = Some(14 * 3600 + 2 * 60 + 31);
-        let (rows, _) = rows_of(app, Page::Sessions, 80, 24, false);
-        assert!(rows[0].trim_end().chars().count() <= 80, "header wider than 80: {:?}", rows[0]);
+    fn header_drop_order_is_stable_from_200_down_to_40_columns() {
+        let markers = ["metrics", "42%", "65%", "wk ", "codex 5h", "claude 5h", "checked"];
+        // Walk down from 200: once a marker is gone at some width, it must stay gone at every narrower width.
+        let mut gone: Vec<&str> = Vec::new();
+        for w in (40u16..=200).rev() {
+            let mut app = demo_with_limits(false);
+            app.sessions_read = Some(14 * 3600 + 2 * 60 + 31);
+            let (rows, _) = rows_of(app, Page::Sessions, w, 24, false);
+            let head = rows[0].trim_end().to_string();
+            assert!(head.chars().count() <= w as usize, "header wider than {w}: {head:?}");
+            for m in markers {
+                let shown = head.contains(m);
+                if gone.contains(&m) {
+                    assert!(!shown, "{m:?} came back at {w} columns: {head:?}");
+                } else if !shown {
+                    gone.push(m);
+                }
+            }
+        }
     }
 
     #[test]
@@ -4194,7 +4250,8 @@ mod render_tests {
         let (rows, _) = rows_of(app, Page::Cards, 80, 24, false);
         let head = rows[0].trim_end();
         assert!(head.contains("codex 5h 42%"), "5h window missing: {head:?}");
-        assert!(head.contains("wk 13%"), "weekly window missing: {head:?}");
+        // #339: the weekly part drops before the 5h figure, so at 80 columns the weekly window is gone.
+        assert!(!head.contains("wk 13%"), "weekly window kept before the 5h figure: {head:?}");
         assert!(head.chars().count() <= 80, "header wider than 80: {head:?}");
     }
 

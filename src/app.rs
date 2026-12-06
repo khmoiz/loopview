@@ -356,6 +356,10 @@ impl App {
         let flow_changed = data::mtime(&self.flow_path) != self.seen_flow;
         let queue_changed = data::mtime(&self.queue_path) != self.seen_queue;
         let sessions_changed = self.session_source.as_ref().is_some_and(|s| (s.stamp)() != self.seen_sources);
+        // Every check stamps the checked time, so an idle source does not look stale. The change is not needed for it.
+        if self.session_source.is_some() {
+            self.sessions_read = Some(wall_now());
+        }
         if !metrics_changed && !flow_changed && !queue_changed && !sessions_changed {
             return false;
         }
