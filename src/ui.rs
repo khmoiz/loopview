@@ -2775,8 +2775,11 @@ fn count_word(s: &str) -> &'static str {
     }
 }
 
-fn blank(w: usize) -> Vec<(char, Style)> {
-    vec![(' ', Style::default()); w]
+/// One wire cell: a grapheme cluster in the first of its columns, `""` in the columns a wide cluster spans after it.
+type WireCell = (String, Style);
+
+fn blank(w: usize) -> Vec<WireCell> {
+    vec![(" ".to_string(), Style::default()); w]
 }
 
 /// The first `n` characters of `s`. A name longer than its column is cut, never wrapped.
@@ -2784,32 +2787,54 @@ fn cut(s: &str, n: usize) -> String {
     s.cut_cols(n)
 }
 
-fn put(cells: &mut [(char, Style)], x: usize, s: &str, style: Style) {
-    for (i, ch) in s.chars().enumerate() {
-        if let Some(c) = cells.get_mut(x + i) {
-            *c = (ch, style);
+/// Writes `s` from column `x`, one grapheme cluster per cell group. A cluster takes its display width in columns
+/// and is never split: a combining mark stays in its base cell. A cluster that does not fit ends the text.
+fn put(cells: &mut [WireCell], x: usize, s: &str, style: Style) {
+    let mut col = x;
+    let mut base: Option<usize> = None;
+    for g in s.graphemes(true) {
+        let w = g.cols();
+        if w == 0 {
+            // A cluster with no width joins the cell before it, or is dropped at the start of the text.
+            if let Some(b) = base.filter(|b| *b < cells.len()) {
+                cells[b].0.push_str(g);
+            }
+            continue;
         }
+        if col + w > cells.len() {
+            break;
+        }
+        cells[col] = (g.to_string(), style);
+        for c in &mut cells[col + 1..col + w] {
+            *c = (String::new(), style);
+        }
+        base = Some(col);
+        col += w;
     }
 }
 
-fn fill(cells: &mut [(char, Style)], x: usize, n: usize, ch: char, style: Style) {
+fn fill(cells: &mut [WireCell], x: usize, n: usize, ch: char, style: Style) {
     for i in x..x + n {
         if let Some(c) = cells.get_mut(i) {
-            *c = (ch, style);
+            *c = (ch.to_string(), style);
         }
     }
 }
 
-fn to_line(cells: Vec<(char, Style)>) -> Line<'static> {
+fn to_line(cells: Vec<WireCell>) -> Line<'static> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut buf = String::new();
     let mut cur = Style::default();
-    for (ch, st) in cells {
+    for (sym, st) in cells {
+        // The empty cells of a wide cluster are drawn by the cluster before them.
+        if sym.is_empty() {
+            continue;
+        }
         if !buf.is_empty() && st != cur {
             spans.push(Span::styled(std::mem::take(&mut buf), cur));
         }
         cur = st;
-        buf.push(ch);
+        buf.push_str(&sym);
     }
     if !buf.is_empty() {
         spans.push(Span::styled(buf, cur));
@@ -2860,7 +2885,7 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
         let lit = |k: usize| k == 0 || lit_upto.is_some_and(|u| k <= u);
         let wire_fill = |l: bool| (if l { '━' } else { '─' }, if l { paint(t, TEXT_C) } else { paint(t, LINE_C) });
         let label = match band {
-            Band::Wide => format!(" {:<4} {:<14}", grp, group_name(flow, grp)),
+            Band::Wide => format!(" {:<4} {}", grp, pad(&group_name(flow, grp), 14)),
             _ => format!(" {:<w$} ", grp, w = g.label - 2),
         };
         let mut line = blank(w);

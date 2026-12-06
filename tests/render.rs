@@ -2800,6 +2800,7 @@ mod complex_script_width {
     use super::*;
     use loopview::claude::{demo_sessions, DEMO_NOW};
     use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
 
     /// The demo app with one session (id 7f3a9c21…) given the synthetic title.
     fn app_with_title(title: &str) -> App {
@@ -2860,6 +2861,55 @@ mod complex_script_width {
     }
 
     /// A title longer than its cell ends in `…` after whole grapheme clusters: the shown part is a grapheme prefix.
+    /// The Sessions row, buffer level, 160 columns: each cluster of the three synthetic titles is one cell symbol.
+    #[test]
+    fn session_title_clusters_are_one_cell_each() {
+        for title in ["क्षत्रिय संस्कृत", "ที่นี่", "مُحَمَّد"] {
+            let app = app_with_title(title);
+            let mut term = Terminal::new(TestBackend::new(160, 40)).unwrap();
+            term.draw(|f| ui::draw(f, &app, &theme::Theme::new(false, false))).unwrap();
+            let buf = term.backend().buffer().clone();
+            let row: Vec<String> = (0..160u16).map(|x| buf[(x, row_of_session(&buf))].symbol().to_string()).collect();
+            for cluster in title.graphemes(true) {
+                assert!(row.iter().any(|c| c == cluster), "cluster {cluster:?} of {title:?} is not one cell: {row:?}");
+            }
+        }
+    }
+
+    fn row_of_session(buf: &ratatui::buffer::Buffer) -> u16 {
+        (0..40u16)
+            .find(|&y| (0..160u16).map(|x| buf[(x, y)].symbol()).collect::<String>().contains("7f3a9c21"))
+            .expect("demo session row")
+    }
+
+    /// The Flow wire, buffer level, 160 columns: every grapheme cluster of the group names is one cell symbol (its
+    /// marks in the same cell as its base), and no cell holds a lone mark.
+    #[test]
+    fn flow_group_names_are_whole_clusters_per_cell() {
+        let names = [("P2", "क्षत्रिय संस्कृत"), ("P3", "ที่นี่"), ("LOOP", "مُحَمَّد")];
+        let json = super::flow_json(|v| {
+            v["group_names"] = serde_json::json!({"P2": names[0].1, "P3": names[1].1, "LOOP": names[2].1});
+        });
+        let mut app = super::app_with_flow(&json);
+        app.page = Page::Flow;
+        let mut term = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        term.draw(|f| ui::draw(f, &app, &theme::Theme::new(false, false))).unwrap();
+        let buf = term.backend().buffer().clone();
+        let cells: Vec<Vec<String>> =
+            (0..40u16).map(|y| (0..160u16).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect();
+        for (_, name) in names {
+            let row = cells.iter().find(|r| r.iter().any(|c| c == &name.graphemes(true).next().unwrap().to_string()));
+            let row = row.unwrap_or_else(|| panic!("group name {name:?} not on the Flow wire"));
+            for cluster in name.graphemes(true).filter(|g| !g.trim().is_empty()) {
+                assert!(row.iter().any(|c| c == cluster), "cluster {cluster:?} of {name:?} is not one cell: {row:?}");
+            }
+            assert!(
+                row.iter().all(|c| c.is_empty() || UnicodeWidthStr::width(c.as_str()) > 0),
+                "a lone mark has its own cell: {row:?}"
+            );
+        }
+    }
+
     #[test]
     fn cut_title_never_splits_a_grapheme_cluster() {
         for title in [
