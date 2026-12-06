@@ -206,6 +206,7 @@ mcp/list_sessions sessions[].output_tokens
 mcp/list_sessions sessions[].parent_id
 mcp/list_sessions sessions[].peak_prompt_tokens
 mcp/list_sessions sessions[].permission_denials
+mcp/list_sessions sessions[].pinned
 mcp/list_sessions sessions[].provider
 mcp/list_sessions sessions[].repo
 mcp/list_sessions sessions[].requests

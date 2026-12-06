@@ -2312,7 +2312,12 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             // `├` while a later child of the same parent follows in this subtree, `└` on the last one.
             let last = !tree.rows[i + 1..].iter().take_while(|n| n.1).any(|n| n.0.parent_id == s.parent_id);
             let mut v = vec![String::new(); SCOLS.len()];
-            v[SCol::Session as usize] = session_cell(s, child.then_some(last), tree.depth[i], &tree.counts, session_w);
+            let mut cell = session_cell(s, child.then_some(last), tree.depth[i], &tree.counts, session_w);
+            // A pinned session carries ` *`: its cell gives up two columns for it. Other rows keep the full width.
+            if app.is_pinned(&s.id) {
+                cell = format!("{}{}", cell.cut_cols(session_w.saturating_sub(2)), " *");
+            }
+            v[SCol::Session as usize] = cell;
             // The newest title the tool wrote; a missing one is `no data`, never a guess.
             v[SCol::Title as usize] = s.title.clone().unwrap_or_else(|| "no data".to_string());
             v[SCol::Branch as usize] = s.branch.clone().unwrap_or_else(|| "-".to_string());
@@ -3619,7 +3624,13 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
         Page::Flow => keys.extend([("g", "lane"), ("d", "done list")]),
         // i goes first: the footer drops keys from the right, so the lowest-value hint (f filter) goes first at 80 columns.
         Page::Cards => keys.extend([("i", "detail"), ("s", "sort"), ("f", "filter")]),
-        Page::Sessions if app.session.is_none() => keys.push(("s", "sort")),
+        Page::Sessions if app.session.is_none() => {
+            keys.push(("s", "sort"));
+            // p pins the selected row, so the hint shows only when there is a row.
+            if !app.visible_sessions().is_empty() {
+                keys.push(("p", "pin"));
+            }
+        }
         _ => {}
     }
     keys.push(("r", "reload"));
@@ -4217,6 +4228,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "Backspace          clear filter, else go back",
         "s (Cards)          sort: worst state or card id",
         "s (Sessions)       sort: newest, peak prompt, errors, turns",
+        "p (Sessions)       pin or unpin; * marks a pinned session",
         "f (Cards)          cycle the filter",
         "i (Cards)          show or hide the Selected card pane",
         "g (Flow)           cycle the lane",
@@ -5021,7 +5033,7 @@ mod render_tests {
     /// Everything a footer key can change. `r` and Backspace are global, so they are not sent here.
     fn footer_state(app: &App) -> String {
         format!(
-            "{:?} {:?} {} {} {} {} {:?} {:?} {:?} {} {:?} {} {}",
+            "{:?} {:?} {} {} {} {} {:?} {:?} {:?} {} {:?} {} {} {}",
             app.page,
             app.session,
             app.selected(),
@@ -5034,7 +5046,8 @@ mod render_tests {
             app.show_help,
             app.text,
             app.esc_goes_back(),
-            app.cards_detail
+            app.cards_detail,
+            app.pins.len()
         )
     }
 
@@ -5055,7 +5068,7 @@ mod render_tests {
                 let code = match key {
                     "↑↓" => KeyCode::Down,
                     "Enter" => KeyCode::Enter,
-                    "g" | "d" | "s" | "f" | "i" => KeyCode::Char(key.chars().next().expect("one char")),
+                    "g" | "d" | "s" | "f" | "i" | "p" => KeyCode::Char(key.chars().next().expect("one char")),
                     "Bksp" | "Esc/Bksp" | "r" => continue,
                     other => panic!("no key for footer entry {other} {label}"),
                 };

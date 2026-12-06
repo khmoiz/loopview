@@ -1,7 +1,7 @@
 //! `loopview --mcp`: a stdio MCP server (JSON-RPC 2.0, one message per line). Four read-only tools over the session
 //! model. Session tools return the `--json` session schema (see plain.rs), not a second format. `health` has its own
 //! shape. Logs never go to stdout: stdout carries protocol lines only.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 
 use serde_json::{json, Value};
@@ -228,14 +228,14 @@ fn tools_call(
     if let Some(message) = unknown_args(args, &schema["inputSchema"]["properties"]) {
         return Ok(tool_result(&json!(message), true));
     }
-    let (sessions, ids, rates, unreadable) = load();
+    let (sessions, ids, rates, unreadable, pins) = load();
     if !unreadable.is_empty() {
         return Ok(tool_result(&json!(unreadable.join("; ")), true));
     }
     let outcome = match name {
         "list_sessions" => {
             let at = now();
-            list_sessions(args, &sessions, &ids).map(|mut v| {
+            list_sessions(args, &sessions, &ids, &pins).map(|mut v| {
                 v["rate_limits"] = crate::plain::rates_json(&rates, at);
                 v["generated_at"] = json!(at);
                 v
@@ -297,19 +297,28 @@ fn limit_arg(args: &Value) -> Result<usize, String> {
 }
 
 /// Newest first. A session with no record time goes last.
-fn newest_first(mut sessions: Vec<&Session>) -> Vec<&Session> {
-    sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+/// Pinned sessions first, then newest first. The sort is stable, so each group keeps its order.
+fn newest_first<'a>(mut sessions: Vec<&'a Session>, pins: &BTreeSet<String>) -> Vec<&'a Session> {
+    sessions.sort_by_key(|s| (!pins.contains(&s.id), std::cmp::Reverse(s.last_record)));
     sessions
 }
 
 /// What one tools/call reads: the sessions, the card ids of the loaded board data (for each session's `card`), the
 /// newest rate-limit snapshot per source, and one message per named source that could not be read.
-pub type Loaded = (Vec<Session>, Vec<String>, BTreeMap<String, crate::ratelimit::RateLimits>, Vec<String>);
+/// The fifth item is the pinned session ids (pins.toml). Only list_sessions reads them.
+pub type Loaded =
+    (Vec<Session>, Vec<String>, BTreeMap<String, crate::ratelimit::RateLimits>, Vec<String>, BTreeSet<String>);
 
 /// `total` = matches, `returned` = rows in the reply, `sessions` = the newest rows.
-fn bounded_reply(matches: Vec<&Session>, limit: usize, requests: bool, ids: &[String]) -> Value {
+fn bounded_reply(
+    matches: Vec<&Session>,
+    limit: usize,
+    requests: bool,
+    ids: &[String],
+    pins: &BTreeSet<String>,
+) -> Value {
     let total = matches.len();
-    let rows: Vec<Value> = newest_first(matches)
+    let rows: Vec<Value> = newest_first(matches, pins)
         .into_iter()
         .take(limit)
         .map(|s| session_json(s, crate::cardlink::card_of(s, ids), requests.then_some(s.requests.as_slice())))
@@ -317,7 +326,7 @@ fn bounded_reply(matches: Vec<&Session>, limit: usize, requests: bool, ids: &[St
     json!({"schema_version": SCHEMA_VERSION, "total": total, "returned": rows.len(), "sessions": rows})
 }
 
-fn list_sessions(args: &Value, sessions: &[Session], ids: &[String]) -> Result<Value, String> {
+fn list_sessions(args: &Value, sessions: &[Session], ids: &[String], pins: &BTreeSet<String>) -> Result<Value, String> {
     let source = match args.get("source") {
         None | Some(Value::Null) => None,
         Some(v) => match v.as_str() {
@@ -335,7 +344,15 @@ fn list_sessions(args: &Value, sessions: &[Session], ids: &[String]) -> Result<V
             Some(_) => s.source == Source::Codex,
         })
         .collect();
-    Ok(bounded_reply(matches, limit, false, ids))
+    let mut reply = bounded_reply(matches, limit, false, ids, pins);
+    // Every row says whether it is pinned. The field is always a bool: the pins file fills it.
+    if let Some(rows) = reply["sessions"].as_array_mut() {
+        for row in rows {
+            let pinned = row["id"].as_str().is_some_and(|id| pins.contains(id));
+            row["pinned"] = json!(pinned);
+        }
+    }
+    Ok(reply)
 }
 
 fn get_session(args: &Value, sessions: &[Session], ids: &[String]) -> Result<Value, String> {
@@ -348,7 +365,7 @@ fn get_session(args: &Value, sessions: &[Session], ids: &[String]) -> Result<Val
     if matches.is_empty() {
         return Err(format!("No session id starts with {prefix}"));
     }
-    Ok(bounded_reply(matches, MAX_GET, true, ids))
+    Ok(bounded_reply(matches, MAX_GET, true, ids, &BTreeSet::new()))
 }
 
 fn health(sessions: &[Session]) -> Value {
@@ -377,7 +394,7 @@ fn recent_errors(args: &Value, sessions: &[Session], now: i64, ids: &[String]) -
     let since = now - window.min(i64::MAX / 2);
     let matches: Vec<&Session> =
         sessions.iter().filter(|s| s.tool_errors > 0 && s.last_record.is_some_and(|t| t >= since)).collect();
-    let mut reply = bounded_reply(matches, limit, false, ids);
+    let mut reply = bounded_reply(matches, limit, false, ids, &BTreeSet::new());
     reply["hours"] = json!(hours);
     reply["window_s"] = json!(window);
     Ok(reply)
@@ -394,15 +411,22 @@ mod tests {
     fn run(line: &str, sessions: Vec<Session>) -> Value {
         let mut input = std::io::Cursor::new(format!("{line}\n").into_bytes());
         let mut out = Vec::new();
-        serve(&mut input, &mut out, || (sessions.clone(), Vec::new(), BTreeMap::new(), Vec::new()), || 1_000_000)
-            .unwrap();
+        serve(
+            &mut input,
+            &mut out,
+            || (sessions.clone(), Vec::new(), BTreeMap::new(), Vec::new(), BTreeSet::new()),
+            || 1_000_000,
+        )
+        .unwrap();
         serde_json::from_slice(out.split(|b| *b == b'\n').next().unwrap()).unwrap()
     }
 
     #[test]
     fn list_sessions_names_the_card_of_each_session() {
         let linked = Session { cwd: Some("/w/t_api12".into()), ..sess("s1", 1000, 0) };
-        let reply = list_sessions(&json!({}), &[linked, sess("s2", 900, 0)], &["t_api12".to_string()]).unwrap();
+        let reply =
+            list_sessions(&json!({}), &[linked, sess("s2", 900, 0)], &["t_api12".to_string()], &BTreeSet::new())
+                .unwrap();
         assert_eq!(reply["sessions"][0]["card"], json!("t_api12"));
         assert!(reply["sessions"][1]["card"].is_null());
     }

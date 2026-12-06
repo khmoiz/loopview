@@ -697,7 +697,10 @@ fn serve_mcp(cli: &Cli) -> ExitCode {
         if scope::apply(&mut sessions, scope, caller.as_deref()).is_err() {
             sessions.clear();
         }
-        (sessions, mcp_card_ids(cli), rates, unreadable)
+        // The pins are read on each call, like the sessions. A pin only sorts a session already in scope.
+        // Demo reads no user data, so it reads no pins file either.
+        let pins = if cli.demo { Default::default() } else { loopview::pins::load(&loopview::pins::path()).ids };
+        (sessions, mcp_card_ids(cli), rates, unreadable, pins)
     };
     let stdin = std::io::stdin().lock();
     match mcp::serve(stdin, std::io::stdout().lock(), load, now_epoch) {

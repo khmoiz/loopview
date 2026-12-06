@@ -1,6 +1,6 @@
 //! Screen state and key handling. Pure: no terminal and no file access except `reload`.
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -8,6 +8,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::actions::{self, Decision, Job, Load, Pending};
 use crate::data::{self, Card, CardState, Flow, FlowCard, Metrics, Queue};
+use crate::pins;
 use crate::session_source;
 
 /// Number of tabs. Keys 1 to 9 and 0 jump to them; S jumps to Sessions, shown only with transcript data.
@@ -236,11 +237,29 @@ pub struct App {
     pub utc_offset: i64,
     /// The local zone's short name (`EST`), shown once next to the header time. `UTC` until main sets it.
     pub zone: String,
+    /// Pinned session ids. They sort first in the Sessions list. Demo keeps them in memory only.
+    pub pins: BTreeSet<String>,
+    /// Where the pins are saved (`pins::path` by default). None for demo: nothing is written.
+    pub pins_path: Option<PathBuf>,
+    /// The pins file exists but cannot be used. `p` then changes nothing and never overwrites the file.
+    pub pins_unreadable: bool,
 }
 
 impl App {
     pub fn new(metrics: Metrics, path: PathBuf, board: String, now: i64) -> App {
+        // Demo shows invented data: it reads no pins file and writes none.
+        let (pins, pins_path, pin_warning, pins_unreadable) = if board == "demo" {
+            (BTreeSet::new(), None, None, false)
+        } else {
+            let file = pins::path();
+            let loaded = pins::load(&file);
+            (loaded.ids, Some(file), loaded.warning, loaded.unreadable)
+        };
         App {
+            pins,
+            pins_path,
+            pins_unreadable,
+            status: pin_warning,
             seen_metrics: data::mtime(&path),
             seen_flow: None,
             session_source: None,
@@ -260,7 +279,6 @@ impl App {
             session_sort: SessionSort::Newest,
             filter_idx: 0,
             text: String::new(),
-            status: None,
             flow: None,
             flow_error: None,
             queue_path: data::queue_file(),
@@ -558,8 +576,44 @@ impl App {
             SessionSort::Errors => v.sort_by_key(|s| std::cmp::Reverse(s.tool_errors)),
             SessionSort::Turns => v.sort_by_key(|s| std::cmp::Reverse(s.turns)),
         }
+        // Pinned sessions first. The sort is stable, so each group keeps the order chosen above.
+        v.sort_by_key(|s| !self.is_pinned(&s.id));
         // Children follow their parent, so the list reads as a tree; the sort holds inside each level.
         crate::claude::nest(&v).into_iter().map(|(s, _)| s).collect()
+    }
+
+    pub fn is_pinned(&self, id: &str) -> bool {
+        self.pins.contains(id)
+    }
+
+    /// Pins or unpins the selected session, then saves the pins. The selection stays on the same session.
+    fn toggle_pin(&mut self) {
+        // A pins file that cannot be read is left as it is: nothing changes and nothing is written.
+        if self.pins_unreadable {
+            self.status = Some("pins file unreadable; fix or delete it".to_string());
+            return;
+        }
+        let si = Page::Sessions.index();
+        let Some(id) = self.visible_sessions().get(self.sel[si]).map(|s| s.id.clone()) else { return };
+        let pinned = if self.pins.remove(&id) {
+            false
+        } else {
+            self.pins.insert(id.clone());
+            true
+        };
+        // Every press sets the footer to its own result, so an older message never stays.
+        self.status = Some(match self.pins_path.clone() {
+            Some(file) => match pins::save(&file, &self.pins) {
+                Ok(()) if pinned => format!("pinned {id}"),
+                Ok(()) => format!("unpinned {id}"),
+                Err(e) => format!("pins: cannot save: {e}"),
+            },
+            None if pinned => format!("pinned {id}"),
+            None => format!("unpinned {id}"),
+        });
+        if let Some(i) = self.visible_sessions().iter().position(|s| s.id == id) {
+            self.sel[si] = i;
+        }
     }
 
     /// The session the detail view shows, if one is open and still loaded.
@@ -888,6 +942,7 @@ impl App {
                     self.sel[si] = i;
                 }
             }
+            KeyCode::Char('p') if self.page == Page::Sessions && self.session.is_none() => self.toggle_pin(),
             KeyCode::Char('i') if self.page == Page::Cards => self.cards_detail = !self.cards_detail,
             KeyCode::Char('f') if self.page == Page::Cards => {
                 self.filter_idx = (self.filter_idx + 1) % self.filter_options().len();
