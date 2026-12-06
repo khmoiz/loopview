@@ -677,8 +677,8 @@ fn clip(s: &str, max: usize) -> String {
 /// When some do not fit, the cell ends in ` +N` (N = tools not shown), and a later tool is dropped before the mark
 /// is. If the first entry fits alone but not with its mark, it is shown alone. A name is cut (its count kept, `…`
 /// inside the name) only when the first entry alone does not fit.
-fn top_tools(tools: &[(&String, &u64)], w: usize) -> String {
-    let Some(&(name, count)) = tools.first() else { return String::new() };
+fn top_tools(tools: &[(String, &u64)], w: usize) -> String {
+    let Some((name, count)) = tools.first().map(|(n, c)| (n.clone(), **c)) else { return String::new() };
     let all: Vec<String> = tools.iter().map(|(n, c)| format!("{n} {c}")).collect();
     let whole = all.join(", ");
     if whole.cols() <= w {
@@ -698,7 +698,7 @@ fn top_tools(tools: &[(&String, &u64)], w: usize) -> String {
     if room == 0 {
         clip(&all[0], w)
     } else {
-        format!("{} {count}", clip(name, room))
+        format!("{} {count}", clip(&name, room))
     }
 }
 
@@ -1978,8 +1978,7 @@ fn session_peaks(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .map(|name| {
             let n = m.sessions.iter().filter(|s| s.model.as_deref() == Some(*name)).count();
             let fill = m.model_fill(name).map_or("-".to_string(), |x| pct(Some(x)));
-            let cells =
-                vec![name.to_string(), n.to_string(), count(m.model_peak(name)), count(m.window_of(name)), fill];
+            let cells = vec![sess_text(name), n.to_string(), count(m.model_peak(name)), count(m.window_of(name)), fill];
             row_right(cells, &[1, 2, 3, 4])
         })
         .collect();
@@ -2004,8 +2003,19 @@ fn session_peaks(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 }
 
 /// The model name without its `claude-` prefix; `?` when unknown.
-fn short_claude(m: Option<&str>) -> &str {
-    m.map_or("?", |m| m.strip_prefix("claude-").unwrap_or(m))
+fn short_claude(m: Option<&str>) -> String {
+    let c = m.map(sess_text).unwrap_or_default();
+    if c.is_empty() {
+        return "?".to_string();
+    }
+    c.strip_prefix("claude-").unwrap_or(&c).to_string()
+}
+
+/// The one cleaning point for session text the TUI shows: model, provider, tool names, branch, title, card, snapshot.
+/// The text is untrusted. `claude::title_text` removes escape sequences, C0/C1 controls and bidi or format chars,
+/// and keeps one line. Blank after cleaning gives "". Every new session text cell goes through this.
+fn sess_text(raw: &str) -> String {
+    crate::claude::title_text(raw).unwrap_or_default()
 }
 
 /// The Health column text: `limit` for a limit stop (the reason is in the detail view), else the health word or `-`.
@@ -2116,7 +2126,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     let share = s.window_share.map_or("no data".to_string(), |p| format!("{:.0}%", p * 100.0));
     // The newest title replaces the id when the tool wrote one; a long title ends in `…`.
     let id: String = match s.title.as_deref() {
-        Some(t) => clip(t, 40),
+        Some(t) => clip(&sess_text(t), 40),
         None => s.id.cut_cols(8),
     };
     // The sub-header adds the window rate of the session's tool: `· claude 5h +4.1%/h`. It is dropped when the
@@ -2143,8 +2153,9 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
         let text = match &s.last_snapshot {
             Some(snap) => {
                 let age = crate::monk::age_text(snap.age_secs);
-                let full = format!("saved: {} {} ({})", snap.branch, age, snap.event);
-                let short = format!("saved: {} {}", snap.branch, age);
+                let (branch, event) = (sess_text(&snap.branch), sess_text(&snap.event));
+                let full = format!("saved: {branch} {age} ({event})");
+                let short = format!("saved: {branch} {age}");
                 [full, short, format!("saved: {age}")]
                     .into_iter()
                     .find(|t| t.cols() <= width)
@@ -2187,11 +2198,11 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
         .requests
         .iter()
         .map(|r| {
-            let names: Vec<String> = r.tools.iter().map(|n| n.to_string()).collect();
+            let names: Vec<String> = r.tools.iter().map(|n| sess_text(n)).collect();
             let tools = whole_entries(&names, tools_w);
             let cells = vec![
                 crate::claude::hms(r.time, app.utc_offset),
-                clip_words(short_claude(r.model.as_deref()), w[1]),
+                clip_words(&short_claude(r.model.as_deref()), w[1]),
                 count(Some(r.prompt)),
                 count(Some(r.output)),
                 // `rep` adds to `err`, never hides it: a loop row is still a failed request.
@@ -2339,13 +2350,14 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             }
             v[SCol::Session as usize] = cell;
             // The newest title the tool wrote; a missing one is `no data`, never a guess.
-            v[SCol::Title as usize] = s.title.clone().unwrap_or_else(|| "no data".to_string());
-            // The branch comes from the tool's data (untrusted): cleaned like a title, so no escape reaches the screen.
+            v[SCol::Title as usize] = s.title.as_deref().map(sess_text).unwrap_or_else(|| "no data".to_string());
             v[SCol::Branch as usize] =
-                s.branch.as_deref().and_then(crate::claude::title_text).unwrap_or_else(|| "-".to_string());
-            v[SCol::Card as usize] = crate::cardlink::card_of(s, &ids).unwrap_or_else(|| "-".to_string());
-            v[SCol::Model as usize] = short_claude(s.model.as_deref()).to_string();
-            v[SCol::Provider as usize] = s.provider.clone().unwrap_or_else(|| "no data".to_string());
+                s.branch.as_deref().map(sess_text).filter(|b| !b.is_empty()).unwrap_or_else(|| "-".to_string());
+            v[SCol::Card as usize] =
+                crate::cardlink::card_of(s, &ids).map(|c| sess_text(&c)).unwrap_or_else(|| "-".to_string());
+            v[SCol::Model as usize] = short_claude(s.model.as_deref());
+            v[SCol::Provider as usize] =
+                s.provider.as_deref().map(sess_text).filter(|p| !p.is_empty()).unwrap_or_else(|| "no data".to_string());
             v[SCol::Turns as usize] = s.turns.to_string();
             v[SCol::Tools as usize] = s.tool_calls.to_string();
             v[SCol::Errors as usize] = s.tool_errors.to_string();
@@ -2403,7 +2415,8 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .map(|(i, &(s, _))| {
             let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-            let shown = top_tools(&tools, tools_w);
+            let cleaned: Vec<(String, &u64)> = tools.iter().map(|(n, c)| (sess_text(n), *c)).collect();
+            let shown = top_tools(&cleaned, tools_w);
             // A Hermes row with tool calls but no names it can read says so; `-` is for a row with no calls.
             let top = if shown.is_empty() && matches!(s.source, crate::claude::Source::Hermes) && s.tool_calls > 0 {
                 "no data".to_string()
@@ -4764,6 +4777,65 @@ mod render_tests {
         let row = rows.iter().find(|r| r.contains("7f3a9c21")).expect("demo row");
         assert!(row.contains("feat/x rm"), "{row:?}");
         assert!(!row.chars().any(|c| c.is_control()), "control char on screen: {row:?}");
+    }
+
+    /// Every session text field, from each source, holds ESC, OSC 52, OSC 8, BEL, C1 CSI, RLO and a newline.
+    /// No TUI page, the session detail or `--plain` shows any of them, or a piece of the sequence after its ESC.
+    #[test]
+    fn every_session_text_field_is_clean_on_every_page_and_plain() {
+        const H: &str = "\x1b]52;c;SGk=\x07 \x1b]8;;http://e.x\x1b\\ \u{9b}31m \u{202e}x\nend";
+        let hostile = || {
+            let mut app = demo_with_limits(false);
+            let sources = [crate::claude::Source::Hermes, crate::claude::Source::Claude, crate::claude::Source::Codex];
+            for (i, s) in app.metrics.sessions.iter_mut().enumerate() {
+                s.source = sources[i % 3];
+                s.title = Some(H.into());
+                s.model = Some(H.into());
+                s.provider = Some(H.into());
+                s.branch = Some(H.into());
+                s.repo = Some(H.into());
+                s.cwd = Some(format!("/w/{H}"));
+                s.tools.insert(H.into(), 3);
+                for r in s.requests.iter_mut() {
+                    r.model = Some(std::sync::Arc::from(H));
+                    r.tools = vec![std::sync::Arc::from(H)];
+                }
+                s.last_snapshot = Some(crate::monk::Snapshot {
+                    ref_name: "refs/monk/x/1".into(),
+                    branch: H.into(),
+                    age_secs: 60,
+                    event: H.into(),
+                });
+            }
+            app
+        };
+        // Sequence pieces that would show if only the ESC were dropped, plus the bytes themselves.
+        let leaks = |row: &str| {
+            row.chars().any(|c| c.is_control() || c == '\u{9b}' || c == '\u{202e}')
+                || ["52;c;", "]8;;", "31m", "http://e.x"].iter().any(|f| row.contains(f))
+        };
+        let check = |rows: &[String], label: &str| {
+            for row in rows {
+                assert!(!leaks(row), "{label}: hostile text on screen: {row:?}");
+            }
+        };
+        for page in Page::ALL {
+            let (rows, _) = rows_of(hostile(), page, 200, 60, false);
+            check(&rows, &format!("{page:?}"));
+        }
+        let mut detail = hostile();
+        detail.session = Some(detail.metrics.sessions[0].id.clone());
+        let (rows, _) = rows_of(detail, Page::Sessions, 200, 60, false);
+        check(&rows, "session detail");
+
+        let list = hostile().metrics.sessions;
+        let plain = format!(
+            "{}{}",
+            crate::plain::sessions(&list),
+            crate::plain::requests(&list, 0, "UTC", None).unwrap_or_default()
+        );
+        assert!(!plain.bytes().any(|b| b < 0x20 && b != b'\n'), "control byte in --plain: {plain:?}");
+        assert!(!plain.contains('\u{9b}') && !plain.contains('\u{202e}'), "raw C1 or RLO in --plain");
     }
 
     /// The Title column shows at 100 and 120 columns too, with the demo titles and `no data`.
