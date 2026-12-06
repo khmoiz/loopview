@@ -2,6 +2,13 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
+## Unreleased (v0.16.0)
+
+- Fixed: the Cards Final action column ends two columns before the Detail pane when the two sit side by side. Issue #349.
+- Fixed: the help overlay's source-flag line starts under the Sessions description column. Issue #349.
+- Changed: the Cards Worker and Review tests check the model and reviewer on their own rows. Issue #349.
+- Changed: a test keeps the `reloaded` footer status after key presses, until 3 s. Issue #349.
+
 ## v0.15.1
 
 - Fixed: Cards gives the title column the free width at 120 columns too: the list is wider, so titles are not cut to one word. Issue #340.
