@@ -34,6 +34,10 @@ pub fn required(file: &str) -> &'static [&'static str] {
 pub fn schema_path(file: &str) -> String {
     format!("docs/schema/{file}.schema.json")
 }
+/// The schema of a data file as a GitHub URL. An installed binary has no repo folder, so messages name this.
+pub fn schema_url(file: &str) -> String {
+    format!("https://github.com/khmoiz/loopview/blob/main/docs/schema/{file}.schema.json")
+}
 /// A `generated` time more than this many seconds ahead of now is an error.
 const FUTURE_SECS: i64 = 300;
 /// Largest gap allowed between a stated cache_hit and cache_read / tokens_in.
@@ -145,7 +149,7 @@ fn load<T>(
                 file,
                 "file-missing",
                 &shown,
-                format!("cannot read: {why}. Fix: copy the shape of demo/{file}.json"),
+                format!("cannot read: {why}. Fix: copy the shape in {}", schema_url(file)),
             );
             return None;
         }
@@ -698,7 +702,7 @@ pub fn run(
     }
     // One schema line per file with findings, not a suffix per finding: finding lines stay short at 80 columns.
     for file in FILES.iter().filter(|file| findings.iter().any(|f| f.file == **file)) {
-        text += &format!("schema for {file}: {}\n", schema_path(file));
+        text += &format!("schema for {file}: {}\n", schema_url(file));
     }
     // The actions config is checked only when it exists. A missing file means actions are off, which is fine.
     let mut errors = errors;
