@@ -31,7 +31,7 @@ cargo install --git https://github.com/khmoiz/loopview --tag v0.15.1
 loopview --demo
 ```
 
-`--demo` needs no data files. It writes three small JSON files to a new folder in your temp directory, opens them, and deletes the folder at exit. Press `?` for the keys and `q` to quit.
+`--demo` needs no data files. It writes three small JSON files to a new folder in your temp directory, opens them, and removes the folder at exit. Press `?` for the keys and `q` to quit.
 
 In a terminal, `loopview --help` and `loopview --version` print the banner above their text. The dashboard shows the banner for one second when it opens. Any key ends it. Setting `NO_COLOR` to a non-empty value suppresses the banner and splash.
 
@@ -116,7 +116,7 @@ args = ["--mcp", "--codex"]
 
 Transcripts do not show a session that waits for you, or an agent that exited. Agent hooks do. `loopview --hook` reads one hook JSON on stdin and adds one line to the events file. It always exits 0, prints nothing and writes nothing on bad input, so it never blocks the agent. Each line keeps the event name, session id, time, cwd, the tool name of a failure and the notification type. It never keeps prompt text, tool input or tool output.
 
-Worktree build folders: `loopview --dry-clean [DIR]` lists the `target/` folder of each git worktree in DIR (default: this folder) that is safe to clean, with its size. It deletes nothing. A folder is safe when its branch is merged into the default branch. The merge can be an ancestor, a squash, or a same tree. Its worktree must be clean. No live process may have it as cwd. The JSON field `merged_by` names the rule. Windows has no process check, so the list is empty there. Add `--json` for an object with sizes in bytes, or `--plain` for text. See [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md#worktree-build-folders).
+Worktree build folders: `loopview --dry-clean [DIR]` lists the `target/` folder of each git worktree in DIR (default: this folder) that is safe to clean, with its size. It removes nothing. A folder is safe when its branch is merged into the default branch. The merge can be an ancestor, a squash, or a same tree. Its worktree must be clean. No live process may have it as cwd. The JSON field `merged_by` names the rule. Windows has no process check, so the list is empty there. Add `--json` for an object with sizes in bytes, or `--plain` for text. The dry run prints a code. `loopview --clean [DIR] --confirm <code>` removes those folders, and only when the list still gives the same code. Else it exits 4, removes nothing and prints the new list and code. A short gap remains between the last check and the removal. See [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md#worktree-build-folders).
 
 Disk alert: `LOOPVIEW_DISK_LOW_GB` (whole GB, default 10) sets the threshold for the `disk_low` event of `--watch --json`. See [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md#watch-events).
 
@@ -427,7 +427,7 @@ The stage and format rules are warnings, except `stage-known`:
 - `format-shape`: `format` is not a positive integer.
 - `format-known`: `format` is above 2.
 
-It exits 1 when there is an error and 0 when there are only warnings. It never writes your files and makes no network call. Run `loopview --demo --check` to see a file set that passes. That command writes the demo files to a temp folder and deletes them at exit.
+It exits 1 when there is an error and 0 when there are only warnings. It never writes your files and makes no network call. Run `loopview --demo --check` to see a file set that passes. That command writes the demo files to a temp folder and removes them at exit.
 
 It cannot catch:
 

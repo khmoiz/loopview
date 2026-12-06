@@ -273,9 +273,141 @@ fn plain_output_escapes_control_characters_in_paths() {
     let text = String::from_utf8(plain.stdout).unwrap();
     assert!(!text.contains('\u{1b}'), "raw ESC in plain output: {text:?}");
     assert!(text.contains("wt\\u{1b}[31mred\\u{a}name"), "path not escaped: {text:?}");
-    // Header, one folder line, and the skipped line: a raw newline in the path would add one.
-    assert_eq!(text.lines().count(), 3, "{text:?}");
+    // Header, one folder line, the skipped line and the confirm line: a raw newline in the path would add one.
+    assert_eq!(text.lines().count(), 4, "{text:?}");
 
     let json = run_json(&repo);
     assert_eq!(json["safe"][0]["path"], wt.display().to_string().as_str());
+}
+
+/// Runs `--dry-clean --json` and returns the confirm code.
+#[cfg(unix)]
+fn dry_code(repo: &Path) -> String {
+    run_json(repo)["confirm"].as_str().unwrap().to_string()
+}
+
+/// Runs `--clean <repo> --confirm <code> --json` with the actions log at `log`. Returns (exit code, JSON).
+#[cfg(unix)]
+fn clean_json(repo: &Path, code: &str, log: &Path) -> (Option<i32>, serde_json::Value) {
+    let out = Command::new(BIN)
+        .arg("--clean")
+        .arg(repo)
+        .args(["--confirm", code, "--json"])
+        .env("LOOPVIEW_ACTIONS_LOG", log)
+        .output()
+        .unwrap();
+    (out.status.code(), serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null))
+}
+
+#[cfg(unix)]
+#[test]
+fn clean_with_the_code_frees_only_the_merged_clean_idle_folder() {
+    let root = fixture("clean-happy");
+    let repo = root.join("repo");
+    let log = root.join("actions.log");
+    let mut busy =
+        Command::new("sleep").arg("60").current_dir(root.join("wt-busy")).stdout(Stdio::null()).spawn().unwrap();
+    let code = dry_code(&repo);
+    let (exit, v) = clean_json(&repo, &code, &log);
+    let _ = busy.kill();
+    let _ = busy.wait();
+    assert_eq!(exit, Some(0), "{v}");
+    assert_eq!(v["bytes_freed_total"], 2000, "{v}");
+    assert_eq!(v["freed"][0]["bytes_freed"], 2000, "{v}");
+    assert_eq!(v["freed"][0]["merged_by"], "ancestor", "{v}");
+    assert!(!root.join("wt-merged/target").exists());
+    // The worktree itself and its .git stay.
+    assert!(root.join("wt-merged/README.md").exists() && root.join("wt-merged/.git").exists());
+    // Unmerged, dirty and busy worktrees keep their build folders.
+    assert!(root.join("wt-unmerged/target/debug/app.bin").exists());
+    assert!(root.join("wt-dirty/target/debug/app.bin").exists());
+    assert!(root.join("wt-busy/target/debug/app.bin").exists());
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains("\tclean\twt-merged\t2000 bytes\tancestor"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_wrong_code_refuses_with_exit_4_and_deletes_nothing() {
+    let root = fixture("clean-wrong");
+    let repo = root.join("repo");
+    let (exit, v) = clean_json(&repo, "00000000", &root.join("actions.log"));
+    assert_eq!(exit, Some(4), "{v}");
+    assert_eq!(v["confirm"], dry_code(&repo), "the refusal prints the new list and code: {v}");
+    assert!(root.join("wt-merged/target/debug/app.bin").exists());
+    assert!(!root.join("actions.log").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_list_change_after_the_dry_run_refuses() {
+    let root = fixture("clean-changed");
+    let repo = root.join("repo");
+    let code = dry_code(&repo);
+    // The size changes: the list (and the code) changes.
+    write(&root.join("wt-merged/target/debug/more.bin"), 5000);
+    let (exit, _) = clean_json(&repo, &code, &root.join("actions.log"));
+    assert_eq!(exit, Some(4));
+    assert!(root.join("wt-merged/target/debug/app.bin").exists());
+    // A worktree that turns busy after the dry run leaves the list: refused, it stays.
+    let code = dry_code(&repo);
+    let mut busy =
+        Command::new("sleep").arg("60").current_dir(root.join("wt-merged")).stdout(Stdio::null()).spawn().unwrap();
+    let (exit, _) = clean_json(&repo, &code, &root.join("actions.log"));
+    let _ = busy.kill();
+    let _ = busy.wait();
+    assert_eq!(exit, Some(4));
+    assert!(root.join("wt-merged/target/debug/app.bin").exists());
+    // A worktree that turns dirty after the dry run: refused, it stays.
+    let code = dry_code(&repo);
+    write(&root.join("wt-merged/new.txt"), 1);
+    let (exit, _) = clean_json(&repo, &code, &root.join("actions.log"));
+    assert_eq!(exit, Some(4));
+    assert!(root.join("wt-merged/target/debug/app.bin").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_target_is_refused_and_a_symlink_inside_target_is_not_followed() {
+    use loopview::worktree_disk::remove_build_dir;
+    let root = fixture("clean-symlink");
+    let outside = root.join("outside");
+    write(&outside.join("keep.txt"), 7);
+    let roots = vec![root.join("wt-merged"), root.join("wt-unmerged")];
+    // A symlink inside target, to a folder outside: the link goes, the outside file stays.
+    std::os::unix::fs::symlink(&outside, root.join("wt-merged/target/link")).unwrap();
+    assert!(remove_build_dir(&root.join("wt-merged"), &roots).is_ok());
+    assert!(!root.join("wt-merged/target").exists());
+    assert!(outside.join("keep.txt").exists());
+    // target itself is a symlink: refused, nothing behind it is touched.
+    std::os::unix::fs::symlink(&outside, root.join("wt-merged/target")).unwrap();
+    assert_eq!(remove_build_dir(&root.join("wt-merged"), &roots), Err("build folder is a symlink".into()));
+    assert!(outside.join("keep.txt").exists());
+    // A folder that is not a listed worktree: refused.
+    assert_eq!(remove_build_dir(&root.join("wt-dirty"), &roots), Err("not a listed worktree".into()));
+    assert!(root.join("wt-dirty/target/debug/app.bin").exists());
+}
+
+#[test]
+fn clean_needs_a_confirm_code() {
+    let out = Command::new(BIN).args(["--clean", "."]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unwritable_log_skips_the_delete() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = fixture("clean-nolog");
+    let repo = root.join("repo");
+    let locked = root.join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let code = dry_code(&repo);
+    let (exit, v) = clean_json(&repo, &code, &locked.join("actions.log"));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(exit, Some(0), "{v}");
+    assert_eq!(v["freed"].as_array().unwrap().len(), 0, "{v}");
+    assert_eq!(v["skipped"][0]["reason"], "cannot write the actions log", "{v}");
+    assert!(root.join("wt-merged/target/debug/app.bin").exists());
 }
