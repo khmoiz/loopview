@@ -54,7 +54,7 @@ fn plain_lists_both_sources_and_one_codex_session() {
     let text = loopview::plain::sessions(&all);
     assert!(text.starts_with("Agent sessions: 7 (Claude Code 4, Codex 3)\n"), "{text}");
     assert!(
-        text.contains("c0dex001-0000-4000-8000-000000000001 model-x turns 2 tools 3 errors 1 peak 1500\n"),
+        text.contains("c0dex001-0000-4000-8000-000000000001 model-x turns 2 tools 3 errors 1 peak 1500 health -\n"),
         "{text}"
     );
     let req = loopview::plain::requests(&all, 0, "UTC", Some("c0dex001-0000-4000-8000-000000000001")).unwrap();

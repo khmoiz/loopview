@@ -676,10 +676,14 @@ fn view(cli: &Cli) -> ExitCode {
                 return ExitCode::from(1);
             }
         };
-        let text = plain::summary(&metrics, now)
-            + &plain::sessions(&metrics.sessions)
-            + &requests
-            + &plain::queue(data::load_queue(&queue_path).as_ref());
+        // No metrics file read: say no data. No queue flag and no queue file: skip the queue section.
+        let summary = if ingest_only { plain::no_data() } else { plain::summary(&metrics, now) };
+        let queue = if cli.queue.is_none() && !queue_path.is_file() {
+            String::new()
+        } else {
+            plain::queue(data::load_queue(&queue_path).as_ref())
+        };
+        let text = summary + &plain::sessions(&metrics.sessions) + &requests + &queue;
         let _ = std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes());
         return ExitCode::SUCCESS;
     }
