@@ -736,13 +736,15 @@ fn serve_mcp(cli: &Cli) -> ExitCode {
     let mut caches = (claude::Cache::default(), codex::Cache::default());
     // The scope is fixed here. A caller id that matches no session at start is a usage error (exit 2).
     let (caller, scope) = (cli.as_id.clone(), scope_of(cli));
-    let (mut first, _, _) = mcp_sessions(cli, &mut caches);
+    // The monk repos are read once at start, like the scope. Their refs are read again on each call.
+    let repos = monk_repos(cli);
+    let (mut first, _, _) = mcp_sessions(cli, &mut caches, &repos);
     if let Err(why) = scope::apply(&mut first, scope, caller.as_deref()) {
         eprintln!("loopview: {why}");
         return ExitCode::from(2);
     }
     let load = move || {
-        let (mut sessions, rates, unreadable) = mcp_sessions(cli, &mut caches);
+        let (mut sessions, rates, unreadable) = mcp_sessions(cli, &mut caches, &repos);
         // Fail closed: if the caller's session has gone, every tool sees no session.
         if scope::apply(&mut sessions, scope, caller.as_deref()).is_err() {
             sessions.clear();
@@ -779,6 +781,7 @@ fn mcp_card_ids(cli: &Cli) -> Vec<String> {
 fn mcp_sessions(
     cli: &Cli,
     caches: &mut (claude::Cache, codex::Cache),
+    monk_repos: &[PathBuf],
 ) -> (Vec<loopview::claude::Session>, Rates, Vec<String>) {
     if cli.demo {
         let now = cli.demo_now;
@@ -818,6 +821,7 @@ fn mcp_sessions(
         events_file(cli.demo).as_deref(),
     );
     join_statusline(cli.claude_code.is_some(), events_file(cli.demo).as_deref(), &mut all, &mut rates);
+    monk::fill(&mut all, now_epoch(), monk_repos);
     (all, rates, unreadable)
 }
 

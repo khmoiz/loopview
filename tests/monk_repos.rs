@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 const BIN: &str = env!("CARGO_BIN_EXE_loopview");
 const NO_ACTIONS_CONFIG: &str = "tests/fixtures/no_such_actions.toml";
@@ -202,4 +202,76 @@ fn worktrees_of_one_repo_are_read_once() {
     let doc = json_ok(&out);
     assert_eq!(snapshot_of(&doc, SESSION_A)["ref"], "refs/monk/feat%2Fx/1");
     assert!(String::from_utf8_lossy(&out.stderr).trim().is_empty(), "worktree printed: {:?}", out.stderr);
+}
+
+/// One `--mcp` run: each request line goes in on stdin. Returns the JSON-RPC replies, one per stdout line.
+fn mcp(home: &Path, args: &[&str], lines: &[Value]) -> Vec<Value> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(BIN)
+        .env("HOME", home)
+        .env("LOOPVIEW_ACTIONS_CONFIG", NO_ACTIONS_CONFIG)
+        .env("TZ", "UTC")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("loopview runs");
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        for line in lines {
+            writeln!(stdin, "{line}").unwrap();
+        }
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "mcp failed: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().lines().map(|l| serde_json::from_str(l).expect("json line")).collect()
+}
+
+/// The JSON body of the tools/call reply with `id`.
+fn tool_body(replies: &[Value], id: u64) -> Value {
+    let r = replies.iter().find(|r| r["id"] == id).unwrap_or_else(|| panic!("no reply {id}: {replies:?}"));
+    assert_eq!(r["result"]["isError"], false, "{r}");
+    serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+fn mcp_call(id: u64, name: &str, arguments: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
+}
+
+#[test]
+fn mcp_detail_rows_carry_last_snapshot_from_a_monk_repo() {
+    let now = now();
+    let root = folder("mcp");
+    let home = root.join("home");
+    let repo = repo_with_snapshot(&root, "monk-repo", now);
+    let cwd = plain_folder(&root, "session-cwd");
+    transcript(&home, SESSION_A, &cwd, now);
+    let lines = [mcp_call(1, "list_sessions", json!({})), mcp_call(2, "get_session", json!({"id": SESSION_A}))];
+    let replies = mcp(&home, &["--mcp", "--claude-code", "--monk", repo.to_str().unwrap()], &lines);
+
+    let listed = tool_body(&replies, 1);
+    let row = listed["sessions"].as_array().expect("sessions").iter().find(|s| s["id"] == SESSION_A).expect("row");
+    assert_eq!(row["last_snapshot"]["ref"], "refs/monk/feat%2Fx/1", "list_sessions: {row}");
+
+    let got = tool_body(&replies, 2);
+    let s = got["sessions"].as_array().expect("sessions").iter().find(|s| s["id"] == SESSION_A).expect("session");
+    assert_eq!(s["last_snapshot"]["event"], "pre-merge", "get_session: {s}");
+}
+
+#[test]
+fn mcp_summary_tier_has_no_last_snapshot() {
+    let now = now();
+    let root = folder("mcp-summary");
+    let home = root.join("home");
+    let repo = repo_with_snapshot(&root, "monk-repo", now);
+    let cwd = plain_folder(&root, "session-cwd");
+    transcript(&home, SESSION_A, &cwd, now);
+    let lines = [mcp_call(1, "list_sessions", json!({}))];
+    let replies =
+        mcp(&home, &["--mcp", "--claude-code", "--tier", "summary", "--monk", repo.to_str().unwrap()], &lines);
+    let listed = tool_body(&replies, 1);
+    let row = listed["sessions"].as_array().expect("sessions").iter().find(|s| s["id"] == SESSION_A).expect("row");
+    assert!(row.get("last_snapshot").is_none(), "summary row carries last_snapshot: {row}");
 }
