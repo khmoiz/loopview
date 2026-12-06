@@ -1485,6 +1485,19 @@ fn schema_faults(s: &Value) -> String {
     }
 }
 
+/// The short form of the schema fault value: `3/38 (0.08)`. It keeps every number of the long form.
+fn schema_faults_short(s: &Value) -> String {
+    match s.get("schema_faults").filter(|v| v.is_object()) {
+        Some(o) => format!(
+            "{}/{} ({})",
+            num(o, "invalid"),
+            num(o, "entries"),
+            value_text(o.get("rate").and_then(Value::as_f64))
+        ),
+        None => "no data".to_string(),
+    }
+}
+
 /// A cause name under its bar: the whole name when it fits, else a short form, else a word-cut.
 /// A single word is never cut mid-word (`execut…`): `executor` shows as `exec`.
 fn cause_label(name: &str, w: usize) -> String {
@@ -1553,22 +1566,40 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let s = &app.metrics.system;
     let escalated = app.metrics.cards.iter().filter(|c| c.escalations > 0).count();
     let spec = app.metrics.causes.iter().find(|(n, _)| *n == "spec").and_then(|(_, v)| *v);
-    // Values start at column 17 (the longest label is 16 wide). A line whose number does not fit is dropped, not cut.
+    // Each fact has a long form (label at column 17, values aligned) and a short form that keeps every number.
+    // A fact shows long if it fits, else short, else it is hidden and counted in one `+N more` mark line.
     let field = |label: &str, value: String| format!("{label:<17}{value}");
-    let mut lines: Vec<String> = vec![
-        field("Schema faults", schema_faults(s)),
-        field("Runtime faults", value_text(s.get("runtime_faults").and_then(Value::as_f64))),
-        field("Spec causes", spec.map_or("no data".to_string(), |v| v.to_string())),
-        field(
-            "Unhooked actions",
-            app.metrics.sys_u64("unhooked_actions").map_or("no data".to_string(), |v| v.to_string()),
-        ),
-        field("Done without ack", value_text(app.metrics.done_without_ack())),
-        field("Escalated cards", escalated.to_string()),
+    let runtime = value_text(s.get("runtime_faults").and_then(Value::as_f64));
+    let spec_v = spec.map_or("no data".to_string(), |v| v.to_string());
+    let unhooked = app.metrics.sys_u64("unhooked_actions").map_or("no data".to_string(), |v| v.to_string());
+    let no_ack = value_text(app.metrics.done_without_ack());
+    let facts: Vec<(String, String)> = vec![
+        (field("Schema faults", schema_faults(s)), format!("Schema {}", schema_faults_short(s))),
+        (field("Runtime faults", runtime.clone()), format!("Runtime {runtime}")),
+        (field("Spec causes", spec_v.clone()), format!("Spec {spec_v}")),
+        (field("Unhooked actions", unhooked.clone()), format!("Unhooked {unhooked}")),
+        (field("Done without ack", no_ack.clone()), format!("No ack {no_ack}")),
+        (field("Escalated cards", escalated.to_string()), format!("Escalated {escalated}")),
     ];
     let note_w = audit_body.width as usize;
-    lines.retain(|l| l.chars().count() <= note_w || !l.chars().any(|c| c.is_ascii_digit()));
-    let mut lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
+    let mut audit: Vec<Line> = Vec::new();
+    let mut hidden = 0;
+    for (long, short) in facts {
+        let has_num = long.chars().any(|c| c.is_ascii_digit());
+        if long.chars().count() <= note_w || !has_num {
+            audit.push(Line::from(long));
+        } else if short.chars().count() <= note_w {
+            audit.push(Line::from(short));
+        } else {
+            hidden += 1;
+        }
+    }
+    if hidden > 0 {
+        let full = format!("+{hidden} more (widen)");
+        let mark = if full.chars().count() <= note_w { full } else { format!("+{hidden} more") };
+        audit.push(Line::styled(clip(&mark, note_w), t.dim()));
+    }
+    let mut lines: Vec<Line> = audit;
     // A note wider than the panel ends in `…` after a whole word, not cut mid-word.
     lines.extend(app.metrics.notes.iter().map(|n| Line::styled(clip_words(&format!("Note: {n}"), note_w), t.dim())));
     f.render_widget(Paragraph::new(lines).style(t.text()), audit_body);

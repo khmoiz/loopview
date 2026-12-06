@@ -2596,3 +2596,18 @@ fn health_threshold_is_whole_or_absent_at_30_to_120_columns() {
         }
     }
 }
+
+/// Fails audit panel, 30 to 120 columns: the Schema fault fact shows whole (`3 of 38 (0.08)`), in its short form
+/// (`3/38 (0.08)`), or a hidden-row mark shows. A fact is never gone with no mark.
+#[test]
+fn fails_audit_schema_fact_is_whole_short_or_marked_at_every_width() {
+    for w in 30..=120u16 {
+        let rows = page(&demo_app(Page::Failures, false), w, 40);
+        let rule = rows.iter().position(|r| r.contains("Findings")).unwrap_or(rows.len());
+        let right: Vec<String> = rows[..rule].iter().map(|r| r.chars().skip(w as usize / 2).collect()).collect();
+        let text = right.join("\n");
+        let shown = text.contains("3 of 38 (0.08)") || text.contains("3/38 (0.08)");
+        let marked = right.iter().any(|r| r.contains("+") && r.contains("more"));
+        assert!(shown || marked, "{w} columns hides Schema faults with no mark:\n{text}");
+    }
+}
