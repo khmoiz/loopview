@@ -108,24 +108,58 @@ pub const TITLE_CAP: usize = 200;
 /// Rules, in order. One line per rule, so a new injection style adds one line here and one test:
 /// - R1 escape sequences: ESC and C1 forms (CSI, OSC, DCS, SOS, PM, APC) are removed whole (`strip_escapes`).
 /// - R2 controls: every Cc char (C0 and C1) is removed. Tab, CR and LF become a space.
-/// - R3 format: every Cf char is removed (`CF_RANGES`). Bidi marks, zero-width chars, BOM.
-/// - R4 tags (ASCII smuggling): U+E0000..=U+E007F are removed, text written in tag chars too.
-/// - R5 variation selectors (emoji smuggling): U+FE00..=U+FE0F and U+E0100..=U+E01EF are removed.
-///   They are Mn, so R6 alone would keep them.
+/// - R3 format: every Cf char is removed (`CF_RANGES`), except the joiners of R9. Bidi marks, zero-width chars, BOM.
+/// - R4 tags (ASCII smuggling): U+E0000..=U+E007F are removed, text written in tag chars too. The one exception:
+///   a tag run that spells a valid flag right after U+1F3F4 is kept (`FLAG_TAG_RUNS`). Such a run is 6 chars at most.
+/// - R5 variation selectors (emoji smuggling): U+FE00..=U+FE0F and U+E0100..=U+E01EF are removed, except one
+///   U+FE0E or U+FE0F right after an emoji base (`EMOJI_RANGES`), or after a keycap base (0-9, #, *) that U+20E3
+///   follows. They are Mn, so R6 alone would keep them.
 /// - R6 zalgo: at most 2 combining marks (Mn, Me, `MARK_RANGES`) after a base char. The rest are removed.
 /// - R7 whitespace: runs collapse to one space and the text is trimmed. Then the cap (`TITLE_CAP`).
 /// - R8 homoglyphs: letters are NOT changed. Covered by the untrusted-text label, not by a code rule.
+/// - R9 joiners: one ZWJ between two emoji (`EMOJI_RANGES`, skin tones included), or one ZWNJ or ZWJ between two
+///   letters of a script that uses it (`SCRIPT_RANGES`). Every other ZWJ or ZWNJ is removed, so a run goes whole.
 pub(crate) fn title_text(raw: &str) -> Option<String> {
-    let stripped = strip_escapes(raw);
-    let mut clean = String::with_capacity(stripped.len());
+    let s: Vec<char> = strip_escapes(raw).chars().collect();
+    let mut clean = String::with_capacity(s.len());
     let mut space = false;
     let mut marks = 0usize;
-    for c in stripped.chars() {
+    let mut i = 0;
+    while i < s.len() {
+        let c = s[i];
+        if is_tag(c) {
+            // R4: a tag run is kept whole, and only when it spells a flag right after U+1F3F4. Else all of it goes.
+            let end = run_end(&s, i);
+            let run: String = s[i..end].iter().collect();
+            if i > 0 && s[i - 1] == '\u{1F3F4}' && FLAG_TAG_RUNS.contains(&run.as_str()) {
+                for &t in &s[i..end] {
+                    push_char(&mut clean, &mut space, t);
+                }
+                marks = 0;
+            }
+            i = end;
+            continue;
+        }
+        let idx = i;
+        i += 1;
         if c.is_whitespace() || c == '\t' || c == '\r' || c == '\n' {
             space = true;
             continue;
         }
-        if c.is_control() || is_format(c) || is_tag(c) || is_variation_selector(c) {
+        if is_variation_selector(c) {
+            if keeps_selector(&s, idx) {
+                push_char(&mut clean, &mut space, c);
+            }
+            continue;
+        }
+        if is_joiner(c) {
+            if keeps_joiner(&s, idx) {
+                push_char(&mut clean, &mut space, c);
+                marks = 0;
+            }
+            continue;
+        }
+        if c.is_control() || is_format(c) {
             continue;
         }
         if is_mark(c) {
@@ -136,11 +170,7 @@ pub(crate) fn title_text(raw: &str) -> Option<String> {
         } else {
             marks = 0;
         }
-        if space && !clean.is_empty() {
-            clean.push(' ');
-        }
-        space = false;
-        clean.push(c);
+        push_char(&mut clean, &mut space, c);
     }
     if clean.is_empty() {
         return None;
@@ -528,6 +558,109 @@ const MARK_RANGES: &[(u32, u32)] = &[
     (0xE0100, 0xE01EF),
 ];
 
+/// Emoji bases (Extended_Pictographic). From emoji-data.txt of Unicode 15.0.0
+/// (https://www.unicode.org/Public/15.0.0/ucd/emoji/emoji-data.txt): every line with that property, merged into
+/// inclusive ranges (78 ranges). Skin tone modifiers (U+1F3FB..=U+1F3FF) are not in it: `is_emoji_part` adds them.
+const EMOJI_RANGES: &[(u32, u32)] = &[
+    (0x00A9, 0x00A9),
+    (0x00AE, 0x00AE),
+    (0x203C, 0x203C),
+    (0x2049, 0x2049),
+    (0x2122, 0x2122),
+    (0x2139, 0x2139),
+    (0x2194, 0x2199),
+    (0x21A9, 0x21AA),
+    (0x231A, 0x231B),
+    (0x2328, 0x2328),
+    (0x2388, 0x2388),
+    (0x23CF, 0x23CF),
+    (0x23E9, 0x23F3),
+    (0x23F8, 0x23FA),
+    (0x24C2, 0x24C2),
+    (0x25AA, 0x25AB),
+    (0x25B6, 0x25B6),
+    (0x25C0, 0x25C0),
+    (0x25FB, 0x25FE),
+    (0x2600, 0x2605),
+    (0x2607, 0x2612),
+    (0x2614, 0x2685),
+    (0x2690, 0x2705),
+    (0x2708, 0x2712),
+    (0x2714, 0x2714),
+    (0x2716, 0x2716),
+    (0x271D, 0x271D),
+    (0x2721, 0x2721),
+    (0x2728, 0x2728),
+    (0x2733, 0x2734),
+    (0x2744, 0x2744),
+    (0x2747, 0x2747),
+    (0x274C, 0x274C),
+    (0x274E, 0x274E),
+    (0x2753, 0x2755),
+    (0x2757, 0x2757),
+    (0x2763, 0x2767),
+    (0x2795, 0x2797),
+    (0x27A1, 0x27A1),
+    (0x27B0, 0x27B0),
+    (0x27BF, 0x27BF),
+    (0x2934, 0x2935),
+    (0x2B05, 0x2B07),
+    (0x2B1B, 0x2B1C),
+    (0x2B50, 0x2B50),
+    (0x2B55, 0x2B55),
+    (0x3030, 0x3030),
+    (0x303D, 0x303D),
+    (0x3297, 0x3297),
+    (0x3299, 0x3299),
+    (0x1F000, 0x1F0FF),
+    (0x1F10D, 0x1F10F),
+    (0x1F12F, 0x1F12F),
+    (0x1F16C, 0x1F171),
+    (0x1F17E, 0x1F17F),
+    (0x1F18E, 0x1F18E),
+    (0x1F191, 0x1F19A),
+    (0x1F1AD, 0x1F1E5),
+    (0x1F201, 0x1F20F),
+    (0x1F21A, 0x1F21A),
+    (0x1F22F, 0x1F22F),
+    (0x1F232, 0x1F23A),
+    (0x1F23C, 0x1F23F),
+    (0x1F249, 0x1F3FA),
+    (0x1F400, 0x1F53D),
+    (0x1F546, 0x1F64F),
+    (0x1F680, 0x1F6FF),
+    (0x1F774, 0x1F77F),
+    (0x1F7D5, 0x1F7FF),
+    (0x1F80C, 0x1F80F),
+    (0x1F848, 0x1F84F),
+    (0x1F85A, 0x1F85F),
+    (0x1F888, 0x1F88F),
+    (0x1F8AE, 0x1F8FF),
+    (0x1F90C, 0x1F93A),
+    (0x1F93C, 0x1F945),
+    (0x1F947, 0x1FAFF),
+    (0x1FC00, 0x1FFFD),
+];
+
+/// Tag runs that spell a valid flag (R4), each one after U+1F3F4 WAVING BLACK FLAG. From emoji-sequences.txt of
+/// Unicode 15.0.0 (`RGI_Emoji_Tag_Sequence`). These three are the only such flags: England, Scotland, Wales.
+const FLAG_TAG_RUNS: &[&str] = &[
+    "\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", // gbeng, England
+    "\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}", // gbsct, Scotland
+    "\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}", // gbwls, Wales
+];
+
+/// Scripts whose joiners are real text (R9): Arabic script and the main Indic blocks (Devanagari to Sinhala).
+/// Sorted, non-overlapping.
+const SCRIPT_RANGES: &[(u32, u32)] = &[
+    (0x0600, 0x06FF), // Arabic
+    (0x0750, 0x077F), // Arabic Supplement
+    (0x08A0, 0x08FF), // Arabic Extended-A
+    (0x0900, 0x0DFF), // Indic blocks, Devanagari to Sinhala
+    (0xFB50, 0xFDFF), // Arabic Presentation Forms-A
+    (0xFE70, 0xFEFF), // Arabic Presentation Forms-B
+];
+
 /// True when `c` falls in one of the sorted, non-overlapping inclusive `ranges`.
 fn in_ranges(ranges: &[(u32, u32)], c: char) -> bool {
     let u = c as u32;
@@ -553,6 +686,69 @@ fn is_variation_selector(c: char) -> bool {
 /// True for a combining mark (Mn or Me), per `MARK_RANGES`. Rule R6.
 fn is_mark(c: char) -> bool {
     in_ranges(MARK_RANGES, c)
+}
+
+/// True for a ZWNJ or ZWJ (U+200C, U+200D). They are Cf, so R3 removes them unless R9 keeps them.
+fn is_joiner(c: char) -> bool {
+    c == '\u{200C}' || c == '\u{200D}'
+}
+
+/// True for an emoji base (Extended_Pictographic, `EMOJI_RANGES`) or a skin tone modifier (U+1F3FB..=U+1F3FF).
+fn is_emoji_part(c: char) -> bool {
+    in_ranges(EMOJI_RANGES, c) || ('\u{1F3FB}'..='\u{1F3FF}').contains(&c)
+}
+
+/// True for a letter of a script in `SCRIPT_RANGES`. `is_alphabetic` is also true for Other_Alphabetic marks
+/// (harakat), so a mark (`MARK_RANGES`) is excluded.
+fn is_script_letter(c: char) -> bool {
+    c.is_alphabetic() && !is_mark(c) && in_ranges(SCRIPT_RANGES, c)
+}
+
+/// R5: true when the variation selector at `i` is the one selector a base may keep. It must sit right after an
+/// emoji base, or after a keycap base (0-9, #, *) with U+20E3 after it. A second selector never qualifies.
+fn keeps_selector(s: &[char], i: usize) -> bool {
+    if !matches!(s[i], '\u{FE0E}' | '\u{FE0F}') || i == 0 {
+        return false;
+    }
+    let base = s[i - 1];
+    is_emoji_base(base) || (matches!(base, '0'..='9' | '#' | '*') && s.get(i + 1) == Some(&'\u{20E3}'))
+}
+
+/// R9: true when the joiner at `i` sits between two emoji (ZWJ only) or two letters of a script in
+/// `SCRIPT_RANGES` (ZWNJ or ZWJ). A joiner next to a space, a mark or a second joiner does not qualify.
+fn keeps_joiner(s: &[char], i: usize) -> bool {
+    if i == 0 || i + 1 >= s.len() {
+        return false;
+    }
+    let (prev, next) = (s[i - 1], s[i + 1]);
+    // An emoji with a selector before the joiner counts as the emoji base: U+2764 U+FE0F U+200D U+1F525.
+    let emoji_before =
+        is_emoji_part(prev) || (i >= 2 && matches!(prev, '\u{FE0E}' | '\u{FE0F}') && is_emoji_base(s[i - 2]));
+    let emoji_pair = s[i] == '\u{200D}' && emoji_before && is_emoji_part(next);
+    emoji_pair || (is_script_letter(prev) && is_script_letter(next))
+}
+
+/// True for an emoji base (Extended_Pictographic) only, not a skin tone modifier. Used by R5.
+fn is_emoji_base(c: char) -> bool {
+    in_ranges(EMOJI_RANGES, c)
+}
+
+/// End index (exclusive) of the run of tag chars that starts at `i`.
+fn run_end(s: &[char], i: usize) -> usize {
+    let mut end = i;
+    while end < s.len() && is_tag(s[end]) {
+        end += 1;
+    }
+    end
+}
+
+/// Appends `c` to the title. A pending space goes in first, unless the title is still empty.
+fn push_char(clean: &mut String, space: &mut bool, c: char) {
+    if *space && !clean.is_empty() {
+        clean.push(' ');
+    }
+    *space = false;
+    clean.push(c);
 }
 
 /// Removes terminal escape sequences whole, in 7-bit form (`ESC x`) and C1 form (U+0080..U+009F).
@@ -1832,5 +2028,86 @@ mod title_clean_tests {
     #[test]
     fn whitespace_runs_collapse_and_trim() {
         assert_eq!(title_text("  Invented \t  title  ").unwrap(), "Invented title");
+    }
+
+    #[test]
+    fn emoji_selector_after_its_base_stays() {
+        // U+2764 + U+FE0F is the emoji heart; U+FE0E is the text form. Both keep their one selector.
+        assert_eq!(title_text("Invented \u{2764}\u{FE0F} heart").unwrap(), "Invented \u{2764}\u{FE0F} heart");
+        assert_eq!(title_text("\u{2764}\u{FE0E}").unwrap(), "\u{2764}\u{FE0E}");
+    }
+
+    #[test]
+    fn keycap_sequence_stays() {
+        // 1 + U+FE0F + U+20E3 (combining enclosing keycap).
+        assert_eq!(title_text("1\u{FE0F}\u{20E3} step").unwrap(), "1\u{FE0F}\u{20E3} step");
+    }
+
+    #[test]
+    fn selector_not_after_a_base_is_removed() {
+        // A selector after a letter is removed, and a second selector after the kept one is removed.
+        assert_eq!(title_text("Invented\u{FE0F} title").unwrap(), "Invented title");
+        assert_eq!(title_text("\u{2764}\u{FE0F}\u{FE0F} x").unwrap(), "\u{2764}\u{FE0F} x");
+    }
+
+    #[test]
+    fn selector_run_after_emoji_keeps_one() {
+        let raw = format!("\u{1F600}{}", "\u{FE0F}".repeat(50));
+        assert_eq!(title_text(&raw).unwrap(), "\u{1F600}\u{FE0F}");
+    }
+
+    #[test]
+    fn zwj_family_stays() {
+        let fam = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+        assert_eq!(title_text(&format!("Family {fam}")).unwrap(), format!("Family {fam}"));
+    }
+
+    #[test]
+    fn zwj_between_emoji_with_selector_or_skin_tone_stays() {
+        assert_eq!(title_text("\u{2764}\u{FE0F}\u{200D}\u{1F525}").unwrap(), "\u{2764}\u{FE0F}\u{200D}\u{1F525}");
+        assert_eq!(title_text("\u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}").unwrap(), "\u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}");
+    }
+
+    #[test]
+    fn zwj_run_between_emoji_is_removed() {
+        let raw = format!("\u{1F600}{}\u{1F600}", "\u{200D}".repeat(50));
+        assert_eq!(title_text(&raw).unwrap(), "\u{1F600}\u{1F600}");
+    }
+
+    #[test]
+    fn england_flag_stays_and_fake_tag_text_goes() {
+        let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+        assert_eq!(title_text(england).unwrap(), england);
+        // The same shape with letters that spell no flag: the tags go, the black flag stays.
+        let fake = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0078}\u{E0079}\u{E007A}\u{E007F}";
+        assert_eq!(title_text(fake).unwrap(), "\u{1F3F4}");
+    }
+
+    #[test]
+    fn flag_with_forty_tags_keeps_only_the_base() {
+        let tags: String = std::iter::repeat_n('\u{E0067}', 40).collect();
+        let raw = format!("\u{1F3F4}{tags}\u{E007F}");
+        assert_eq!(title_text(&raw).unwrap(), "\u{1F3F4}");
+    }
+
+    #[test]
+    fn persian_zwnj_between_letters_stays() {
+        let raw = "می\u{200C}خواهم";
+        assert_eq!(title_text(raw).unwrap(), raw);
+    }
+
+    #[test]
+    fn zwnj_run_and_joiners_outside_letters_are_removed() {
+        // The first ZWNJ is followed by a ZWNJ, not a letter, so both go.
+        assert_eq!(title_text("می\u{200C}\u{200C}خواهم").unwrap(), "میخواهم");
+        // After a mark, not a letter. Between Latin letters, not a script that uses it.
+        assert_eq!(title_text("\u{628}\u{64E}\u{200C}\u{628}").unwrap(), "\u{628}\u{64E}\u{628}");
+        assert_eq!(title_text("Invented\u{200C}title").unwrap(), "Inventedtitle");
+    }
+
+    #[test]
+    fn zwj_between_indic_letters_stays() {
+        // Devanagari KA, ZWJ, SSA.
+        assert_eq!(title_text("\u{915}\u{200D}\u{937}").unwrap(), "\u{915}\u{200D}\u{937}");
     }
 }
