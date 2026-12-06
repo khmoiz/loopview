@@ -3405,8 +3405,9 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
         Page::Flow => app.flow_rows() > 0,
         _ => !app.selectable().is_empty(),
     };
-    // Enter opens a row in the list. In a Sessions detail view it does nothing.
-    let opens = moves && app.page != Page::Flow && app.session.is_none();
+    // Enter opens a row in the list. In a Sessions detail view it does nothing. On Cards it opens the card's session, if one is linked.
+    let opens =
+        moves && app.page != Page::Flow && app.session.is_none() && (app.page != Page::Cards || app.card_opens());
     let mut keys = Vec::new();
     let back = if app.esc_goes_back() { "Esc/Bksp" } else { "Bksp" };
     // After a jump the back key goes first: the footer drops keys from the right, and Esc/Bksp back must show at 80 columns.
@@ -4720,14 +4721,6 @@ mod render_tests {
             let rows = screen_app(&footer_app(Page::Sessions, false), w, 24);
             assert!(!rows[23].contains("Esc"), "{w}: {:?}", rows[23]);
         }
-        // Enter on a Cards row shows the Esc back key: the jump came from this page.
-        let mut app = footer_app(Page::Cards, false);
-        app.handle_key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Enter,
-            crossterm::event::KeyModifiers::NONE,
-        ));
-        let rows = screen_app(&app, 120, 24);
-        assert!(rows[23].contains("Esc/Bksp back"), "card detail: {:?}", rows[23]);
         // A card opened from Failures: Esc goes back to Failures, so the footer offers it.
         let mut app = footer_app(Page::Failures, false);
         app.handle_key(crossterm::event::KeyEvent::new(
@@ -4737,6 +4730,65 @@ mod render_tests {
         assert_eq!(app.page, Page::Cards, "Enter on a failed card jumps to Cards");
         let rows = screen_app(&app, 120, 24);
         assert!(rows[23].contains("Esc/Bksp back"), "jump from Failures: {:?}", rows[23]);
+    }
+
+    fn key(app: &mut App, code: crossterm::event::KeyCode) {
+        app.handle_key(crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE));
+    }
+
+    /// #338: Enter on a Cards row changes the screen (opens the card's session) or Enter is not offered and does nothing.
+    #[test]
+    fn enter_on_cards_shows_a_visible_change_or_is_not_offered() {
+        use crossterm::event::KeyCode;
+        let n = footer_app(Page::Cards, false).selectable().len();
+        let mut opened = 0;
+        for i in 0..n {
+            let mut a = footer_app(Page::Cards, false);
+            a.sel_for_test(i);
+            let before = screen_app(&a, 80, 24);
+            let filter = a.filter();
+            let offered = page_keys(&a).contains(&("Enter", "open"));
+            key(&mut a, KeyCode::Enter);
+            let after = screen_app(&a, 80, 24);
+            assert_eq!(a.filter(), filter, "row {i}: Enter changed the filter");
+            if offered {
+                opened += 1;
+                assert_eq!(a.page, Page::Sessions, "row {i}");
+                assert!(a.session.is_some(), "row {i}: no session open");
+                assert_ne!(before[1..23], after[1..23], "row {i}: Enter changed only the footer");
+            } else {
+                assert_eq!(before, after, "row {i}: Enter not offered, but the screen changed");
+            }
+        }
+        assert!(opened > 0, "no demo card opens a session");
+    }
+
+    /// #338: Roles, Enter, Enter, Esc gives Cards with the role filter; a second Esc gives Roles.
+    #[test]
+    fn esc_after_cards_enter_restores_the_role_filter() {
+        use crossterm::event::KeyCode;
+        let mut app = footer_app(Page::Roles, false);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.page, Page::Cards);
+        let role = app.filter();
+        assert_ne!(role, crate::app::Filter::All, "the jump sets a role filter");
+        // Select a card with a linked session, so the second Enter opens a view.
+        let rows = app.selectable().len();
+        if let Some(i) = (0..rows).find(|&i| {
+            app.sel_for_test(i);
+            app.card_opens()
+        }) {
+            app.sel_for_test(i);
+        }
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.filter(), role, "Enter changed the filter");
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.page, Page::Cards);
+        assert_eq!(app.session, None);
+        assert_eq!(app.filter(), role, "Esc did not bring back the role filter");
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.page, Page::Roles);
+        assert!(!app.quit);
     }
 
     #[test]
