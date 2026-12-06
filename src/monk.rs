@@ -92,7 +92,8 @@ pub fn fill(sessions: &mut [Session], now: i64) {
 /// no `refs/monk`, gives an empty list. No error is shown for either.
 fn read_refs(dir: &Path) -> Vec<Found> {
     let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(dir).args([
+    // core.longpaths: on Windows a ref whose loose file path is over MAX_PATH makes for-each-ref fail for every ref.
+    cmd.args(["-c", "core.longpaths=true", "-C"]).arg(dir).args([
         "for-each-ref",
         "--sort=-creatordate",
         &format!("--count={REF_LIMIT}"),
