@@ -142,6 +142,9 @@ $ loopview --json --claude-code tests/fixtures/claude_code --session d0000001 | 
 
 The host sets `--scope` and `--as`. It does so in the MCP server command or in the orchestrator that starts the agent. No tool argument can widen them. loopview does not check `--as`. The host must pass the caller's true session id. The scope root's `parent_id` can name a session outside the scope. That field is the caller's own metadata.
 
+The host sets `--tier` in the MCP server command or in the orchestrator that starts the agent, like `--scope` and `--as`. No tool argument can change it.
+`--tier summary|detail` sets how much each session row carries on `--json` and `--mcp`. `detail` is the full row and the default. `summary` keeps `id`, `source`, `health`, `age` (seconds since the last record, or null), `input_tokens`, `output_tokens` and `errors`. It adds `end_reason` and `pinned` only when the session has them. Summary has no free text in any section: no `title`, `reason`, `cause` or `next_action`. Flow cards keep `code`, `id`, `state`, `wire_stage` and `minutes_in_stage`. `alarms` keeps counts and the health colour. `rate_limits` keeps numbers only. `board` is the board name. `--tier` needs `--json` or `--mcp`, and `--tier summary` cannot go with `--session`, because summary rows have no requests.
+
 ## Watch events
 
 `--watch` keeps the process open. It reads a baseline first, then prints one line on stdout for each change. It prints no event line at start. Once the baseline is armed, it prints one `loopview: ready: N sessions in the baseline` line on stderr, so a person sees that it works. stdout stays NDJSON only, and the ready line is not an event.
