@@ -98,6 +98,7 @@ pub fn agent_pids(procs: &[Proc]) -> Vec<u32> {
 }
 
 /// Sets `health` on each session: `no data` when `procs` is None, None (`-`) when not recent.
+/// Hermes sessions take theirs from `hermes::set_health`: an ended one is `gone` at any age.
 /// A recent session is alive or stalled only when an agent process has its cwd; else it is gone.
 /// `codex_hold` is the hold-until time of Codex's window at 100% (last snapshot) (`ratelimit::codex_hold`). None where the caller
 /// has no rate limits. It holds only an open Codex `usage_limit` stop: that stop stays `limit_stopped` until then.

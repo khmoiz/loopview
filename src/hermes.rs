@@ -241,16 +241,17 @@ pub fn end_reason_code(raw: Option<&str>) -> Option<&'static str> {
 }
 
 /// Sets `health` on one Hermes session from the db times. Called from `procs::set_health`, the one place health is set.
-/// The record age is `last_activity` (else the newest record time). A session older than RECENT_SECS gets None (`-`,
-/// finished). With `ended_at` set it is `gone`. A running session with no activity column (old db) is `no data`.
-/// Otherwise it is `alive` within STALLED_SECS, else `stalled`.
+/// The age is the newest db time (`last_record`, the same time the `--since` window uses). With `ended_at` set it is
+/// `gone`, at any age. A session with no end older than RECENT_SECS gets None (`-`, finished), as Claude sessions do,
+/// so the default list does not show old crashed sessions as `stalled`. The default 2-hour window keeps only ages up
+/// to RECENT_SECS, so it never shows None. A running session with no activity column (old db) or no time at all is
+/// `no data`. Otherwise it is `alive` within STALLED_SECS, else `stalled`.
 pub fn set_health(s: &mut Session, now: i64) {
-    let at = s.last_activity.or(s.last_record);
-    let age = at.map(|t| (now - t).max(0));
+    let age = s.last_record.map(|t| (now - t).max(0));
     s.limit_reason = None;
     s.health = match (s.ended_at, age) {
-        (_, Some(a)) if a > RECENT_SECS => None,
         (Some(_), _) => Some("gone"),
+        (None, Some(a)) if a > RECENT_SECS => None,
         (None, _) if s.last_activity.is_none() => Some("no data"),
         (None, Some(a)) if a <= STALLED_SECS => Some("alive"),
         (None, _) => Some("stalled"),
