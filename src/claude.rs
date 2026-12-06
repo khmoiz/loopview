@@ -1065,6 +1065,14 @@ pub fn demo_sessions(text: &str, now: i64) -> Vec<Session> {
                 cwd: o.get("cwd").and_then(Value::as_str).map(str::to_string),
                 repo: o.get("repo").and_then(Value::as_str).map(str::to_string),
                 branch: o.get("branch").and_then(Value::as_str).map(str::to_string),
+                last_snapshot: o.get("last_snapshot").and_then(|s| {
+                    Some(crate::monk::Snapshot {
+                        ref_name: s.get("ref")?.as_str()?.to_string(),
+                        branch: s.get("branch")?.as_str()?.to_string(),
+                        age_secs: s.get("age_secs")?.as_i64()?,
+                        event: s.get("event")?.as_str()?.to_string(),
+                    })
+                }),
                 looping: o.get("health").and_then(Value::as_str) == Some("looping"),
                 card_hint: None,
                 // Hook marks as `[[time, "label"], ...]`: the detail view's hook line.

@@ -80,6 +80,11 @@ json sessions[].health
 json sessions[].id
 json sessions[].input_tokens
 json sessions[].last_record
+json sessions[].last_snapshot
+json sessions[].last_snapshot.age_secs
+json sessions[].last_snapshot.branch
+json sessions[].last_snapshot.event
+json sessions[].last_snapshot.ref
 json sessions[].limit_reason
 json sessions[].model
 json sessions[].output_tokens
@@ -153,6 +158,11 @@ mcp/get_session sessions[].health
 mcp/get_session sessions[].id
 mcp/get_session sessions[].input_tokens
 mcp/get_session sessions[].last_record
+mcp/get_session sessions[].last_snapshot
+mcp/get_session sessions[].last_snapshot.age_secs
+mcp/get_session sessions[].last_snapshot.branch
+mcp/get_session sessions[].last_snapshot.event
+mcp/get_session sessions[].last_snapshot.ref
 mcp/get_session sessions[].limit_reason
 mcp/get_session sessions[].model
 mcp/get_session sessions[].output_tokens
@@ -232,6 +242,11 @@ mcp/list_sessions sessions[].health
 mcp/list_sessions sessions[].id
 mcp/list_sessions sessions[].input_tokens
 mcp/list_sessions sessions[].last_record
+mcp/list_sessions sessions[].last_snapshot
+mcp/list_sessions sessions[].last_snapshot.age_secs
+mcp/list_sessions sessions[].last_snapshot.branch
+mcp/list_sessions sessions[].last_snapshot.event
+mcp/list_sessions sessions[].last_snapshot.ref
 mcp/list_sessions sessions[].limit_reason
 mcp/list_sessions sessions[].model
 mcp/list_sessions sessions[].output_tokens
@@ -270,6 +285,11 @@ mcp/recent_errors sessions[].health
 mcp/recent_errors sessions[].id
 mcp/recent_errors sessions[].input_tokens
 mcp/recent_errors sessions[].last_record
+mcp/recent_errors sessions[].last_snapshot
+mcp/recent_errors sessions[].last_snapshot.age_secs
+mcp/recent_errors sessions[].last_snapshot.branch
+mcp/recent_errors sessions[].last_snapshot.event
+mcp/recent_errors sessions[].last_snapshot.ref
 mcp/recent_errors sessions[].limit_reason
 mcp/recent_errors sessions[].model
 mcp/recent_errors sessions[].output_tokens
