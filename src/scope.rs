@@ -1,7 +1,7 @@
 //! `--scope` and `--as`: which sessions an agent may see. The host sets the scope at start, so the agent cannot widen it.
 //! `--as <ID>` is the caller's own session id (exact match). It is not `--session`, which picks request rows.
 //! Fail closed: an unknown caller id is an error at start, and at call time the caller sees no session.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::claude::Session;
 
@@ -47,38 +47,43 @@ pub fn apply(sessions: &mut Vec<Session>, scope: Scope, caller: Option<&str>) ->
     if !sessions.iter().any(|s| s.id == caller) {
         return Err(format!("--as {caller} matches no session id"));
     }
-    let parents: HashMap<&str, Option<&str>> =
-        sessions.iter().map(|s| (s.id.as_str(), s.parent_id.as_deref().filter(|p| *p != s.id))).collect();
-    let keep: Vec<bool> = sessions
-        .iter()
-        .map(|s| match scope {
-            Scope::Own => s.id == caller,
-            _ => reaches(&s.id, caller, &parents),
-        })
-        .collect();
+    let keep: Vec<bool> = match scope {
+        Scope::Own => sessions.iter().map(|s| s.id == caller).collect(),
+        _ => in_tree(sessions, caller),
+    };
     let mut keep = keep.into_iter();
     sessions.retain(|_| keep.next().unwrap_or(false));
     Ok(())
 }
 
-/// True when walking the parent chain from `start` reaches `caller`. A cycle that does not pass the caller stops
-/// at the repeated id, so the walk always ends.
-fn reaches(start: &str, caller: &str, parents: &HashMap<&str, Option<&str>>) -> bool {
-    let mut seen: Vec<&str> = Vec::new();
-    let mut cur = start;
-    loop {
-        if cur == caller {
-            return true;
-        }
-        if seen.contains(&cur) {
-            return false;
-        }
-        seen.push(cur);
-        match parents.get(cur).copied().flatten() {
-            Some(p) => cur = p,
-            None => return false,
+/// Marks the caller and every descendant, in one pass. Builds a parent -> children map once, then walks it
+/// breadth first from the caller. A visited set of ids stops a cycle, so the walk takes time linear in the sessions.
+fn in_tree(sessions: &[Session], caller: &str) -> Vec<bool> {
+    let mut by_id: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut kids: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, s) in sessions.iter().enumerate() {
+        by_id.entry(s.id.as_str()).or_default().push(i);
+        if let Some(p) = s.parent_id.as_deref().filter(|p| *p != s.id) {
+            kids.entry(p).or_default().push(i);
         }
     }
+    let mut keep = vec![false; sessions.len()];
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut queue: VecDeque<&str> = VecDeque::new();
+    seen.insert(caller);
+    queue.push_back(caller);
+    while let Some(id) = queue.pop_front() {
+        for &i in by_id.get(id).into_iter().flatten() {
+            keep[i] = true;
+        }
+        for &j in kids.get(id).into_iter().flatten() {
+            let child = sessions[j].id.as_str();
+            if seen.insert(child) {
+                queue.push_back(child);
+            }
+        }
+    }
+    keep
 }
 
 #[cfg(test)]
