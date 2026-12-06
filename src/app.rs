@@ -837,6 +837,8 @@ impl App {
                     if let Some(sid) = self.card_session(&id) {
                         self.go(Page::Sessions);
                         self.session = Some(sid);
+                    } else {
+                        self.status = Some("no session for this card".to_string());
                     }
                 }
                 Some(Target::Card(id)) => self.open_card(&id),

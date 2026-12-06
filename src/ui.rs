@@ -18,8 +18,8 @@ use crate::theme::{
     FLOW_RUN as RUN_C, FLOW_SEL as SEL_C, FLOW_STUCK as STUCK_C, FLOW_TEXT as TEXT_C,
 };
 
-const NO_METRICS: &str = "No data. Write runs/loop/metrics/latest.json (see demo/metrics.json).";
-const NO_AREAS: &str = "No data. Write runs/loop/metrics/latest.json (see demo/metrics.json).";
+const NO_METRICS: &str = "No data. Write runs/loop/metrics/latest.json (or try loopview --demo).";
+const NO_AREAS: &str = "No data. Write runs/loop/metrics/latest.json (or try loopview --demo).";
 
 pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
     let warn_h = u16::from(matches!(app.actions, Load::Invalid(_)));
@@ -188,7 +188,10 @@ fn header_parts(app: &App, t: &Theme) -> Vec<Part> {
     if g.is_empty() && !app.metrics.sessions.is_empty() {
         // Transcripts only: there is no metrics file to date, so the count of sessions read stands in.
         let n = app.metrics.sessions.len();
-        parts.push((None, vec![Span::styled(format!(" · {n} sessions"), t.text())]));
+        parts.push((
+            None,
+            vec![Span::styled(format!(" · {n} {}", if n == 1 { "session" } else { "sessions" }), t.text())],
+        ));
     } else {
         // Local time: `metrics 2026-12-05 13:44`, then the zone once (`EST`).
         let date = match crate::data::parse_iso(g) {
@@ -795,7 +798,7 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     let line = match app.metrics.age_hours(app.now) {
         Some(h) if h > 24 => Line::styled(
-            format!("Data age: {h} h, older than 24 h. Fix: write the metrics file (see demo/metrics.json)"),
+            format!("Data age: {h} h, older than 24 h. Fix: write the metrics file (or try loopview --demo)"),
             t.state(State::Amber),
         ),
         Some(h) => Line::styled(format!("Data age: {h} h"), t.dim()),
@@ -1756,7 +1759,7 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let text_num = [Kind::Text, Kind::Number, Kind::Number];
     let cards_body = section(f, cards_a, "Top 10 cards by tokens (Enter opens Cards)", t);
     table_fit(f, cards_body, &["Card", "In", "Out"], to_rows(&top_cards), &text_num, (sel < n).then_some(sel), t);
-    let jobs_body = section(f, jobs_a, "Top 10 jobs by tokens (Enter opens Resumes)", t);
+    let jobs_body = section(f, jobs_a, "Top 10 jobs by tokens (Enter opens CVs)", t);
     let [jobs_table, jobs_detail] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(jobs_body);
     table_fit(f, jobs_table, &["Job", "In", "Out"], to_rows(&top_jobs), &text_num, (sel >= n).then(|| sel - n), t);
     let detail = match sel.checked_sub(n).and_then(|i| top_jobs.get(i)) {
@@ -1841,7 +1844,12 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         let bar_w = (spark_body.width / tries.len() as u16).saturating_sub(1).max(1);
         let bars: Vec<Bar> = tries
             .iter()
-            .map(|(k, v)| Bar::default().value(v.round() as u64).label(Line::from(format!("try {k}"))))
+            .map(|(k, v)| {
+                Bar::default()
+                    .value(v.round() as u64)
+                    .text_value(count(Some(v.round() as u64)))
+                    .label(Line::from(format!("try {k}")))
+            })
             .collect();
         let chart = BarChart::default()
             .data(BarGroup::default().bars(&bars))
@@ -1993,7 +2001,7 @@ fn forecast_text(app: &App, key: &str, w: &crate::ratelimit::Window) -> Option<S
     Some(format!("{tail} top {id}"))
 }
 
-/// One session's requests: time, model, prompt and output tokens, tool names, error flag. Bksp goes back.
+/// One session's requests: time, model, prompt and output tokens, tool names, error flag. Esc/Bksp goes back.
 fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Session, t: &Theme) {
     // An old value gets its age, as an old limit snapshot does: `ctx 74% (12m ago)`.
     let age = ctx_age(s, app).and_then(crate::ratelimit::age_label).map(|a| format!(" {a}")).unwrap_or_default();
@@ -2008,7 +2016,8 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     // A limit stop names its reason here; the Health column shows only `limit`.
     let limit = s.limit_reason.map(|r| format!(" · {}", limit_label(r))).unwrap_or_default();
     // Parts drop whole while the title is too wide, the window rate first, so no number in it is cut.
-    let mut parts = [format!(" · window share {share}"), rate.unwrap_or_default(), ctx, limit, " (Bksp back)".into()];
+    let mut parts =
+        [format!(" · window share {share}"), rate.unwrap_or_default(), ctx, limit, " (Esc/Bksp back)".into()];
     for i in [1, 4, 3, 2, 0] {
         if format!("Session {id} requests{}", parts.concat()).chars().count() > width {
             parts[i].clear();
@@ -3437,7 +3446,8 @@ fn why_detail(c: &FlowCard, done: &[&str], w: usize, t: &Theme) -> Vec<Line<'sta
 const CORE_TIER: &str = "? keys · q quit";
 
 /// The footer keys of the current page as (key, label). A key is listed only when the key handler in
-/// app.rs acts on it on this page. `Bksp back` and `r reload` are handled on every page.
+/// app.rs acts on it on this page. `r reload` is handled on every page. `Esc/Bksp back` shows only while
+/// Esc goes back (a detail or a jump is open): on a top page Bksp does nothing, so the footer does not list it.
 fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
     let moves = match app.page {
         Page::Flow => app.flow_rows() > 0,
@@ -3447,11 +3457,9 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
     let opens =
         moves && app.page != Page::Flow && app.session.is_none() && (app.page != Page::Cards || app.card_opens());
     let mut keys = Vec::new();
-    let back = if app.esc_goes_back() { "Esc/Bksp" } else { "Bksp" };
-    // After a jump the back key goes first: the footer drops keys from the right, and Esc/Bksp back must show at 80 columns.
-    let back_first = app.esc_goes_back();
-    if back_first {
-        keys.push((back, "back"));
+    // The back key goes first: the footer drops keys from the right, and Esc/Bksp back must show at 80 columns.
+    if app.esc_goes_back() {
+        keys.push(("Esc/Bksp", "back"));
     }
     if moves {
         keys.push(("↑↓", "select"));
@@ -3464,9 +3472,6 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
         Page::Cards => keys.extend([("s", "sort"), ("f", "filter")]),
         Page::Sessions if app.session.is_none() => keys.push(("s", "sort")),
         _ => {}
-    }
-    if !back_first {
-        keys.push((back, "back"));
     }
     keys.push(("r", "reload"));
     keys
@@ -3543,10 +3548,9 @@ fn wrap_words(text: &str, width: usize) -> Vec<String> {
 
 fn flow(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let Some(flow) = app.flow.as_ref() else {
-        let msg = app
-            .flow_error
-            .clone()
-            .unwrap_or_else(|| format!("no flow data: write runs/loop/flow/{}.json (see demo/flow.json)", app.board));
+        let msg = app.flow_error.clone().unwrap_or_else(|| {
+            format!("no flow data: write runs/loop/flow/{}.json (or try loopview --demo)", app.board)
+        });
         return note(f, area, &msg, t);
     };
     // The page needs 80 columns and 24 rows: the title, the tabs and the keys line take 3 more.
@@ -3883,7 +3887,7 @@ fn queue_fit(l: &str, w: usize) -> Vec<String> {
 fn queue(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let Some(q) = &app.queue else {
         let why = app.queue_error.as_deref().unwrap_or("queue data missing");
-        return note(f, area, &format!("{why}. Write the queue file (see demo/queue.json)."), t);
+        return note(f, area, &format!("{why}. Write the queue file (or try loopview --demo)."), t);
     };
     let w = area.width as usize;
     let all = crate::plain::queue_lines(q);
@@ -3931,7 +3935,7 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         return note(
             f,
             area,
-            "No data. Write runs/loop/metrics/latest.json with a models section (see demo/metrics.json).",
+            "No data. Write runs/loop/metrics/latest.json with a models section (or try loopview --demo).",
             t,
         );
     }
@@ -4059,22 +4063,27 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "1 to 9, 0          jump to a page",
         "S                  Sessions. Needs a source flag:",
         "     --claude-code, --codex, --hermes, --demo",
-        "Health  looping · limit · alive · stalled >10m · gone · - old",
-        "Err     err failed · rep failed in the loop",
+        "Health             looping · limit · alive",
+        "                   stalled >10m · gone · - old",
+        "Err                err failed · rep failed in the loop",
         "Up / Down, j / k   move the selection",
         "Enter              open the selected row",
         "Backspace          clear filter, else go back",
         "s (Cards)          sort: worst state or card id",
-        "s (Sessions)       sort: newest, peak prompt, tool errors, turns",
+        "s (Sessions)       sort: newest, peak prompt, errors, turns",
         "f (Cards)          cycle the filter",
-        "r                  reload the metrics file",
+        "g (Flow)           cycle the lane",
+        "d (Flow)           toggle the done list",
+        "r                  reload the metrics and session sources",
+        "q                  quit",
+        "?                  show or hide this list",
         "Esc back / close; quits on a top page",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect();
     lines.extend(actions.iter().cloned());
-    let w = 56.min(area.width);
+    let w = 66.min(area.width);
     let h = (lines.len() as u16 + 2).min(area.height);
     let rect =
         Rect::new(area.x + (area.width.saturating_sub(w)) / 2, area.y + (area.height.saturating_sub(h)) / 2, w, h);
@@ -4481,7 +4490,7 @@ mod render_tests {
         let theme = Theme::new(true, false);
         assert_eq!(Some(cell_fg(with_age(12 * 60))), paint(&theme, AMBER_C).fg, "old ctx not amber");
         assert_ne!(Some(cell_fg(with_age(60))), paint(&theme, AMBER_C).fg, "fresh ctx marked");
-        for (age, want) in [(12 * 60, "ctx 33% (12m ago)"), (60, "ctx 33% (Bksp")] {
+        for (age, want) in [(12 * 60, "ctx 33% (12m ago)"), (60, "ctx 33% (Esc/Bksp")] {
             let mut app = with_age(age);
             app.session = Some(id.into());
             let (rows, _) = rows_of(app, Page::Sessions, 80, 24, false);
@@ -4795,7 +4804,8 @@ mod render_tests {
                 assert!(a.session.is_some(), "row {i}: no session open");
                 assert_ne!(before[1..23], after[1..23], "row {i}: Enter changed only the footer");
             } else {
-                assert_eq!(before, after, "row {i}: Enter not offered, but the screen changed");
+                assert_eq!(before[..23], after[..23], "row {i}: Enter not offered, but the body changed");
+                assert!(after[23].contains("no session for this card"), "row {i}: no status line: {:?}", after[23]);
             }
         }
         assert!(opened > 0, "no demo card opens a session");
@@ -4872,6 +4882,85 @@ mod render_tests {
         assert_eq!(tiers[3], "Tab page · ? keys · q quit");
         assert_eq!(tiers[4], "? keys · q quit");
         assert_eq!(footer_text(None, &tiers, 20), "? keys · q quit");
+    }
+
+    #[test]
+    fn footer_top_pages_never_list_bksp_back() {
+        for page in Page::ALL {
+            for (w, h) in [(80, 24), (120, 40)] {
+                let rows = screen_app(&footer_app(page, false), w, h);
+                assert!(!rows[h as usize - 1].contains("Bksp"), "{page:?} {w}: {:?}", rows[h as usize - 1]);
+            }
+        }
+        let rows = screen_app(&footer_app(Page::Sessions, true), 120, 40);
+        assert!(rows[39].contains("Esc/Bksp back"), "detail footer: {:?}", rows[39]);
+        assert!(rows.iter().any(|r| r.contains("(Esc/Bksp back)")), "detail title names the same keys");
+    }
+
+    #[test]
+    fn help_overlay_lists_q_question_g_d_and_says_r_reads_the_sessions() {
+        let mut app = footer_app(Page::Cards, false);
+        app.show_help = true;
+        let rows = screen_app(&app, 80, 40);
+        let row = |s: &str| rows.iter().find(|r| r.contains(s)).cloned();
+        for key in ["│q ", "│? ", "g (Flow)", "d (Flow)"] {
+            assert!(row(key).is_some(), "help lacks a row for {key:?}");
+        }
+        assert!(row("reload the metrics and session sources").is_some(), "r row does not say sessions");
+        assert!(row("rep failed in the loop").is_some(), "Err row cut: {rows:?}");
+        let col = |r: &str, s: &str| r.find(s).map(|b| r[..b].chars().count());
+        let health = row("looping").expect("Health row");
+        let err = row("err failed").expect("Err row");
+        assert_eq!(col(&health, "looping"), col(&err, "err failed"), "Health and Err rows not aligned");
+    }
+
+    #[test]
+    fn tokens_page_names_the_cvs_tab_and_labels_tries_in_k_and_m() {
+        let rows = screen_app(&footer_app(Page::Tokens, false), 120, 40);
+        assert!(rows.iter().any(|r| r.contains("Enter opens CVs")), "title names CVs");
+        assert!(!rows.iter().any(|r| r.contains("Resumes")), "title still names Resumes");
+        for r in &rows {
+            assert!(
+                !r.as_bytes().windows(6).any(|w| w.iter().all(u8::is_ascii_digit)),
+                "raw count on the chart: {r:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn header_says_one_session_in_the_singular() {
+        let mut app = footer_app(Page::Cards, false);
+        app.metrics.generated = String::new();
+        app.metrics.sessions.truncate(1);
+        let rows = screen_app(&app, 120, 40);
+        assert!(rows[0].contains(" · 1 session"), "{:?}", rows[0]);
+        assert!(!rows[0].contains("1 sessions"), "{:?}", rows[0]);
+    }
+
+    #[test]
+    fn enter_on_a_card_without_a_session_shows_a_status_line() {
+        use crossterm::event::KeyCode;
+        let n = footer_app(Page::Cards, false).selectable().len();
+        let mut hit = 0;
+        for i in 0..n {
+            let mut a = footer_app(Page::Cards, false);
+            a.sel_for_test(i);
+            if a.card_opens() {
+                continue;
+            }
+            key(&mut a, KeyCode::Enter);
+            assert_eq!(a.page, Page::Cards, "row {i}: Enter left Cards");
+            assert!(screen_app(&a, 80, 24)[23].contains("no session for this card"), "row {i}");
+            hit += 1;
+        }
+        assert!(hit > 0, "no demo card without a session");
+    }
+
+    #[test]
+    fn no_data_notes_name_the_demo_command_not_a_repo_path() {
+        for note in [NO_METRICS, NO_AREAS] {
+            assert!(!note.contains("demo/") && note.contains("loopview --demo"), "{note}");
+        }
     }
 
     #[test]

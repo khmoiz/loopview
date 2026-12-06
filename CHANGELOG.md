@@ -2,6 +2,15 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
+## Unreleased (v0.15.1)
+
+- Fixed: the help overlay lists `q`, `?`, `g` and `d`, says `r` also reads the session sources, and cuts no row. Its rows line up. Issue #340.
+- Fixed: top pages no longer show `Bksp back`. The footer lists `Esc/Bksp back` only while Esc goes back. Issue #340.
+- Fixed: the Tokens chart labels use `k` and `M` like the rest of the page. Issue #340.
+- Fixed: the header says `1 session` for one session, the Tokens title says `CVs`, and the session detail title says `Esc/Bksp back`. Issue #340.
+- Fixed: Enter on a Cards row with no linked session shows `no session for this card`. Issue #340.
+- Fixed: the TUI notes and the plain queue error name `loopview --demo`, not a `demo/` file. Issue #340.
+
 ## v0.15.0
 
 - Changed: the Sessions page reads the session sources again on `r` and when a source file changes (no timer). It keeps the selected session. The header shows `checked HH:MM`, and it updates on every source check. Issue #295.
