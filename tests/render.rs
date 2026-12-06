@@ -2051,7 +2051,8 @@ fn sessions_page_keeps_codex_names_and_a_three_digit_child_count_apart() {
         let lines: Vec<&str> = text.lines().collect();
         let row = lines.iter().find(|l| l.contains(" +100")).unwrap_or_else(|| panic!("parent row: {lines:#?}"));
         // The count ends, then at least one space, then the whole model name (from 120 columns the Branch cell sits between).
-        let next = if w >= 120 { " +100 -" } else { " +100 gpt-5.1-codex" };
+        // From 100 columns the Title column (`no data` here) sits between the Session and Branch cells.
+        let next = if w >= 120 { " +100 no data -" } else { " +100 gpt-5.1-codex" };
         assert!(row.contains(next) && row.contains(" gpt-5.1-codex "), "{row}");
         assert!(lines.iter().any(|l| l.contains("gpt-5-codex ")), "{lines:#?}");
     }
@@ -2190,7 +2191,8 @@ fn demo_shows_the_sessions_tab_with_every_health_word() {
     assert_eq!(first.health, Some("alive"), "newest first puts an alive session on top");
     app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let (detail, _) = screen(&app, &Theme::new(false, false), 120, 34);
-    assert!(detail.contains("Session 7f3a9c21 requests") && detail.contains("Read, Grep"), "{detail}");
+    // The newest title replaces the id in the detail header (the demo session has one).
+    assert!(detail.contains("Session Invented rate headroom requests") && detail.contains("Read, Grep"), "{detail}");
     assert!(!detail.contains("Hooks:"), "a session without hook marks has no hook line\n{detail}");
 }
 

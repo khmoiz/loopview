@@ -1,0 +1,3 @@
+{"type":"user","sessionId":"sess-ai-0006","timestamp":"2026-12-06T10:00:00Z","cwd":"/work/demo","message":{"role":"user","content":"synthetic prompt"}}
+{"type":"ai-title","sessionId":"sess-ai-0006","aiTitle":"Invented ai only"}
+{"type":"assistant","sessionId":"sess-ai-0006","timestamp":"2026-12-06T10:00:05Z","cwd":"/work/demo","requestId":"req_sess-ai-0006","message":{"id":"msg_sess-ai-0006","model":"model-a","content":[{"type":"text","text":"synthetic reply"}],"usage":{"input_tokens":3,"output_tokens":9}}}
