@@ -1265,7 +1265,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         )),
         legend_area,
     );
-    // Hidden with p: the list takes the whole body and no Detail pane is drawn.
+    // Hidden with i: the list takes the whole body and no Detail pane is drawn.
     if !app.cards_detail {
         return;
     }
@@ -3560,7 +3560,7 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
     }
     match app.page {
         Page::Flow => keys.extend([("g", "lane"), ("d", "done list")]),
-        Page::Cards => keys.extend([("s", "sort"), ("f", "filter"), ("p", "detail")]),
+        Page::Cards => keys.extend([("s", "sort"), ("f", "filter"), ("i", "detail")]),
         Page::Sessions if app.session.is_none() => keys.push(("s", "sort")),
         _ => {}
     }
@@ -4163,7 +4163,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "s (Cards)          sort: worst state or card id",
         "s (Sessions)       sort: newest, peak prompt, errors, turns",
         "f (Cards)          cycle the filter",
-        "p (Cards)          show or hide the Selected card pane",
+        "i (Cards)          show or hide the Selected card pane",
         "g (Flow)           cycle the lane",
         "d (Flow)           toggle the done list",
         "r                  reload the metrics and session sources",
@@ -4994,7 +4994,7 @@ mod render_tests {
                 let code = match key {
                     "↑↓" => KeyCode::Down,
                     "Enter" => KeyCode::Enter,
-                    "g" | "d" | "s" | "f" | "p" => KeyCode::Char(key.chars().next().expect("one char")),
+                    "g" | "d" | "s" | "f" | "i" => KeyCode::Char(key.chars().next().expect("one char")),
                     "Bksp" | "Esc/Bksp" | "r" => continue,
                     other => panic!("no key for footer entry {other} {label}"),
                 };

@@ -14,7 +14,7 @@ One line per change. Issue and PR numbers are in brackets.
 - Added: the Sessions list has a Title column (from 100 columns) and the session detail names the session by its newest title. The title comes from Claude Code `customTitle`, `agentName` or `aiTitle` (the newest line wins), the Codex thread name in `session_index.jsonl`, or Hermes `display_name`. `no data` when none. Issue #234.
 - Fixed: session titles drop escape sequences and control or format characters, and cap at 200 characters. Issue #234.
 - Added: `--json` and `--mcp` sessions have `title` (string or null). Schema version stays 1. Issue #234.
-- Added: `p` on Cards hides and shows the Selected card pane, so the list gets the body at 80x24. Footer and help name it. Issue #354.
+- Added: `i` on Cards hides and shows the Selected card pane, so the list gets the body at 80x24. Footer and help name it. `p` stays free for pins. Issue #354.
 - Fixed: the help overlay clears one column past its right border, so no list text shows beside it at 120x30. Issue #354.
 - Changed: the AGENT-GUIDE says the `--watch` ready line goes to stderr and stdout holds only NDJSON. Issue #354.
 

@@ -2725,7 +2725,7 @@ fn help_overlay_at_120x30_leaves_no_list_cell_beside_its_border() {
 }
 
 #[test]
-fn p_hides_and_shows_the_cards_detail_pane_and_the_list_takes_the_body() {
+fn i_hides_and_shows_the_cards_detail_pane_and_the_list_takes_the_body() {
     let mut app = demo_board();
     app.handle_key(key('3'));
     for (w, h) in [(80, 24), (160, 40)] {
@@ -2734,7 +2734,7 @@ fn p_hides_and_shows_the_cards_detail_pane_and_the_list_takes_the_body() {
         let shown_cards = card_rows(&shown);
         let mut hidden_app = demo_board();
         hidden_app.handle_key(key('3'));
-        hidden_app.handle_key(key('p'));
+        hidden_app.handle_key(key('i'));
         assert!(!hidden_app.cards_detail);
         let hidden = rows_of(&rows(&hidden_app, &Theme::new(true, false), w, h));
         assert!(!hidden.iter().any(|r| r.contains("Selected card")), "{w}x{h}: detail pane shown after p");
@@ -2743,8 +2743,8 @@ fn p_hides_and_shows_the_cards_detail_pane_and_the_list_takes_the_body() {
         if h == 24 {
             assert!(hidden_cards > shown_cards, "{w}x{h}: list did not get the body ({shown_cards} -> {hidden_cards})");
         }
-        // p again shows the pane.
-        hidden_app.handle_key(key('p'));
+        // i again shows the pane.
+        hidden_app.handle_key(key('i'));
         assert!(rows_of(&rows(&hidden_app, &Theme::new(true, false), w, h))
             .iter()
             .any(|r| r.contains("Selected card")));
@@ -2752,17 +2752,17 @@ fn p_hides_and_shows_the_cards_detail_pane_and_the_list_takes_the_body() {
 }
 
 #[test]
-fn p_is_named_in_the_cards_footer_and_the_help_overlay() {
+fn i_is_named_in_the_cards_footer_and_the_help_overlay() {
     let mut app = demo_board();
     app.handle_key(key('3'));
     assert!(
-        rows_of(&rows(&app, &Theme::new(true, false), 120, 30)).iter().any(|r| r.contains("p detail")),
-        "footer lacks p detail"
+        rows_of(&rows(&app, &Theme::new(true, false), 120, 30)).iter().any(|r| r.contains("i detail")),
+        "footer lacks i detail"
     );
     app.show_help = true;
     assert!(
-        rows_of(&rows(&app, &Theme::new(true, false), 120, 30)).iter().any(|r| r.contains("p (Cards)")),
-        "help lacks p row"
+        rows_of(&rows(&app, &Theme::new(true, false), 120, 30)).iter().any(|r| r.contains("i (Cards)")),
+        "help lacks i row"
     );
 }
 
