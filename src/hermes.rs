@@ -9,7 +9,7 @@ use std::process::Command;
 use serde::Deserialize;
 
 use crate::claude::{Ingest, Session, Source};
-use crate::procs::STALLED_SECS;
+use crate::procs::{RECENT_SECS, STALLED_SECS};
 
 pub fn default_db() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join(".hermes/state.db")
@@ -241,15 +241,17 @@ pub fn end_reason_code(raw: Option<&str>) -> Option<&'static str> {
 }
 
 /// Sets `health` on one Hermes session from the db times. Called from `procs::set_health`, the one place health is set.
-/// The age is the newest db time (`last_record`, the same time the `--since` window uses), so a session the window
-/// keeps always gets a health value; it is never null. With `ended_at` set it is `gone`, at any age. A running
-/// session with no activity column (old db) or no time at all is `no data`. Otherwise it is `alive` within
-/// STALLED_SECS, else `stalled`.
+/// The age is the newest db time (`last_record`, the same time the `--since` window uses). With `ended_at` set it is
+/// `gone`, at any age. A session with no end older than RECENT_SECS gets None (`-`, finished), as Claude sessions do,
+/// so the default list does not show old crashed sessions as `stalled`. The default 2-hour window keeps only ages up
+/// to RECENT_SECS, so it never shows None. A running session with no activity column (old db) or no time at all is
+/// `no data`. Otherwise it is `alive` within STALLED_SECS, else `stalled`.
 pub fn set_health(s: &mut Session, now: i64) {
     let age = s.last_record.map(|t| (now - t).max(0));
     s.limit_reason = None;
     s.health = match (s.ended_at, age) {
         (Some(_), _) => Some("gone"),
+        (None, Some(a)) if a > RECENT_SECS => None,
         (None, _) if s.last_activity.is_none() => Some("no data"),
         (None, Some(a)) if a <= STALLED_SECS => Some("alive"),
         (None, _) => Some("stalled"),

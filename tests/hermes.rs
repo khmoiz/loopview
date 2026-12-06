@@ -199,7 +199,7 @@ fn running_ended_and_stalled_subagents_get_alive_gone_and_stalled() {
     assert_eq!(session(&all, "h-run").health, Some("alive"));
     assert_eq!(session(&all, "h-stall").health, Some("stalled"));
     assert_eq!(session(&all, "h-end").health, Some("gone"));
-    assert_eq!(session(&all, "h-old").health, Some("stalled"), "idle and not ended is stalled, never null");
+    assert_eq!(session(&all, "h-old").health, None, "idle past the recent window shows `-`");
 }
 
 #[test]
