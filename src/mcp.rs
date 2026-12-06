@@ -494,6 +494,25 @@ mod tests {
         serde_json::from_slice(out.split(|b| *b == b'\n').next().unwrap()).unwrap()
     }
 
+    /// Text of the MCP reply holds no raw control byte when cwd and branch carry ESC, OSC 52, BEL and newline.
+    /// The reply is JSON, so the control bytes arrive escaped (`\u001b`), and the agent still gets the true path.
+    #[test]
+    fn list_sessions_text_has_no_raw_control_byte_from_cwd_or_branch() {
+        let tainted = Session {
+            cwd: Some("/w/\x1b]52;c;SGk=\x07evil\n".into()),
+            branch: Some("feat/\x1b[2J\x07x\n".into()),
+            ..sess("s1", 1000, 0)
+        };
+        let reply = run(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_sessions","arguments":{}}}"#,
+            vec![tainted],
+        );
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(!text.bytes().any(|b| b < 0x20), "raw control byte in MCP text");
+        let body: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(body["sessions"][0]["cwd"], "/w/\x1b]52;c;SGk=\x07evil\n", "--mcp keeps the true value");
+    }
+
     #[test]
     fn list_sessions_names_the_card_of_each_session() {
         let linked = Session { cwd: Some("/w/t_api12".into()), ..sess("s1", 1000, 0) };

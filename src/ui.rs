@@ -23,7 +23,43 @@ use crate::theme::{
 const NO_METRICS: &str = "No data. Write runs/loop/metrics/latest.json (or try loopview --demo).";
 const NO_AREAS: &str = "No data. Write runs/loop/metrics/latest.json (or try loopview --demo).";
 
+/// Draws the whole frame, then cleans it once. The buffer pass is the backstop for every cell, see `clean_buffer`.
 pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
+    draw_widgets(f, app, t);
+    clean_buffer(f.buffer_mut());
+}
+
+/// The render boundary. Each cell symbol goes through the title cleaner (`claude::title_text`): C0 and C1 controls,
+/// ESC sequences, and bidi or stray format chars go. Joiners and tag chars stay where the cleaner keeps them, inside
+/// emoji, flag and Indic or Arabic sequences. A cell that cleans to nothing becomes a space, so the layout keeps its width.
+pub fn clean_buffer(buf: &mut ratatui::buffer::Buffer) {
+    let w = buf.area.width as usize;
+    let syms: Vec<String> = buf.content.iter().map(|c| c.symbol().to_string()).collect();
+    for (i, cell) in buf.content.iter_mut().enumerate() {
+        let sym = &syms[i];
+        if !sym.chars().any(|c| c.is_control() || crate::plain::is_format(c)) {
+            continue;
+        }
+        // A joiner ends its cell (`ی` + ZWNJ), so the cleaner needs the next cell's first char to keep it.
+        let next = if w > 0 && (i + 1) % w != 0 { syms[i + 1].chars().next() } else { None };
+        let cleaned = match next {
+            Some(n) => {
+                let full = format!("{sym}{n}");
+                let mut c = crate::claude::title_text(&full).unwrap_or_default();
+                if c.ends_with(n) {
+                    c.pop();
+                }
+                c
+            }
+            None => crate::claude::title_text(sym).unwrap_or_default(),
+        };
+        if cleaned != *sym {
+            cell.set_symbol(if cleaned.is_empty() { " " } else { &cleaned });
+        }
+    }
+}
+
+fn draw_widgets(f: &mut Frame, app: &App, t: &Theme) {
     let warn_h = u16::from(matches!(app.actions, Load::Invalid(_)));
     let [head, tabs, body, warn, foot] = Layout::vertical([
         Constraint::Length(1),
@@ -158,9 +194,45 @@ const HEADER_DROPS: [Seg; 12] = [
 /// A header part: the step that drops it (None: never dropped) and its spans, in display order.
 type Part = (Option<Seg>, Vec<Span<'static>>);
 
+/// The Flow file's text, cleaned for display. Agents write the file, so each text field goes through `sess_text`.
+/// Only the copy the screen draws is changed. `--json` and `--mcp` read the raw file.
+fn clean_flow(flow: &Flow) -> Flow {
+    let o = |x: &Option<String>| x.as_deref().map(sess_text);
+    let v = |xs: &[String]| xs.iter().map(|x| sess_text(x)).collect::<Vec<String>>();
+    let mut out = flow.clone();
+    out.board = sess_text(&flow.board);
+    out.owner = v(&flow.owner);
+    out.advisor = v(&flow.advisor);
+    out.listed_groups = v(&flow.listed_groups);
+    for c in &mut out.cards {
+        c.card = sess_text(&c.card);
+        c.code = sess_text(&c.code);
+        c.title = sess_text(&c.title);
+        c.group = sess_text(&c.group);
+        c.status = sess_text(&c.status);
+        c.stage = sess_text(&c.stage);
+        c.action = sess_text(&c.action);
+        c.reason = sess_text(&c.reason);
+        c.cause = sess_text(&c.cause);
+        c.next_action = sess_text(&c.next_action);
+        c.next_stage = sess_text(&c.next_stage);
+        c.wire_stage = sess_text(&c.wire_stage);
+        c.profile = o(&c.profile);
+        c.served_model = o(&c.served_model);
+        c.model_source = o(&c.model_source);
+        c.model_pin = o(&c.model_pin);
+        c.profile_default = o(&c.profile_default);
+        c.detour_from = o(&c.detour_from);
+        c.refused = o(&c.refused);
+        c.parents = v(&c.parents);
+        c.open_parents = v(&c.open_parents);
+    }
+    out
+}
+
 fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
     if let (Page::Flow, Some(flow)) = (app.page, app.flow.as_ref()) {
-        return flow_header(flow, app, t);
+        return flow_header(&clean_flow(flow), app, t);
     }
     let parts = header_parts(app, t);
     let mut line = Line::default();
@@ -677,8 +749,8 @@ fn clip(s: &str, max: usize) -> String {
 /// When some do not fit, the cell ends in ` +N` (N = tools not shown), and a later tool is dropped before the mark
 /// is. If the first entry fits alone but not with its mark, it is shown alone. A name is cut (its count kept, `…`
 /// inside the name) only when the first entry alone does not fit.
-fn top_tools(tools: &[(&String, &u64)], w: usize) -> String {
-    let Some(&(name, count)) = tools.first() else { return String::new() };
+fn top_tools(tools: &[(String, &u64)], w: usize) -> String {
+    let Some((name, count)) = tools.first().map(|(n, c)| (n.clone(), **c)) else { return String::new() };
     let all: Vec<String> = tools.iter().map(|(n, c)| format!("{n} {c}")).collect();
     let whole = all.join(", ");
     if whole.cols() <= w {
@@ -698,7 +770,7 @@ fn top_tools(tools: &[(&String, &u64)], w: usize) -> String {
     if room == 0 {
         clip(&all[0], w)
     } else {
-        format!("{} {count}", clip(name, room))
+        format!("{} {count}", clip(&name, room))
     }
 }
 
@@ -799,7 +871,7 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let mut spans = vec![Span::styled("Overall  ", t.dim()), state_span(app.metrics.overall, t)];
     // The cause goes whole or not at all: a clipped cause reads as a wrong fact.
     if let Some(x) = cause {
-        let seg = format!("  ·  cause: {} {}", x.name, value_text(x.value));
+        let seg = format!("  ·  cause: {} {}", sess_text(&x.name), value_text(x.value));
         if Line::from(spans.clone()).width() + seg.cols() <= area.width as usize {
             spans.push(Span::styled(seg, t.state(x.state)));
         }
@@ -902,7 +974,7 @@ fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
         .map(|(x, (thr, val))| {
             let mut cells = Vec::new();
             if w[0] > 0 {
-                cells.push(Cell::from(clip_words(&x.name, w[0])));
+                cells.push(Cell::from(clip_words(&sess_text(&x.name), w[0])));
             }
             if w[1] > 0 {
                 cells.push(Cell::from(val.clone()));
@@ -1008,7 +1080,7 @@ struct Bars<'a> {
 }
 
 fn bars_panel(f: &mut Frame, area: Rect, b: &Bars, t: &Theme) {
-    let body = section(f, area, &format!("{} · {}", b.title, b.now), t);
+    let body = section(f, area, &format!("{} · {}", sess_text(b.title), sess_text(&b.now)), t);
     if body.height < 3 || body.width < 8 {
         return;
     }
@@ -1255,7 +1327,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let name = {
                 // A two-column marker cell (`⚠ `, or two spaces when the card is not heavy), so the codes line up.
                 let mark = if c.heavy == Some(true) { "⚠ " } else { "  " };
-                format!("{mark}{}", clip_words(&app.metrics.name(&c.id), name_w.saturating_sub(2)))
+                format!("{mark}{}", clip_words(&sess_text(&app.metrics.name(&c.id)), name_w.saturating_sub(2)))
             };
             let mut cells =
                 vec![Cell::from(Line::from(Span::styled(card_state_text(s), t.card_state(s)))), Cell::from(name)];
@@ -1263,7 +1335,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 cells.push(Cell::from(c.tries.to_string()));
             }
             if show_pass {
-                cells.push(Cell::from(clip(&c.first_pass_text(), pass_nat)));
+                cells.push(Cell::from(clip(&sess_text(&c.first_pass_text()), pass_nat)));
             }
             if show_final {
                 cells.push(Cell::from(clip(&card_final_text(app, c), final_w)));
@@ -1305,17 +1377,19 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Some(c) => {
             // Values are not clipped: the paragraph wraps them at whole words (no cut number).
             let label_w = usize::MAX;
-            let worker =
-                c.executor.as_deref().map_or("no data".to_string(), |n| profile_label(&app.metrics, n, label_w));
+            let worker = c
+                .executor
+                .as_deref()
+                .map_or("no data".to_string(), |n| sess_text(&profile_label(&app.metrics, n, label_w)));
             let mut names = c.reviewers.clone();
             names.sort();
             names.dedup();
             let review = if names.is_empty() {
                 "no data".to_string()
             } else {
-                names.iter().map(|n| profile_label(&app.metrics, n, label_w)).collect::<Vec<_>>().join("; ")
+                names.iter().map(|n| sess_text(&profile_label(&app.metrics, n, label_w))).collect::<Vec<_>>().join("; ")
             };
-            let trail = c.trail().join(" → ");
+            let trail = c.trail().iter().map(|t| sess_text(t)).collect::<Vec<_>>().join(" → ");
             // The live session on this card: the newest one whose folder or branch names the card id.
             let linked = app
                 .metrics
@@ -1329,15 +1403,15 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let lines = vec![
                 Line::from(vec![
                     Span::styled("Code    ", t.dim()),
-                    Span::styled(c.code.clone().unwrap_or_else(|| "no data".into()), t.text()),
+                    Span::styled(c.code.as_deref().map(sess_text).unwrap_or_else(|| "no data".into()), t.text()),
                 ]),
                 Line::from(vec![
                     Span::styled("Title   ", t.dim()),
-                    Span::styled(c.title.clone().unwrap_or_else(|| "no data".into()), t.text()),
+                    Span::styled(c.title.as_deref().map(sess_text).unwrap_or_else(|| "no data".into()), t.text()),
                 ]),
                 Line::from(vec![
                     Span::styled("Card    ", t.dim()),
-                    Span::styled(format!("{} · {session}", c.id), t.text()),
+                    Span::styled(format!("{} · {session}", sess_text(&c.id)), t.text()),
                 ]),
                 Line::from(vec![
                     Span::styled("State   ", t.dim()),
@@ -1451,7 +1525,7 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .map(|a| {
             let cs = executor_cards(&app.metrics, &a.name);
             vec![
-                profile_label(&app.metrics, &a.name, ex_body.width as usize),
+                sess_text(&profile_label(&app.metrics, &a.name, ex_body.width as usize)),
                 cs.len().to_string(),
                 // Same cards[] source as Card outcomes: done in one try over done.
                 pct(first_pass_rate(&cs)),
@@ -1475,7 +1549,7 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .iter()
         .map(|a| {
             vec![
-                profile_label(&app.metrics, &a.name, rv_body.width as usize),
+                sess_text(&profile_label(&app.metrics, &a.name, rv_body.width as usize)),
                 num_opt(a.verdicts),
                 pct(a.reject_rate),
                 num_opt(a.cards_reviewed),
@@ -1586,7 +1660,7 @@ fn outcome_rows(cards: &[data::Card]) -> Vec<Vec<String>> {
             let escalated = cs.iter().filter(|c| c.escalations > 0).count();
             let no_ack = cs.iter().filter(|c| c.done_without_ack.unwrap_or(c.done && !c.acked)).count();
             vec![
-                name,
+                sess_text(&name),
                 n.to_string(),
                 done.to_string(),
                 first.to_string(),
@@ -1610,7 +1684,7 @@ fn num_opt(v: Option<u64>) -> String {
 
 fn group_cells(g: &Group) -> Vec<String> {
     vec![
-        g.name.clone(),
+        sess_text(&g.name),
         g.count.to_string(),
         tokens_mean(g.tokens_in_mean),
         tokens_mean(g.tokens_out_mean),
@@ -1812,14 +1886,16 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let s = c.state();
             let mut cells = vec![
                 Cell::from(Line::from(Span::styled(card_state_text(s), t.card_state(s)))),
-                Cell::from(c.id.clone()),
+                Cell::from(sess_text(&c.id)),
             ];
             if show_finding {
                 cells.push(Cell::from(finding.clone()));
             }
             if show_worker {
-                let worker =
-                    c.executor.as_deref().map_or("no data".to_string(), |n| worker_cell(&app.metrics, n, worker_w));
+                let worker = c
+                    .executor
+                    .as_deref()
+                    .map_or("no data".to_string(), |n| sess_text(&worker_cell(&app.metrics, n, worker_w)));
                 cells.push(Cell::from(worker));
             }
             Row::new(cells)
@@ -1858,7 +1934,7 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let n = top_cards.len();
     // Two 10-column numbers and two gaps leave the rest of the row for the name.
     let to_rows = |rows: &[(String, Option<u64>, Option<u64>)]| -> Vec<Vec<String>> {
-        rows.iter().map(|(id, i, o)| vec![app.metrics.name(id), count(*i), count(*o)]).collect()
+        rows.iter().map(|(id, i, o)| vec![sess_text(&app.metrics.name(id)), count(*i), count(*o)]).collect()
     };
     let text_num = [Kind::Text, Kind::Number, Kind::Number];
     let cards_body = section(f, cards_a, "Top 10 cards by tokens (Enter opens Cards)", t);
@@ -1870,7 +1946,7 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     table_fit(f, jobs_table, &["Job", "In", "Out"], to_rows(&top_jobs), &text_num, (sel >= n).then(|| sel - n), t);
     let detail = match sel.checked_sub(n).and_then(|i| top_jobs.get(i)) {
         Some((id, _, _)) => {
-            let name = app.metrics.name(id);
+            let name = sess_text(&app.metrics.name(id));
             let line = if name == *id { format!("Job {id}") } else { format!("Job {id} · {name}") };
             Line::styled(clip(&line, jobs_body.width as usize), t.text())
         }
@@ -1883,7 +1959,7 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             // The usage items with no span carry role "not_in_span"; name them plainly.
             let label = match (kind, g.name.as_str()) {
                 ("role", "not_in_span") => "other (no span)".to_string(),
-                _ => format!("{kind}: {}", g.name),
+                _ => format!("{kind}: {}", sess_text(&g.name)),
             };
             // Fill is per model; the other groups leave the cell empty.
             let fill = if kind == "model" { pct(app.metrics.model_fill(&g.name)) } else { String::new() };
@@ -1907,7 +1983,7 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .filter_map(|m| {
             let f = app.metrics.model_fill(&m.name)?;
             Some((
-                format!("model: {}", m.name),
+                format!("model: {}", sess_text(&m.name)),
                 String::new(),
                 app.metrics.model_peak(&m.name),
                 app.metrics.window_of(&m.name),
@@ -1978,8 +2054,7 @@ fn session_peaks(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .map(|name| {
             let n = m.sessions.iter().filter(|s| s.model.as_deref() == Some(*name)).count();
             let fill = m.model_fill(name).map_or("-".to_string(), |x| pct(Some(x)));
-            let cells =
-                vec![name.to_string(), n.to_string(), count(m.model_peak(name)), count(m.window_of(name)), fill];
+            let cells = vec![sess_text(name), n.to_string(), count(m.model_peak(name)), count(m.window_of(name)), fill];
             row_right(cells, &[1, 2, 3, 4])
         })
         .collect();
@@ -2004,8 +2079,19 @@ fn session_peaks(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 }
 
 /// The model name without its `claude-` prefix; `?` when unknown.
-fn short_claude(m: Option<&str>) -> &str {
-    m.map_or("?", |m| m.strip_prefix("claude-").unwrap_or(m))
+fn short_claude(m: Option<&str>) -> String {
+    let c = m.map(sess_text).unwrap_or_default();
+    if c.is_empty() {
+        return "?".to_string();
+    }
+    c.strip_prefix("claude-").unwrap_or(&c).to_string()
+}
+
+/// The one cleaning point for session text the TUI shows: model, provider, tool names, branch, title, card, snapshot.
+/// The text is untrusted. `claude::title_text` removes escape sequences, C0/C1 controls and bidi or format chars,
+/// and keeps one line. Blank after cleaning gives "". Every new session text cell goes through this.
+fn sess_text(raw: &str) -> String {
+    crate::claude::title_text(raw).unwrap_or_default()
 }
 
 /// The Health column text: `limit` for a limit stop (the reason is in the detail view), else the health word or `-`.
@@ -2116,7 +2202,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     let share = s.window_share.map_or("no data".to_string(), |p| format!("{:.0}%", p * 100.0));
     // The newest title replaces the id when the tool wrote one; a long title ends in `…`.
     let id: String = match s.title.as_deref() {
-        Some(t) => clip(t, 40),
+        Some(t) => clip(&sess_text(t), 40),
         None => s.id.cut_cols(8),
     };
     // The sub-header adds the window rate of the session's tool: `· claude 5h +4.1%/h`. It is dropped when the
@@ -2143,8 +2229,9 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
         let text = match &s.last_snapshot {
             Some(snap) => {
                 let age = crate::monk::age_text(snap.age_secs);
-                let full = format!("saved: {} {} ({})", snap.branch, age, snap.event);
-                let short = format!("saved: {} {}", snap.branch, age);
+                let (branch, event) = (sess_text(&snap.branch), sess_text(&snap.event));
+                let full = format!("saved: {branch} {age} ({event})");
+                let short = format!("saved: {branch} {age}");
                 [full, short, format!("saved: {age}")]
                     .into_iter()
                     .find(|t| t.cols() <= width)
@@ -2187,11 +2274,11 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
         .requests
         .iter()
         .map(|r| {
-            let names: Vec<String> = r.tools.iter().map(|n| n.to_string()).collect();
+            let names: Vec<String> = r.tools.iter().map(|n| sess_text(n)).collect();
             let tools = whole_entries(&names, tools_w);
             let cells = vec![
                 crate::claude::hms(r.time, app.utc_offset),
-                clip_words(short_claude(r.model.as_deref()), w[1]),
+                clip_words(&short_claude(r.model.as_deref()), w[1]),
                 count(Some(r.prompt)),
                 count(Some(r.output)),
                 // `rep` adds to `err`, never hides it: a loop row is still a failed request.
@@ -2339,11 +2426,14 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             }
             v[SCol::Session as usize] = cell;
             // The newest title the tool wrote; a missing one is `no data`, never a guess.
-            v[SCol::Title as usize] = s.title.clone().unwrap_or_else(|| "no data".to_string());
-            v[SCol::Branch as usize] = s.branch.clone().unwrap_or_else(|| "-".to_string());
-            v[SCol::Card as usize] = crate::cardlink::card_of(s, &ids).unwrap_or_else(|| "-".to_string());
-            v[SCol::Model as usize] = short_claude(s.model.as_deref()).to_string();
-            v[SCol::Provider as usize] = s.provider.clone().unwrap_or_else(|| "no data".to_string());
+            v[SCol::Title as usize] = s.title.as_deref().map(sess_text).unwrap_or_else(|| "no data".to_string());
+            v[SCol::Branch as usize] =
+                s.branch.as_deref().map(sess_text).filter(|b| !b.is_empty()).unwrap_or_else(|| "-".to_string());
+            v[SCol::Card as usize] =
+                crate::cardlink::card_of(s, &ids).map(|c| sess_text(&c)).unwrap_or_else(|| "-".to_string());
+            v[SCol::Model as usize] = short_claude(s.model.as_deref());
+            v[SCol::Provider as usize] =
+                s.provider.as_deref().map(sess_text).filter(|p| !p.is_empty()).unwrap_or_else(|| "no data".to_string());
             v[SCol::Turns as usize] = s.turns.to_string();
             v[SCol::Tools as usize] = s.tool_calls.to_string();
             v[SCol::Errors as usize] = s.tool_errors.to_string();
@@ -2401,7 +2491,8 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .map(|(i, &(s, _))| {
             let mut tools: Vec<(&String, &u64)> = s.tools.iter().collect();
             tools.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-            let shown = top_tools(&tools, tools_w);
+            let cleaned: Vec<(String, &u64)> = tools.iter().map(|(n, c)| (sess_text(n), *c)).collect();
+            let shown = top_tools(&cleaned, tools_w);
             // A Hermes row with tool calls but no names it can read says so; `-` is for a row with no calls.
             let top = if shown.is_empty() && matches!(s.source, crate::claude::Source::Hermes) && s.tool_calls > 0 {
                 "no data".to_string()
@@ -2532,7 +2623,7 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .metrics
                 .top_rows("top_jobs")
                 .iter()
-                .map(|(id, i, o)| vec![app.metrics.name(id), count(*i), count(*o)])
+                .map(|(id, i, o)| vec![sess_text(&app.metrics.name(id)), count(*i), count(*o)])
                 .collect();
             table_fit(f, table_a, &["Job", "In", "Out"], rows, &[Kind::Text, Kind::Number, Kind::Number], None, t);
         }
@@ -3724,12 +3815,14 @@ fn wrap_words(text: &str, width: usize) -> Vec<String> {
 }
 
 fn flow(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
-    let Some(flow) = app.flow.as_ref() else {
+    let Some(raw) = app.flow.as_ref() else {
         let msg = app.flow_error.clone().unwrap_or_else(|| {
             format!("no flow data: write runs/loop/flow/{}.json (or try loopview --demo)", app.board)
         });
         return note(f, area, &msg, t);
     };
+    // The Flow file is written by agents: every text field is cleaned once, here.
+    let flow = &clean_flow(raw);
     // The page needs 80 columns and 24 rows: the title, the tabs and the keys line take 3 more.
     if area.width < 80 || area.height + 3 < 24 {
         return note(f, area, "terminal too small: 80x24 at least", t);
@@ -3884,7 +3977,8 @@ fn health_spans(flow: &Flow, app: &App, t: &Theme) -> Vec<Span<'static>> {
         "green" => vec![Span::styled("✓ Health green", t.dim())],
         "amber" | "red" => {
             let (mark, style) = if state == "amber" { ("▲", paint(t, AMBER_C)) } else { ("✕", paint(t, STUCK_C)) };
-            let why = if cause.is_empty() { state.clone() } else { format!("{state}: {cause}") };
+            let why =
+                if cause.is_empty() { state.clone() } else { format!("{}: {}", sess_text(&state), sess_text(&cause)) };
             vec![Span::styled(format!("{mark} Health {why} · press 2"), style)]
         }
         _ => vec![Span::styled("? Health no data · press 2", t.dim())],
@@ -3921,10 +4015,10 @@ fn engine_spans(flow: &Flow, narrow: bool, offset: i64, t: &Theme) -> Vec<Span<'
     let errors = if e.errors == 0 { "no errors".to_string() } else { format!("{} errors", e.errors) };
     let mut rest = format!(" · {errors}");
     if let Some((code, _)) = e.refused.first() {
-        rest += &format!(" · {code} release refused");
+        rest += &format!(" · {} release refused", sess_text(code));
     }
     if let Some(r) = &e.last_release {
-        rest += &format!(" · last release {r}");
+        rest += &format!(" · last release {}", sess_text(r));
     }
     if flow.held > 0 {
         let noun = if flow.held == 1 { "card" } else { "cards" };
@@ -4089,7 +4183,7 @@ fn queue(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .roles
         .iter()
         .map(|(role, depth, oldest, running)| {
-            vec![crate::check::visible(role), depth.to_string(), crate::plain::age(*oldest), running.to_string()]
+            vec![sess_text(role), depth.to_string(), crate::plain::age(*oldest), running.to_string()]
         })
         .collect();
     let kinds = [Kind::Text, Kind::Number, Kind::Number, Kind::Number];
@@ -4133,7 +4227,12 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             .iter()
             .map(|m| {
                 let cards = app.metrics.cards.iter().filter(|c| card_model(&app.metrics, c) == m.name).count();
-                vec![m.name.clone(), cards.to_string(), m.profiles.join(", "), tokens_mean(m.tokens_per_run)]
+                vec![
+                    sess_text(&m.name),
+                    cards.to_string(),
+                    sess_text(&m.profiles.join(", ")),
+                    tokens_mean(m.tokens_per_run),
+                ]
             })
             .collect();
         let [detail_area, cards_area] =
@@ -4163,7 +4262,7 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                         .and_then(|e| app.metrics.profiles.get(e))
                         .map_or("no data".to_string(), |p| model_shown(p.seen.as_deref(), p.configured.as_deref()));
                     vec![
-                        c.code.clone().unwrap_or_else(|| c.id.clone()),
+                        sess_text(&c.code.clone().unwrap_or_else(|| c.id.clone())),
                         model,
                         count(c.tokens_in),
                         count(c.tokens_out),
@@ -4205,8 +4304,8 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .models
         .iter()
         .map(|m| {
-            let flags = if m.flags.is_empty() { "none".to_string() } else { m.flags.join(", ") };
-            let mut cells = vec![m.name.clone(), num_opt(m.runs), count(m.fresh_in)];
+            let flags = if m.flags.is_empty() { "none".to_string() } else { sess_text(&m.flags.join(", ")) };
+            let mut cells = vec![sess_text(&m.name), num_opt(m.runs), count(m.fresh_in)];
             if wide {
                 cells.push(count(m.cache_write));
             }
@@ -4749,6 +4848,163 @@ mod render_tests {
         let row = rows.iter().find(|r| r.contains("7f3a9c21")).expect("demo row");
         assert!(row.contains("Invented red title"), "{row:?}");
         assert!(!row.contains('\x1b') && !row.contains("[31m") && !row.contains("52;c"), "{row:?}");
+    }
+
+    /// A branch with ESC, OSC 52, BEL and a newline shows as clean text in the Branch column: no control byte on screen.
+    #[test]
+    fn sessions_branch_is_clean_on_screen() {
+        let mut app = demo_with_limits(false);
+        for s in app.metrics.sessions.iter_mut().filter(|s| s.id.starts_with("7f3a9c21")) {
+            s.branch = Some("feat/\x1b]52;c;SGk=\x07x\nrm\x1b[31m".into());
+        }
+        let (rows, _) = rows_of(app, Page::Sessions, 160, 40, false);
+        let row = rows.iter().find(|r| r.contains("7f3a9c21")).expect("demo row");
+        assert!(row.contains("feat/x rm"), "{row:?}");
+        assert!(!row.chars().any(|c| c.is_control()), "control char on screen: {row:?}");
+    }
+
+    /// Every session text field, from each source, holds ESC, OSC 52, OSC 8, BEL, C1 CSI, RLO and a newline.
+    /// No TUI page, the session detail or `--plain` shows any of them, or a piece of the sequence after its ESC.
+    #[test]
+    fn every_session_text_field_is_clean_on_every_page_and_plain() {
+        const H: &str = "\x1b]52;c;SGk=\x07 \x1b]8;;http://e.x\x1b\\ \u{9b}31m \u{202e}x\u{200b}\u{e0041}\u{9d}\nend";
+        let hostile = || {
+            let mut app = demo_with_limits(false);
+            let sources = [crate::claude::Source::Hermes, crate::claude::Source::Claude, crate::claude::Source::Codex];
+            for (i, s) in app.metrics.sessions.iter_mut().enumerate() {
+                s.source = sources[i % 3];
+                s.title = Some(H.into());
+                s.model = Some(H.into());
+                s.provider = Some(H.into());
+                s.branch = Some(H.into());
+                s.repo = Some(H.into());
+                s.cwd = Some(format!("/w/{H}"));
+                s.tools.insert(H.into(), 3);
+                for r in s.requests.iter_mut() {
+                    r.model = Some(std::sync::Arc::from(H));
+                    r.tools = vec![std::sync::Arc::from(H)];
+                }
+                s.last_snapshot = Some(crate::monk::Snapshot {
+                    ref_name: "refs/monk/x/1".into(),
+                    branch: H.into(),
+                    age_secs: 60,
+                    event: H.into(),
+                });
+            }
+            if let Some(f) = app.flow.as_mut() {
+                for c in f.cards.iter_mut() {
+                    c.code = H.into();
+                    c.title = H.into();
+                    c.next_action = H.into();
+                    c.reason = H.into();
+                    c.cause = H.into();
+                    c.profile = Some(H.into());
+                }
+            }
+            if let Some(q) = app.queue.as_mut() {
+                for c in q.cards.iter_mut() {
+                    c.title = H.into();
+                    c.why = H.into();
+                    c.queue = H.into();
+                }
+            }
+            for m in app.metrics.metrics.iter_mut() {
+                m.name = H.into();
+            }
+            for c in app.metrics.cards.iter_mut() {
+                c.title = Some(H.into());
+            }
+            for m in app.metrics.models.iter_mut() {
+                m.name = H.into();
+            }
+            for c in app.metrics.cards.iter_mut() {
+                c.executor = Some(H.into());
+                c.reviewers = vec![H.into()];
+                c.first_pass = Some(H.into());
+            }
+            for m in app.metrics.models.iter_mut() {
+                m.flags = vec![H.into()];
+            }
+            if let Some(q) = app.queue.as_mut() {
+                for r in q.roles.iter_mut() {
+                    r.0 = H.into();
+                }
+            }
+            if let Some(f) = app.flow.as_mut() {
+                f.health = Some((H.into(), H.into()));
+                f.engine.refused = vec![(H.into(), H.into())];
+                f.engine.last_release = Some(H.into());
+            }
+            app
+        };
+        // Sequence pieces that would show if only the ESC were dropped, plus the bytes themselves.
+        let leaks = |row: &str| {
+            row.chars().any(|c| {
+                c.is_control()
+                    || ('\u{200b}'..='\u{200f}').contains(&c)
+                    || ('\u{202a}'..='\u{202e}').contains(&c)
+                    || ('\u{e0000}'..='\u{e007f}').contains(&c)
+            }) || ["52;c;", "]8;;", "31m", "http://e.x"].iter().any(|f| row.contains(f))
+        };
+        let check = |rows: &[String], label: &str| {
+            for row in rows {
+                assert!(!leaks(row), "{label}: hostile text on screen: {row:?}");
+            }
+        };
+        for page in Page::ALL {
+            let (rows, _) = rows_of(hostile(), page, 200, 60, false);
+            check(&rows, &format!("{page:?}"));
+        }
+        let mut detail = hostile();
+        detail.session = Some(detail.metrics.sessions[0].id.clone());
+        let (rows, _) = rows_of(detail, Page::Sessions, 200, 60, false);
+        check(&rows, "session detail");
+
+        let list = hostile().metrics.sessions;
+        let queue_text = hostile().queue.map(|q| crate::plain::queue_lines(&q).join("\n")).unwrap_or_default();
+        let plain = format!(
+            "{}{}{}{}",
+            crate::plain::sessions(&list),
+            crate::plain::requests(&list, 0, "UTC", None).unwrap_or_default(),
+            queue_text,
+            crate::plain::summary(&hostile().metrics, 0)
+        );
+        assert!(!plain.bytes().any(|b| b < 0x20 && b != b'\n'), "control byte in --plain: {plain:?}");
+        assert!(!plain.contains('\u{9b}') && !plain.contains('\u{202e}'), "raw C1 or RLO in --plain");
+    }
+
+    /// Real text (Devanagari with virama and ZWJ, Persian with ZWNJ, a ZWJ family emoji, a Scotland tag flag) prints
+    /// unchanged in the TUI and in `--plain`. The render boundary and the `--plain` writer keep the joiners and tags.
+    #[test]
+    fn real_text_prints_unchanged_in_tui_and_plain() {
+        let real = [
+            "क्\u{200d}ष",
+            "می\u{200c}خواهم",
+            "👨\u{200d}👩\u{200d}👧",
+            "🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+        ];
+        let mut app = demo_with_limits(false);
+        for (s, m) in app.metrics.sessions.iter_mut().zip(real.iter()) {
+            s.model = Some(m.to_string());
+        }
+        let list = app.metrics.sessions.clone();
+        let plain = crate::plain::sessions(&list);
+        for m in real.iter() {
+            assert!(plain.contains(m), "real text changed in --plain: {m:?}\n{plain}");
+        }
+        let (rows, _) = rows_of(app, Page::Sessions, 200, 40, false);
+        let all = rows.join("\n");
+        for m in real.iter() {
+            assert!(
+                all.contains(m),
+                "real text changed on screen: {m:?}\n{}",
+                rows.iter()
+                    .filter(|r| r.contains("7f3a") || r.contains("b6f3"))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+        }
     }
 
     /// The Title column shows at 100 and 120 columns too, with the demo titles and `no data`.

@@ -4,7 +4,25 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::app::App;
-use crate::check::visible;
+/// `--plain` text for one untrusted field. C0 and C1 controls become `\u{..}`. A bidi or format char becomes `\u{..}`
+/// unless the title cleaner keeps it (a joiner in Indic, Persian or emoji text, a flag tag run). So real text prints as on main.
+fn visible(s: &str) -> String {
+    let kept = crate::claude::title_text(s).unwrap_or_default();
+    s.chars()
+        .map(|c| {
+            if c.is_control() || (is_format(c) && !kept.contains(c)) {
+                format!("\\u{{{:x}}}", c as u32)
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// Bidi controls, zero-width and invisible format chars, BOM and tag chars (Unicode Cf that can hide or reorder text).
+pub fn is_format(c: char) -> bool {
+    matches!(c as u32, 0x061C | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF | 0xE0000..=0xE007F)
+}
 use crate::claude::{Request, Session};
 use crate::codex;
 use crate::data::{self, Metrics, Queue, QueueCard, STATES};
@@ -233,7 +251,7 @@ pub fn queue_lines(q: &Queue) -> Vec<String> {
     for (role, depth, oldest, running) in &q.roles {
         out.push(format!("  {:<18} {depth:>5} {:>6} {running:>9}", visible(role), age(*oldest)));
     }
-    let tiers: Vec<String> = q.tiers.iter().map(|(k, n)| format!("{k} {n}")).collect();
+    let tiers: Vec<String> = q.tiers.iter().map(|(k, n)| format!("{} {n}", visible(k))).collect();
     out.push(format!("Dead-letter ladder: {}", tiers.join(", ")));
     out.push(format!(
         "Open cards: {} = owner {} + in flight {} + ready {} + other {}",
@@ -351,6 +369,19 @@ mod tests {
         let e = "queue.json is missing".to_string();
         let out = queue(Err(&e));
         assert!(out.contains("loopview --demo") && !out.contains("demo/"), "{out}");
+    }
+
+    /// `--plain` sessions print no raw control byte when cwd and branch carry ESC, OSC 52, BEL and newline.
+    #[test]
+    fn plain_sessions_have_no_raw_control_byte_from_cwd_or_branch() {
+        let tainted = Session {
+            id: "s\x1b]52;c;SGk=\x07".into(),
+            cwd: Some("/w/\x1b]52;c;SGk=\x07\n".into()),
+            branch: Some("feat/\x1b[2J\x07\n".into()),
+            ..Default::default()
+        };
+        let out = sessions(&[tainted]);
+        assert!(!out.bytes().any(|b| b < 0x20 && b != b'\n'), "raw control byte in --plain: {out:?}");
     }
 
     fn session(id: &str, model: &str, tool: &str) -> Session {
