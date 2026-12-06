@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.0)
 
+- Added: MCP `list_sessions` lists pinned sessions first and adds `pinned` (bool) to each row. A pin never brings an out-of-scope session into view. Issue #235 (part B).
 <<<<<<< HEAD
 - Added: `p` pins or unpins the selected session on the Sessions page. Pinned sessions sort first and show ` *`. The pins live in `pins.toml` beside the actions log and hold ids only. Issue #235 (part A; MCP follows after #379).
 =======
