@@ -516,6 +516,71 @@ fn recheck(repo: &Path, e: &Entry, default: &str) -> Result<Vec<PathBuf>, String
 pub struct CleanResult {
     pub freed: Vec<(Entry, Option<u64>)>,
     pub skipped: Vec<(Entry, String)>,
+    /// Folders whose result line could not be written to the actions log.
+    pub result_lost: Vec<PathBuf>,
+}
+
+/// Name of the clean lock. It sits next to the actions log. It is never deleted.
+pub const LOCK_FILE: &str = "clean.lock";
+/// Printed (on stderr) when a second `--clean` finds the lock held.
+pub const LOCK_HELD_MSG: &str = "another clean is running";
+
+/// The clean lock path: the actions log's folder, file `clean.lock`.
+pub fn lock_path() -> PathBuf {
+    crate::actions::log_path().with_file_name(LOCK_FILE)
+}
+
+/// OS advisory lock on `clean.lock`, held while this value lives. The OS frees it when the process exits,
+/// so a crashed run leaves no stale state. The file stays in place.
+#[derive(Debug)]
+pub struct CleanLock {
+    _file: std::fs::File,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum LockError {
+    Held,
+    /// `clean.lock` is a symlink. Carries its path.
+    Symlink(String),
+    Io(String),
+}
+
+/// Takes the OS lock on `path` without blocking. A symlink at `path` is refused and never opened.
+pub fn take_lock(path: &Path) -> Result<CleanLock, LockError> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| LockError::Io(e.to_string()))?;
+    }
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(LockError::Symlink(path.display().to_string()));
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|e| LockError::Io(e.to_string()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(CleanLock { _file: file }),
+        Err(std::fs::TryLockError::WouldBlock) => Err(LockError::Held),
+        Err(std::fs::TryLockError::Error(e)) => Err(LockError::Io(e.to_string())),
+    }
+}
+
+/// Test hook. `LOOPVIEW_CLEAN_TEST_PAUSE_MS` sleeps at two points of a run, so a test can act in between.
+/// Unset in real use.
+fn test_pause() {
+    if let Some(ms) = std::env::var("LOOPVIEW_CLEAN_TEST_PAUSE_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+
+/// Writes one result line. On failure prints one warning that names the folder, and returns false.
+fn result_written(log: &Path, line: &str, folder: &Path) -> bool {
+    let ok = crate::actions::append_log(log, line).is_ok();
+    if !ok {
+        eprintln!("loopview: result not written for {}", visible(&folder.display().to_string()));
+    }
+    ok
 }
 
 /// Deletes the build folder of each candidate in `report`, re-checked one by one. Logs each delete to `log`.
@@ -541,14 +606,19 @@ pub fn clean(repo: &Path, report: &Report, log: &Path, now: i64) -> CleanResult 
             res.skipped.push((e.clone(), REASON_NO_LOG.into()));
             continue;
         }
+        test_pause();
         match remove_build_dir(&e.path, &roots) {
             Ok(bytes) => {
                 let size = bytes.map(|b| b.to_string()).unwrap_or_else(|| "no data".into());
-                let _ = crate::actions::append_log(log, &format!("{at}\tclean\t{name}\t{size} bytes\t{by}\n"));
+                if !result_written(log, &format!("{at}\tclean\t{name}\t{size} bytes\t{by}\n"), &e.path) {
+                    res.result_lost.push(e.path.clone());
+                }
                 res.freed.push((e.clone(), bytes));
             }
             Err(r) => {
-                let _ = crate::actions::append_log(log, &format!("{at}\tclean\t{name}\t{}\t{by}\n", visible(&r)));
+                if !result_written(log, &format!("{at}\tclean\t{name}\t{}\t{by}\n", visible(&r)), &e.path) {
+                    res.result_lost.push(e.path.clone());
+                }
                 res.skipped.push((e.clone(), r));
             }
         }
@@ -569,7 +639,11 @@ pub fn clean_json(res: &CleanResult, repo: &Path) -> Value {
         .iter()
         .map(|(e, r)| json!({ "path": e.path.display().to_string(), "branch": e.branch, "reason": r }))
         .collect();
-    json!({ "schema_version": 1, "dry_run": false, "repo": repo.display().to_string(), "freed": freed, "bytes_freed_total": total, "skipped": skipped })
+    let mut v = json!({ "schema_version": 1, "dry_run": false, "repo": repo.display().to_string(), "freed": freed, "bytes_freed_total": total, "skipped": skipped });
+    if !res.result_lost.is_empty() {
+        v["log"] = json!("result not written");
+    }
+    v
 }
 
 /// Plain text of a clean run. Paths and reasons are escaped.
@@ -588,6 +662,28 @@ pub fn clean_plain(res: &CleanResult) -> String {
 
 /// Runs `--clean [DIR] --confirm <code>`. Exit 4 and the new list when the code does not match; deletes nothing.
 pub fn run_clean(repo: &Path, code: &str, json_out: bool) -> ExitCode {
+    let log = crate::actions::log_path();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    // One clean at a time. The lock is held to the end of this function, on every path.
+    let _lock = match take_lock(&lock_path()) {
+        Ok(lock) => lock,
+        Err(LockError::Held) => {
+            eprintln!("loopview: {LOCK_HELD_MSG}. Nothing was deleted.");
+            return ExitCode::from(EXIT_CODE_MISMATCH);
+        }
+        Err(LockError::Symlink(path)) => {
+            eprintln!(
+                "loopview: {} is a symlink. Delete it, then run --clean again. Nothing was deleted.",
+                visible(&path)
+            );
+            return ExitCode::from(EXIT_CODE_MISMATCH);
+        }
+        Err(LockError::Io(e)) => {
+            eprintln!("loopview: cannot take the clean lock: {}", visible(&e));
+            return ExitCode::from(1);
+        }
+    };
+    test_pause();
     let report = match scan(repo) {
         Ok(r) => r,
         Err(e) => {
@@ -600,12 +696,7 @@ pub fn run_clean(repo: &Path, code: &str, json_out: bool) -> ExitCode {
         print_dry(&report, repo, json_out);
         return ExitCode::from(EXIT_CODE_MISMATCH);
     }
-    let res = clean(
-        repo,
-        &report,
-        &crate::actions::log_path(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64),
-    );
+    let res = clean(repo, &report, &log, now);
     if json_out {
         println!("{}", clean_json(&res, repo));
     } else {
