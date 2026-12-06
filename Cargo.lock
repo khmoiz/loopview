@@ -769,6 +769,7 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+ "unicode-segmentation",
  "windows-sys",
 ]
 
