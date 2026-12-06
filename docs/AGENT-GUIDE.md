@@ -136,6 +136,10 @@ $ loopview --json --claude-code tests/fixtures/claude_code --session d0000001 | 
 2 requests
 ```
 
+### Scope: which sessions an agent sees
+
+`--scope` sets which sessions `--json` and `--mcp` show. `self` shows the caller's own session. `children` shows the caller and every session whose parent chain leads to the caller. `all` shows every session. `all` is the default. `self` and `children` need `--as <ID>`, the caller's exact session id. `--as` is not `--session`. `--session` picks request rows. An unknown `--as` id exits 2. Without a known caller, the scope has no session to show, so the tool shows nothing. The scope applies before `--since` and `--limit`. On `--mcp`, the server sets the scope at start. `list_sessions` and `get_session` return only in-scope sessions. An out-of-scope id gets the same reply as an unknown id. `--watch` does not take `--scope` yet.
+
 ## Watch events
 
 `--watch` keeps the process open. It reads a baseline first, then prints one line on stdout for each change. It prints no event line at start. Once the baseline is armed, it prints one `loopview: ready: N sessions in the baseline` line on stderr, so a person sees that it works. stdout stays NDJSON only, and the ready line is not an event.

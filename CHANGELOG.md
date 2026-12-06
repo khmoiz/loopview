@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.0)
 
+- Added: `--scope self|children|all` with `--as <ID>` on `--json` and `--mcp`. The MCP tools see only the in-scope sessions. Issue #374.
 - Added: `--since <DURATION>` and `--limit <N>` on `--json` and `--plain`. `--json` gets `truncated` when a filter removes sessions. Issue #373.
 - Fixed: the title cleaner removes whole 8-bit C1 sequences, every Unicode format char, tag chars, variation selectors, and zalgo marks beyond 2 per base. Issue #360.
 - Fixed: the title cleaner keeps real emoji sequences (variation selector after an emoji or keycap, ZWJ between emoji, England, Scotland and Wales flags) and ZWNJ or ZWJ between letters of Arabic or Indic scripts. Runs of these are still removed. Issue #364.
