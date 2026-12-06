@@ -6,7 +6,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 - Changed: the Sessions page reads the session sources again on `r` and when a source file changes (no timer). It keeps the selected session. The header shows `checked HH:MM`, and it updates on every source check. Issue #295.
 - Fixed: Fails audit lines use a short form (`Schema 3/38 (0.08)`) before they drop. A hidden line shows `+N more (widen)`. Issue #336.
-- Fixed: the header drops its segments in one fixed order. It keeps each limit's percent with its label. `checked HH:MM` updates on every source check. Part of #339.
+- Fixed: the header drops its segments in one fixed order. It keeps each limit's percent with its label. `checked HH:MM` updates on every source check. Issue #339.
 - Fixed: Cards gives the card title the width its First pass column does not need. The Sessions, Cards and Fails tables fill their last column to the edge. Issue #302.
 - Fixed: numbers are no longer cut on Fails audit, Health, Resumes, Applications, Tokens, Queue, Sessions, Roles and Models. Number columns are right-aligned. A cut note line ends in `…`. A table with no room for its numbers shows one summary line. Closes #328.
 - Fixed: Enter on Cards opens the card's session, or does nothing. It keeps the jump filter. Esc goes back one step. Issue #338.
