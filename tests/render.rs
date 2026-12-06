@@ -1073,7 +1073,7 @@ fn missing_flow_file_says_what_to_run() {
     app.reload_flow();
     let text = screen_text(&app, 130, 40);
     assert!(text.contains("no_such_flow.json"), "{text}");
-    assert!(text.contains("demo/flow.json"), "{text}");
+    assert!(text.contains("--demo"), "{text}");
 }
 
 #[test]
