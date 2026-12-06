@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::Value;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::lax::{Lax, Obj};
 
@@ -117,13 +118,17 @@ pub const TITLE_CAP: usize = 200;
 /// - R6 zalgo: at most 2 combining marks (Mn, Me, `MARK_RANGES`) after a base char. The rest are removed.
 /// - R7 whitespace: runs collapse to one space and the text is trimmed. Then the cap (`TITLE_CAP`).
 /// - R8 homoglyphs: letters are NOT changed. Covered by the untrusted-text label, not by a code rule.
-/// - R9 joiners: one ZWJ between two emoji (`EMOJI_RANGES`, skin tones included), or one ZWNJ or ZWJ between two
-///   letters of a script that uses it (`SCRIPT_RANGES`). Every other ZWJ or ZWNJ is removed, so a run goes whole.
+/// - R9 joiners: one ZWJ between two emoji (`EMOJI_RANGES`, skin tones included), up to `ZWJ_CHAIN_MAX` per emoji
+///   sequence. One ZWNJ or ZWJ between two letters of a script that uses it (`SCRIPT_RANGES`). Also one ZWNJ or ZWJ
+///   right after an Indic virama (`VIRAMAS`) when a letter of the same block follows. Every other ZWJ or ZWNJ is
+///   removed, so a run goes whole.
+/// - R10 cap: `TITLE_CAP` counts chars. The cut falls between grapheme clusters, so no flag or ZWJ sequence is split.
 pub(crate) fn title_text(raw: &str) -> Option<String> {
     let s: Vec<char> = strip_escapes(raw).chars().collect();
     let mut clean = String::with_capacity(s.len());
     let mut space = false;
     let mut marks = 0usize;
+    let mut zwj_chain = 0usize;
     let mut i = 0;
     while i < s.len() {
         let c = s[i];
@@ -140,6 +145,10 @@ pub(crate) fn title_text(raw: &str) -> Option<String> {
             i = end;
             continue;
         }
+        // R9: a chain counts emoji, selectors and ZWJ. Any other char ends it.
+        if !(is_emoji_part(c) || matches!(c, '\u{FE0E}' | '\u{FE0F}' | '\u{200D}')) {
+            zwj_chain = 0;
+        }
         let idx = i;
         i += 1;
         if c.is_whitespace() || c == '\t' || c == '\r' || c == '\n' {
@@ -154,6 +163,12 @@ pub(crate) fn title_text(raw: &str) -> Option<String> {
         }
         if is_joiner(c) {
             if keeps_joiner(&s, idx) {
+                if is_emoji_zwj(&s, idx) {
+                    if zwj_chain >= ZWJ_CHAIN_MAX {
+                        continue;
+                    }
+                    zwj_chain += 1;
+                }
                 push_char(&mut clean, &mut space, c);
                 marks = 0;
             }
@@ -176,7 +191,21 @@ pub(crate) fn title_text(raw: &str) -> Option<String> {
         return None;
     }
     if clean.chars().count() > TITLE_CAP {
-        let head: String = clean.chars().take(TITLE_CAP - 1).collect();
+        // R10: the cut falls between grapheme clusters, so a flag or ZWJ sequence is never split. A joiner left at
+        // the end goes too, so none stands before the ellipsis.
+        let mut head = String::new();
+        let mut n = 0usize;
+        for g in clean.graphemes(true) {
+            let k = g.chars().count();
+            if n + k > TITLE_CAP - 1 {
+                break;
+            }
+            head.push_str(g);
+            n += k;
+        }
+        while head.ends_with(is_joiner) {
+            head.pop();
+        }
         return Some(format!("{head}…"));
     }
     Some(clean)
@@ -558,6 +587,29 @@ const MARK_RANGES: &[(u32, u32)] = &[
     (0xE0100, 0xE01EF),
 ];
 
+/// Indic virama code points (R9): a ZWJ or ZWNJ after one joins the consonants on each side. One per Indic block
+/// of `INDIC_BLOCKS` (the virama of each block in Unicode 15.0.0), in block order.
+const VIRAMAS: &[char] =
+    &['\u{094D}', '\u{09CD}', '\u{0A4D}', '\u{0ACD}', '\u{0B4D}', '\u{0BCD}', '\u{0C4D}', '\u{0CCD}', '\u{0D4D}'];
+
+/// The Indic blocks of `SCRIPT_RANGES`, one range each. Two chars in the same range are one script (R9).
+const INDIC_BLOCKS: &[(u32, u32)] = &[
+    (0x0900, 0x097F), // Devanagari
+    (0x0980, 0x09FF), // Bengali
+    (0x0A00, 0x0A7F), // Gurmukhi
+    (0x0A80, 0x0AFF), // Gujarati
+    (0x0B00, 0x0B7F), // Oriya
+    (0x0B80, 0x0BFF), // Tamil
+    (0x0C00, 0x0C7F), // Telugu
+    (0x0C80, 0x0CFF), // Kannada
+    (0x0D00, 0x0D7F), // Malayalam
+    (0x0D80, 0x0DFF), // Sinhala
+];
+
+/// Most emoji ZWJ kept in one emoji sequence (R9). The longest RGI ZWJ sequence in Unicode 15
+/// (emoji-zwj-sequences.txt) has 3 ZWJ. The 4th is spare; the rest of a longer chain goes.
+const ZWJ_CHAIN_MAX: usize = 4;
+
 /// Emoji bases (Extended_Pictographic). From emoji-data.txt of Unicode 15.0.0
 /// (https://www.unicode.org/Public/15.0.0/ucd/emoji/emoji-data.txt): every line with that property, merged into
 /// inclusive ranges (78 ranges). Skin tone modifiers (U+1F3FB..=U+1F3FF) are not in it: `is_emoji_part` adds them.
@@ -721,11 +773,32 @@ fn keeps_joiner(s: &[char], i: usize) -> bool {
         return false;
     }
     let (prev, next) = (s[i - 1], s[i + 1]);
-    // An emoji with a selector before the joiner counts as the emoji base: U+2764 U+FE0F U+200D U+1F525.
+    // R9: after an Indic virama, a joiner between two letters of that script: क्‍ष (ZWJ) and क्‌ष (ZWNJ).
+    // Walks back over a joiner run, so only the joiner right before the letter can qualify: a run is cut to one.
+    let mut j = i;
+    while j > 0 && is_joiner(s[j - 1]) {
+        j -= 1;
+    }
+    let indic_virama =
+        j > 0 && VIRAMAS.contains(&s[j - 1]) && is_script_letter(next) && same_indic_block(s[j - 1], next);
+    is_emoji_zwj(s, i) || indic_virama || (is_script_letter(prev) && is_script_letter(next))
+}
+
+/// True when `s[i]` is a ZWJ between two emoji. An emoji with a selector before the ZWJ counts as the base:
+/// U+2764 U+FE0F U+200D U+1F525.
+fn is_emoji_zwj(s: &[char], i: usize) -> bool {
+    if s[i] != '\u{200D}' || i == 0 || i + 1 >= s.len() {
+        return false;
+    }
+    let prev = s[i - 1];
     let emoji_before =
         is_emoji_part(prev) || (i >= 2 && matches!(prev, '\u{FE0E}' | '\u{FE0F}') && is_emoji_base(s[i - 2]));
-    let emoji_pair = s[i] == '\u{200D}' && emoji_before && is_emoji_part(next);
-    emoji_pair || (is_script_letter(prev) && is_script_letter(next))
+    emoji_before && is_emoji_part(s[i + 1])
+}
+
+/// True when `a` and `b` are in the same Indic block of `INDIC_BLOCKS`.
+fn same_indic_block(a: char, b: char) -> bool {
+    INDIC_BLOCKS.iter().any(|&(lo, hi)| [a, b].iter().all(|&c| (lo..=hi).contains(&(c as u32))))
 }
 
 /// True for an emoji base (Extended_Pictographic) only, not a skin tone modifier. Used by R5.
@@ -2109,5 +2182,57 @@ mod title_clean_tests {
     fn zwj_between_indic_letters_stays() {
         // Devanagari KA, ZWJ, SSA.
         assert_eq!(title_text("\u{915}\u{200D}\u{937}").unwrap(), "\u{915}\u{200D}\u{937}");
+    }
+
+    #[test]
+    fn indic_joiner_after_virama_stays() {
+        // Real Devanagari: KA VIRAMA ZWJ SSA (क्‍ष) and KA VIRAMA ZWNJ SSA (क्‌ष).
+        let zwj = "\u{915}\u{94D}\u{200D}\u{937}";
+        let zwnj = "\u{915}\u{94D}\u{200C}\u{937}";
+        assert_eq!(title_text(zwj).unwrap(), zwj);
+        assert_eq!(title_text(zwnj).unwrap(), zwnj);
+        // The same shape in Bengali (virama U+09CD) stays too.
+        let bn = "\u{995}\u{9CD}\u{200D}\u{9B7}";
+        assert_eq!(title_text(bn).unwrap(), bn);
+    }
+
+    #[test]
+    fn joiner_run_after_virama_is_cut_to_one() {
+        let raw = format!("\u{915}\u{94D}{}\u{937}", "\u{200D}".repeat(50));
+        assert_eq!(title_text(&raw).unwrap(), "\u{915}\u{94D}\u{200D}\u{937}");
+    }
+
+    #[test]
+    fn zwj_chain_keeps_at_most_four() {
+        // 100 emoji joined by ZWJ. RGI sequences use at most 3 ZWJ (Unicode 15 emoji-zwj-sequences.txt),
+        // so 4 leaves room. The rest go.
+        let raw: String = std::iter::once("\u{1F600}".to_string())
+            .chain(std::iter::repeat_n("\u{200D}\u{1F600}".to_string(), 99))
+            .collect();
+        let t = title_text(&raw).unwrap();
+        assert_eq!(t.chars().filter(|&c| c == '\u{200D}').count(), 4);
+        assert_eq!(t.chars().filter(|&c| c == '\u{1F600}').count(), 100);
+    }
+
+    #[test]
+    fn cap_never_splits_a_flag() {
+        // 195 letters, then England (7 code points). The flag would cross the 199-char cut: it goes whole.
+        let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+        let t = title_text(&format!("{}{england}", "a".repeat(195))).unwrap();
+        assert_eq!(t, format!("{}…", "a".repeat(195)));
+        assert!(!t.chars().any(is_tag_char));
+    }
+
+    #[test]
+    fn cap_never_splits_a_zwj_sequence_or_leaves_a_joiner() {
+        // 195 letters, then a family (4 emoji, 3 ZWJ). The cut must not keep a ZWJ before the ellipsis.
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+        let t = title_text(&format!("{}{family}", "a".repeat(195))).unwrap();
+        assert_eq!(t, format!("{}…", "a".repeat(195)));
+        assert!(!t.contains('\u{200D}'));
+    }
+
+    fn is_tag_char(c: char) -> bool {
+        ('\u{E0000}'..='\u{E007F}').contains(&c)
     }
 }
