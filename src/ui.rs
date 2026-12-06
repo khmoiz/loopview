@@ -3624,7 +3624,13 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
         Page::Flow => keys.extend([("g", "lane"), ("d", "done list")]),
         // i goes first: the footer drops keys from the right, so the lowest-value hint (f filter) goes first at 80 columns.
         Page::Cards => keys.extend([("i", "detail"), ("s", "sort"), ("f", "filter")]),
-        Page::Sessions if app.session.is_none() => keys.extend([("s", "sort"), ("p", "pin")]),
+        Page::Sessions if app.session.is_none() => {
+            keys.push(("s", "sort"));
+            // p pins the selected row, so the hint shows only when there is a row.
+            if !app.visible_sessions().is_empty() {
+                keys.push(("p", "pin"));
+            }
+        }
         _ => {}
     }
     keys.push(("r", "reload"));
@@ -5027,7 +5033,7 @@ mod render_tests {
     /// Everything a footer key can change. `r` and Backspace are global, so they are not sent here.
     fn footer_state(app: &App) -> String {
         format!(
-            "{:?} {:?} {} {} {} {} {:?} {:?} {:?} {} {:?} {} {}",
+            "{:?} {:?} {} {} {} {} {:?} {:?} {:?} {} {:?} {} {} {}",
             app.page,
             app.session,
             app.selected(),
@@ -5040,7 +5046,8 @@ mod render_tests {
             app.show_help,
             app.text,
             app.esc_goes_back(),
-            app.cards_detail
+            app.cards_detail,
+            app.pins.len()
         )
     }
 
