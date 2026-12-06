@@ -1863,7 +1863,9 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let text_num = [Kind::Text, Kind::Number, Kind::Number];
     let cards_body = section(f, cards_a, "Top 10 cards by tokens (Enter opens Cards)", t);
     table_fit(f, cards_body, &["Card", "In", "Out"], to_rows(&top_cards), &text_num, (sel < n).then_some(sel), t);
-    let jobs_body = section(f, jobs_a, "Top 10 jobs by tokens (Enter opens CVs)", t);
+    let jobs_title =
+        if app.has_data(Page::Resumes) { "Top 10 jobs by tokens (Enter opens CVs)" } else { "Top 10 jobs by tokens" };
+    let jobs_body = section(f, jobs_a, jobs_title, t);
     let [jobs_table, jobs_detail] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(jobs_body);
     table_fit(f, jobs_table, &["Job", "In", "Out"], to_rows(&top_jobs), &text_num, (sel >= n).then(|| sel - n), t);
     let detail = match sel.checked_sub(n).and_then(|i| top_jobs.get(i)) {
@@ -5231,7 +5233,12 @@ mod render_tests {
 
     #[test]
     fn tokens_page_names_the_cvs_tab_and_labels_tries_in_k_and_m() {
-        let rows = screen_app(&footer_app(Page::Tokens, false), 120, 40);
+        let mut app = footer_app(Page::Tokens, false);
+        // CVs has data only through the job fixture now (#310): the title names it when CVs shows.
+        let job: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/job_areas.json")).expect("job fixture");
+        app.metrics.areas = job.get("areas").cloned();
+        let rows = screen_app(&app, 120, 40);
         assert!(rows.iter().any(|r| r.contains("Enter opens CVs")), "title names CVs");
         assert!(!rows.iter().any(|r| r.contains("Resumes")), "title still names Resumes");
         for r in &rows {

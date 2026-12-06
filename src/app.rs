@@ -412,6 +412,7 @@ impl App {
         if sessions_changed {
             self.reload_sessions();
         }
+        self.settle_page();
         if metrics_ok {
             self.mark_reloaded();
         }
@@ -580,6 +581,7 @@ impl App {
         self.reload_flow();
         self.reload_queue();
         self.reload_sessions();
+        self.settle_page();
         if metrics_ok {
             self.mark_reloaded();
         }
@@ -754,11 +756,32 @@ impl App {
     }
 
     fn go(&mut self, page: Page) {
+        if !self.can_show(page) {
+            return;
+        }
         self.history.push((self.page, self.selected(), self.jump, self.filter_idx));
         self.jump = Some(page);
         self.session = None;
         self.page = page;
         self.sel[page.index()] = 0;
+    }
+
+    /// Every page change goes through here or `set_page`. A hidden page is not opened: the footer names it.
+    fn can_show(&mut self, page: Page) -> bool {
+        if self.has_data(page) {
+            return true;
+        }
+        self.status = Some(format!("{}: no data{UNKNOWN_KEY_TAIL}", page.title()));
+        false
+    }
+
+    /// After a reload, a page that lost its data moves to Flow.
+    fn settle_page(&mut self) {
+        if !self.has_data(self.page) {
+            self.page = Page::Flow;
+            self.session = None;
+            self.jump = None;
+        }
     }
 
     fn open_card(&mut self, id: &str) {
@@ -832,12 +855,9 @@ impl App {
                 let step = if key.code == KeyCode::Tab { 1 } else { pages.len() - 1 };
                 self.set_page(pages[(i + step) % pages.len()]);
             }
-            // A hidden page's key takes the unknown-key hint, like S without sessions (no data = no tab to go to).
-            KeyCode::Char(c @ '1'..='9') if self.has_data(Page::ALL[c as usize - '1' as usize]) => {
-                self.set_page(Page::ALL[c as usize - '1' as usize]);
-            }
-            KeyCode::Char('0') if self.has_data(Page::Queue) => self.set_page(Page::Queue),
-            KeyCode::Char('S') if self.has_data(Page::Sessions) => self.set_page(Page::Sessions),
+            KeyCode::Char(c @ '1'..='9') => self.set_page(Page::ALL[c as usize - '1' as usize]),
+            KeyCode::Char('0') => self.set_page(Page::Queue),
+            KeyCode::Char('S') => self.set_page(Page::Sessions),
             KeyCode::Char(c @ ('n' | 'N' | 'R' | 'X')) if matches!(self.page, Page::Flow | Page::Cards) => {
                 self.start_action(c);
             }
@@ -954,6 +974,9 @@ impl App {
     }
 
     fn set_page(&mut self, page: Page) {
+        if !self.can_show(page) {
+            return;
+        }
         self.page = page;
         self.session = None;
         self.jump = None;

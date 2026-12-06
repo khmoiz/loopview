@@ -98,7 +98,7 @@ fn number_key_for_hidden_page_stays_put_with_hint() {
         app.handle_key(key(k));
         assert_ne!(app.page, hidden, "key {k} opened a hidden page");
         let status = app.status.clone().unwrap_or_default();
-        assert!(status.contains("no action here"), "key {k} gave no hint: {status:?}");
+        assert!(status.contains("no data"), "key {k} gave no hint: {status:?}");
     }
 }
 
@@ -124,6 +124,56 @@ fn demo_tab_bar_shows_no_cvs_or_apps_at_80x24_and_120x30() {
         let bar = tab_bar_text(&app_from(&text), w, h);
         assert!(!bar.contains("CVs") && !bar.contains("Apps"), "demo shows job pages at {w}x{h}: {bar:?}");
     }
+}
+
+fn tab_down() -> KeyEvent {
+    KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)
+}
+
+/// Enter on a Top jobs row in --demo: CVs is hidden, so the app stays on Tokens and names the page.
+#[test]
+fn demo_tokens_enter_on_top_job_stays_on_tokens_with_hint() {
+    let text = std::fs::read_to_string("demo/metrics.json").unwrap().replace("__GENERATED__", "2026-12-02T10:00:00Z");
+    let mut app = app_from(&text);
+    app.handle_key(key('6'));
+    assert_eq!(app.page, Page::Tokens);
+    let mut found = false;
+    for _ in 0..app.selectable().len() {
+        if matches!(app.selectable().get(app.selected()), Some(loopview::app::Target::Job(_))) {
+            found = true;
+            break;
+        }
+        app.handle_key(tab_down());
+    }
+    assert!(found, "demo Tokens has no Top jobs row");
+    app.handle_key(tab(KeyCode::Enter));
+    assert_eq!(app.page, Page::Tokens, "Enter on a job row left Tokens with CVs hidden");
+    let status = app.status.clone().unwrap_or_default();
+    assert!(status.starts_with("7 CVs: no data"), "no hint for hidden CVs: {status:?}");
+}
+
+#[test]
+fn demo_tokens_title_has_no_enter_opens_cvs() {
+    let text = std::fs::read_to_string("demo/metrics.json").unwrap().replace("__GENERATED__", "2026-12-02T10:00:00Z");
+    let mut app = app_from(&text);
+    app.handle_key(key('6'));
+    let rows = screen(&app, 120, 40);
+    let title = rows.lines().find(|r| r.contains("Top 10 jobs by tokens")).expect("jobs panel title");
+    assert!(!title.contains("Enter opens CVs"), "title names hidden CVs: {title:?}");
+}
+
+/// A reload that empties CVs while CVs is open moves the app to Flow.
+#[test]
+fn reload_that_empties_cvs_moves_to_flow() {
+    let path = std::env::temp_dir().join(format!("loopview-310-{}.json", std::process::id()));
+    std::fs::write(&path, WITH_DATA).unwrap();
+    let mut app = App::new(data::parse(WITH_DATA).unwrap(), path.clone(), "jobhunter-loop".into(), NOW);
+    app.handle_key(key('7'));
+    assert_eq!(app.page, Page::Resumes);
+    std::fs::write(&path, NO_DATA).unwrap();
+    app.reload();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(app.page, Page::Flow, "page stayed on hidden CVs after reload");
 }
 
 #[test]
