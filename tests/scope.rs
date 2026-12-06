@@ -141,3 +141,39 @@ fn mcp_unknown_as_exits_2_at_start() {
     assert_eq!(out.status.code(), Some(2));
     our_message(&out, &["--mcp", "--demo", "--scope", "children", "--as", "no-such-id"]);
 }
+
+/// A session with a parent link, for the walk tests below.
+fn linked(id: &str, parent: Option<&str>) -> loopview::claude::Session {
+    loopview::claude::Session { id: id.to_string(), parent_id: parent.map(str::to_string), ..Default::default() }
+}
+
+/// The walk must stay linear: 10,000 levels of one chain, and 10,000 children of one parent, each under 1 s in a
+/// debug build. The old per-session walk took cubic time on the chain (4,000 levels took 69 s).
+#[test]
+fn children_walk_is_linear_on_a_deep_chain() {
+    let n = 10_000;
+    let mut v = Vec::with_capacity(n);
+    for i in 0..n {
+        let parent = if i == 0 { None } else { Some(format!("c{}", i - 1)) };
+        v.push(linked(&format!("c{i}"), parent.as_deref()));
+    }
+    let t = std::time::Instant::now();
+    loopview::scope::apply(&mut v, loopview::scope::Scope::Children, Some("c0")).unwrap();
+    let took = t.elapsed();
+    assert_eq!(v.len(), n, "the root reaches every level");
+    assert!(took < std::time::Duration::from_secs(1), "chain walk took {took:?}");
+}
+
+#[test]
+fn children_walk_is_linear_on_a_wide_fan_out() {
+    let n = 10_000;
+    let mut v = vec![linked("root", None)];
+    for i in 0..n {
+        v.push(linked(&format!("k{i}"), Some("root")));
+    }
+    let t = std::time::Instant::now();
+    loopview::scope::apply(&mut v, loopview::scope::Scope::Children, Some("root")).unwrap();
+    let took = t.elapsed();
+    assert_eq!(v.len(), n + 1);
+    assert!(took < std::time::Duration::from_secs(1), "fan-out walk took {took:?}");
+}
