@@ -72,7 +72,8 @@ fn only_the_merged_clean_idle_worktree_is_listed_and_nothing_is_deleted() {
     // Windows has no process check, so it lists nothing and skips all four.
     if cfg!(windows) {
         assert_eq!(v["safe"].as_array().unwrap().len(), 0, "{v}");
-        assert_eq!(v["skipped"], 4, "{v}");
+        assert_eq!(v["no_data"].as_array().unwrap().len(), 4, "{v}");
+        assert_eq!(v["no_data"][0]["reason"], "process check not available on Windows", "{v}");
         return;
     }
     assert_eq!(v["schema_version"], 1);
@@ -99,7 +100,8 @@ fn plain_output_names_the_safe_folder_and_the_count() {
     let text = String::from_utf8(out.stdout).unwrap();
     if cfg!(windows) {
         assert!(text.starts_with("Dry clean: 0 safe build folder(s), 0 B"), "{text}");
-        assert!(text.contains("Skipped: 4"), "{text}");
+        assert!(text.contains("No data: 4."), "{text}");
+        assert!(text.contains("process check not available on Windows"), "{text}");
         return;
     }
     assert!(text.starts_with("Dry clean: 2 safe build folder(s), 2.9 KB"), "{text}");
@@ -116,7 +118,9 @@ fn a_folder_that_is_not_a_repo_exits_1_with_one_line() {
     let out = Command::new(BIN).args(["--dry-clean"]).arg(&dir).arg("--json").output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&out.stderr).starts_with("loopview: not a git repo"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.starts_with("loopview: not a git repo"), "{err}");
+    assert!(err.contains("pass a repo, not a folder of worktrees: loopview --dry-clean <repo>"), "{err}");
 }
 
 /// A repo on `main` with x=0, z=0, and one worktree for `branch` (no target folder yet). Returns (root, repo).
@@ -213,4 +217,36 @@ fn a_rebase_merged_worktree_with_gone_upstream_is_listed_as_same_tree() {
     let safe = safe_list(&v);
     assert_eq!(safe.len(), 1, "{v}");
     assert_eq!(safe[0].1, "same_tree", "{v}");
+}
+
+/// A fake `lsof` that exits 2, first on PATH. The process check cannot run, so nothing may be listed.
+#[cfg(not(windows))]
+#[test]
+fn a_failing_process_check_lists_nothing_and_says_why() {
+    let root = fixture("pcheck");
+    let fake = root.join("fakebin");
+    std::fs::create_dir_all(&fake).unwrap();
+    let lsof = fake.join("lsof");
+    std::fs::write(&lsof, "#!/bin/sh\nexit 2\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&lsof, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", fake.display(), std::env::var("PATH").unwrap_or_default());
+    let out = Command::new(BIN)
+        .args(["--dry-clean"])
+        .arg(root.join("repo"))
+        .arg("--json")
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["safe"].as_array().unwrap().len(), 0, "{v}");
+    let no_data = v["no_data"].as_array().unwrap();
+    // Every worktree with a build folder: merged, busy and unmerged alike.
+    assert_eq!(no_data.len(), 4, "{v}");
+    for n in no_data {
+        assert_eq!(n["reason"], "process check failed", "{v}");
+    }
 }

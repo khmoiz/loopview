@@ -8,8 +8,6 @@ use std::process::{Command, ExitCode};
 
 use serde_json::{json, Value};
 
-use crate::procs;
-
 /// The build folder name in each worktree (Cargo's default).
 pub const BUILD_DIR: &str = "target";
 
@@ -75,8 +73,16 @@ pub struct Report {
     pub safe: Vec<Entry>,
     /// Worktrees with a build folder that failed a check (not merged, dirty, or in use).
     pub skipped: usize,
-    /// Worktrees with a build folder where the merge check had no data (walk past the cap).
-    pub no_data: usize,
+    /// Worktrees the check could not decide (process check failed, or merge walk past the cap), with the reason.
+    pub no_data: Vec<NoData>,
+}
+
+/// A worktree with a build folder that has no data for a check. `reason` says which check and why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NoData {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    pub reason: String,
 }
 
 /// Parses `git worktree list --porcelain`: blocks separated by blank lines, one `worktree <path>` line each.
@@ -273,13 +279,27 @@ pub fn is_clean(worktree: &Path) -> Option<bool> {
     Some(text.trim().is_empty())
 }
 
-/// The cwd of each live process, from `ps` and `lsof` (Linux: /proc). None when no process list exists
-/// (Windows) or ps fails. An empty list means no process has a cwd we can read.
-pub fn live_cwds() -> Option<Vec<PathBuf>> {
-    let procs = procs::list()?;
-    let pids: Vec<u32> = procs.iter().map(|p| p.pid).collect();
-    let cwds = procs::cwds(&pids);
-    Some(cwds.values().map(PathBuf::from).collect())
+/// Why a worktree has no data for the process check.
+pub const REASON_PROCESS_FAILED: &str = "process check failed";
+pub const REASON_NO_WINDOWS_CHECK: &str = "process check not available on Windows";
+
+/// The cwd of each live process, from `lsof` on Unix. Fails closed: `Err` when lsof cannot run, exits non-zero,
+/// or on Windows (no check). The caller then lists nothing.
+pub fn live_cwds() -> Result<Vec<PathBuf>, &'static str> {
+    if cfg!(windows) {
+        return Err(REASON_NO_WINDOWS_CHECK);
+    }
+    let out = Command::new("lsof")
+        .args(["-a", "-d", "cwd", "-Fn"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map_err(|_| REASON_PROCESS_FAILED)?;
+    if !out.status.success() {
+        return Err(REASON_PROCESS_FAILED);
+    }
+    // lsof -F: a `n` line holds a name (here the cwd path).
+    Ok(String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.strip_prefix('n')).map(PathBuf::from).collect())
 }
 
 /// True when a live cwd is the worktree folder or inside it. Paths are compared canonical (macOS /var vs /private/var).
@@ -293,9 +313,14 @@ pub fn in_use(worktree: &Path, cwds: &[PathBuf]) -> bool {
 
 /// Runs the dry run for the repo at `repo`. Errors when `repo` is not a git repo.
 pub fn scan(repo: &Path) -> Result<Report, String> {
-    let list = git(repo, &["worktree", "list", "--porcelain"]).ok_or_else(|| "not a git repo".to_string())?;
+    let list = git(repo, &["worktree", "list", "--porcelain"]).ok_or_else(|| {
+        format!(
+            "not a git repo: {}. pass a repo, not a folder of worktrees: loopview --dry-clean <repo>",
+            repo.display()
+        )
+    })?;
     let default = default_branch(repo);
-    // None on Windows or when ps fails: then no worktree can pass the process check.
+    // Fails closed: when the process check cannot run, no worktree is listed.
     let cwds = live_cwds();
     let mut report = Report { default_branch: default.clone(), ..Report::default() };
     for wt in parse_worktrees(&list) {
@@ -305,15 +330,29 @@ pub fn scan(repo: &Path) -> Result<Report, String> {
         if wt.bare || wt.prunable || !meta.is_dir() {
             continue;
         }
+        let live = match &cwds {
+            Ok(list) => in_use(&wt.path, list),
+            Err(reason) => {
+                report.no_data.push(NoData {
+                    path: wt.path.clone(),
+                    branch: wt.branch.clone(),
+                    reason: reason.to_string(),
+                });
+                continue;
+            }
+        };
         let merge = match (&wt.branch, &default) {
             (Some(b), Some(d)) => check_merged(repo, b, d, upstream_gone(repo, b)),
             _ => Check::NotMerged,
         };
         let clean = is_clean(&wt.path);
-        let live = cwds.as_ref().map(|c| in_use(&wt.path, c));
         match merge {
-            Check::NoData => report.no_data += 1,
-            Check::Merged(by) if clean == Some(true) && live == Some(false) => {
+            Check::NoData => report.no_data.push(NoData {
+                path: wt.path.clone(),
+                branch: wt.branch.clone(),
+                reason: format!("merge check stopped at {WALK_CAP} commits"),
+            }),
+            Check::Merged(by) if clean == Some(true) && !live => {
                 report.safe.push(Entry {
                     path: wt.path.clone(),
                     branch: wt.branch.clone(),
@@ -325,6 +364,7 @@ pub fn scan(repo: &Path) -> Result<Report, String> {
         }
     }
     report.safe.sort_by(|a, b| a.path.cmp(&b.path));
+    report.no_data.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(report)
 }
 
@@ -336,6 +376,11 @@ pub fn to_json(report: &Report, repo: &Path) -> Value {
         .iter()
         .map(|e| json!({ "path": e.path.display().to_string(), "branch": e.branch, "bytes": e.bytes, "merged_by": e.merged_by.name() }))
         .collect();
+    let no_data: Vec<Value> = report
+        .no_data
+        .iter()
+        .map(|n| json!({ "path": n.path.display().to_string(), "branch": n.branch, "reason": n.reason }))
+        .collect();
     json!({
         "schema_version": 1,
         "dry_run": true,
@@ -344,7 +389,7 @@ pub fn to_json(report: &Report, repo: &Path) -> Value {
         "safe": safe,
         "bytes_total": if report.safe.is_empty() { json!(0) } else { json!(total) },
         "skipped": report.skipped,
-        "no_data": report.no_data,
+        "no_data": no_data,
     })
 }
 
@@ -364,9 +409,14 @@ pub fn to_plain(report: &Report) -> String {
         let branch = e.branch.as_deref().unwrap_or("no data");
         out.push_str(&format!("{}  {branch}  {size}\n", e.path.display()));
     }
+    for d in &report.no_data {
+        let branch = d.branch.as_deref().unwrap_or("no data");
+        out.push_str(&format!("no data: {}  {branch}  {}\n", d.path.display(), d.reason));
+    }
     out.push_str(&format!(
         "Skipped: {} (not merged, not clean, or in use). No data: {}.\n",
-        report.skipped, report.no_data
+        report.skipped,
+        report.no_data.len()
     ));
     out
 }
@@ -417,13 +467,19 @@ mod tests {
             default_branch: Some("main".into()),
             safe: vec![Entry { path: "/a".into(), branch: Some("f".into()), bytes: None, merged_by: Merge::Squash }],
             skipped: 2,
-            no_data: 0,
+            no_data: vec![NoData {
+                path: "/b".into(),
+                branch: None,
+                reason: "merge check stopped at 500 commits".into(),
+            }],
         };
         let j = to_json(&r, Path::new("/r"));
         assert_eq!(j["safe"][0]["bytes"], Value::Null);
         assert_eq!(j["safe"][0]["merged_by"], "squash");
         assert_eq!(j["bytes_total"], Value::Null);
         assert_eq!(j["skipped"], 2);
+        assert_eq!(j["no_data"][0]["reason"], "merge check stopped at 500 commits");
         assert!(to_plain(&r).contains("no data"));
+        assert!(to_plain(&r).contains("no data: /b  no data  merge check stopped at 500 commits"));
     }
 }

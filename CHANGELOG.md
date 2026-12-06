@@ -7,6 +7,7 @@ One line per change. Issue and PR numbers are in brackets.
 - Added: `--watch` prints one `loopview: ready: N sessions in the baseline` line on stderr once armed. stdout stays NDJSON. Issue #311.
 - Added: `--watch --demo --json` prints the demo board's events once and exits 0. It reads no user data. Issue #311.
 - Added: `loopview --dry-clean [DIR]` lists the `target/` folders of git worktrees that are safe to clean (merged branch, clean tree, no live process in the folder). Read only, with `--json` and `--plain`. Issue #232.
+- Fixed: `loopview --dry-clean` lists nothing when the process check fails (fail closed), and gives each worktree `no data` with the reason. Issue #232.
 - Fixed: `loopview --dry-clean` counts a squash-merged worktree as merged (`merged_by` `squash`), and a rebase-merged one with a gone upstream (`same_tree`). Issue #232.
 
 ## v0.15.1
