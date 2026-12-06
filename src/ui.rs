@@ -2135,6 +2135,26 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     }
     let title = format!("Session {id} requests{}", parts.concat());
     let mut body = section(f, area, &title, t);
+    // The newest monk snapshot takes the last body line: `saved: <branch> <age> (<event>)`, or `saved: no data`.
+    if body.height > 2 {
+        body.height -= 1;
+        let width = body.width as usize;
+        // Parts drop whole while the line is too wide (event first, then branch), so no number is cut.
+        let text = match &s.last_snapshot {
+            Some(snap) => {
+                let age = crate::monk::age_text(snap.age_secs);
+                let full = format!("saved: {} {} ({})", snap.branch, age, snap.event);
+                let short = format!("saved: {} {}", snap.branch, age);
+                [full, short, format!("saved: {age}")]
+                    .into_iter()
+                    .find(|t| t.cols() <= width)
+                    .unwrap_or_else(|| "saved".into())
+            }
+            None => "saved: no data".to_string(),
+        };
+        let at = Rect { y: body.y + body.height, height: 1, ..body };
+        f.render_widget(Paragraph::new(clip(&text, width)), at);
+    }
     // Hook marks (failures, compaction) take the last body line, newest first so a cut drops the oldest.
     if !s.marks.is_empty() && body.height > 2 {
         body.height -= 1;
@@ -4782,6 +4802,33 @@ mod render_tests {
         assert!(row.contains("74%") && row.contains("alive"), "{row:?}");
         let (narrow, _) = rows_of(demo_with_limits(false), Page::Sessions, 119, 40, false);
         assert!(narrow.iter().all(|r| !r.contains("Ctx")), "Ctx below 120");
+    }
+
+    /// The detail's last body line names the newest monk snapshot, or says there is no data.
+    #[test]
+    fn session_detail_shows_last_monk_snapshot() {
+        let id = "7f3a9c21-4b8e-4d2a-9e61-0c5d8b2f1a47";
+        let setup = || {
+            let mut a = demo_with_limits(false);
+            a.session = Some(id.into());
+            a
+        };
+        // The demo session 7f3a has a snapshot now, so the empty case uses the demo session without one.
+        let none = "b6f3e2a1-8c47-4d09-a5e2-2f9d6c1b7e30";
+        let mut no_data = demo_with_limits(false);
+        no_data.session = Some(none.into());
+        let (rows, _) = rows_of(no_data, Page::Sessions, 100, 30, false);
+        assert!(rows.iter().any(|r| r.contains("saved: no data")), "no empty saved line");
+        let mut app = setup();
+        let s = app.metrics.sessions.iter_mut().find(|s| s.id == id).unwrap();
+        s.last_snapshot = Some(crate::monk::Snapshot {
+            ref_name: "refs/monk/feat%2Fx/2".into(),
+            branch: "feat/x".into(),
+            age_secs: 720,
+            event: "pre-merge".into(),
+        });
+        let (rows, _) = rows_of(app, Page::Sessions, 100, 30, false);
+        assert!(rows.iter().any(|r| r.contains("saved: feat/x 12m ago (pre-merge)")), "no saved line: {rows:?}");
     }
 
     #[test]
