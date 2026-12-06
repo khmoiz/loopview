@@ -1574,12 +1574,12 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let unhooked = app.metrics.sys_u64("unhooked_actions").map_or("no data".to_string(), |v| v.to_string());
     let no_ack = value_text(app.metrics.done_without_ack());
     let facts: Vec<(String, String)> = vec![
-        (field("Schema faults", schema_faults(s)), format!("Schema {}", schema_faults_short(s))),
-        (field("Runtime faults", runtime.clone()), format!("Runtime {runtime}")),
-        (field("Spec causes", spec_v.clone()), format!("Spec {spec_v}")),
-        (field("Unhooked actions", unhooked.clone()), format!("Unhooked {unhooked}")),
-        (field("Done without ack", no_ack.clone()), format!("No ack {no_ack}")),
-        (field("Escalated cards", escalated.to_string()), format!("Escalated {escalated}")),
+        (field("Schema faults", schema_faults(s)), field("Schema", schema_faults_short(s))),
+        (field("Runtime faults", runtime.clone()), field("Runtime", runtime.clone())),
+        (field("Spec causes", spec_v.clone()), field("Spec", spec_v.clone())),
+        (field("Unhooked actions", unhooked.clone()), field("Unhooked", unhooked.clone())),
+        (field("Done without ack", no_ack.clone()), field("No ack", no_ack.clone())),
+        (field("Escalated cards", escalated.to_string()), field("Escalated", escalated.to_string())),
     ];
     let note_w = audit_body.width as usize;
     let mut audit: Vec<Line> = Vec::new();

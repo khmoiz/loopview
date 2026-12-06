@@ -2597,17 +2597,54 @@ fn health_threshold_is_whole_or_absent_at_30_to_120_columns() {
     }
 }
 
-/// Fails audit panel, 30 to 120 columns: the Schema fault fact shows whole (`3 of 38 (0.08)`), in its short form
-/// (`3/38 (0.08)`), or a hidden-row mark shows. A fact is never gone with no mark.
+/// Fails audit panel, 30 to 120 columns: every fact shows its numbers whole (long or short form), or it is counted in
+/// the `+N more` mark, and N equals the number of hidden facts. The 120-column screen gives the full values.
 #[test]
-fn fails_audit_schema_fact_is_whole_short_or_marked_at_every_width() {
-    for w in 30..=120u16 {
+fn fails_audit_every_fact_is_whole_or_counted_in_the_mark_at_every_width() {
+    // (long label, short label) of each audit fact.
+    let facts = [
+        ("Schema faults", "Schema"),
+        ("Runtime faults", "Runtime"),
+        ("Spec causes", "Spec"),
+        ("Unhooked actions", "Unhooked"),
+        ("Done without ack", "No ack"),
+        ("Escalated cards", "Escalated"),
+    ];
+    let audit_rows = |w: u16| -> Vec<String> {
         let rows = page(&demo_app(Page::Failures, false), w, 40);
         let rule = rows.iter().position(|r| r.contains("Findings")).unwrap_or(rows.len());
-        let right: Vec<String> = rows[..rule].iter().map(|r| r.chars().skip(w as usize / 2).collect()).collect();
-        let text = right.join("\n");
-        let shown = text.contains("3 of 38 (0.08)") || text.contains("3/38 (0.08)");
-        let marked = right.iter().any(|r| r.contains("+") && r.contains("more"));
-        assert!(shown || marked, "{w} columns hides Schema faults with no mark:\n{text}");
+        rows[..rule].iter().map(|r| r.chars().skip(w as usize / 2).collect()).collect()
+    };
+    // The full value of each fact, from the row at 120 columns.
+    let full_rows = audit_rows(120);
+    let value_of = |label: &str| -> String {
+        let row = full_rows.iter().find(|r| r.contains(label)).unwrap_or_else(|| panic!("no {label} at 120"));
+        let at = row.find(label).unwrap() + label.len();
+        row[at..].trim().to_string()
+    };
+    let full: Vec<String> = facts.iter().map(|(long, _)| value_of(long)).collect();
+    for w in 30..=120u16 {
+        let rows = audit_rows(w);
+        let mut hidden = 0;
+        for (i, (long, short)) in facts.iter().enumerate() {
+            let short_value = if i == 0 { "3/38 (0.08)".to_string() } else { full[i].clone() };
+            let long_row = rows.iter().find(|r| r.contains(long) && r.contains(&full[i]));
+            let short_row = rows.iter().find(|r| r.contains(short) && r.contains(&short_value));
+            if long_row.is_none() && short_row.is_none() {
+                hidden += 1;
+            }
+        }
+        let marks: Vec<&String> = rows.iter().filter(|r| r.contains("+") && r.contains("more")).collect();
+        if hidden == 0 {
+            assert!(marks.is_empty(), "{w} columns shows a mark with no hidden fact:\n{}", rows.join("\n"));
+        } else {
+            let n: usize = marks
+                .first()
+                .and_then(|m| m.split('+').nth(1))
+                .and_then(|s| s.split_whitespace().next())
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
+            assert_eq!(n, hidden, "{w} columns: the mark counts {n}, {hidden} facts hidden:\n{}", rows.join("\n"));
+        }
     }
 }
