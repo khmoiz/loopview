@@ -2794,3 +2794,88 @@ fn agent_guide_says_the_watch_ready_line_is_on_stderr_and_the_code_prints_it_the
     let watch = std::fs::read_to_string("src/watch.rs").unwrap();
     assert!(watch.contains("eprintln!(\"loopview: ready:"), "src/watch.rs does not print the ready line with eprintln");
 }
+
+// #363: complex-script titles are measured by display width and cut at grapheme-cluster boundaries.
+mod complex_script_width {
+    use super::*;
+    use loopview::claude::{demo_sessions, DEMO_NOW};
+    use unicode_segmentation::UnicodeSegmentation;
+
+    /// The demo app with one session (id 7f3a9c21…) given the synthetic title.
+    fn app_with_title(title: &str) -> App {
+        let mut metrics = data::parse(include_str!("../demo/metrics.json")).expect("demo metrics");
+        metrics.sessions = demo_sessions(include_str!("../demo/sessions.json"), DEMO_NOW);
+        for s in metrics.sessions.iter_mut().filter(|s| s.id.starts_with("7f3a9c21")) {
+            s.title = Some(title.to_string());
+        }
+        let mut app = App::new(metrics, PathBuf::from("demo.json"), "demo".into(), 0);
+        app.page = Page::Sessions;
+        app
+    }
+
+    /// The screen row of the session with the title, at 160 columns, as a terminal shows it: the blank cells that
+    /// ratatui fills after a wide cluster are not printed again.
+    fn session_row(title: &str) -> String {
+        let app = app_with_title(title);
+        let mut term = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        term.draw(|f| ui::draw(f, &app, &theme::Theme::new(false, false))).unwrap();
+        let buf = term.backend().buffer().clone();
+        let rows: Vec<String> = (0..40u16)
+            .map(|y| {
+                let mut row = String::new();
+                let mut skip = 0;
+                for x in 0..160u16 {
+                    if skip > 0 {
+                        skip -= 1;
+                        continue;
+                    }
+                    let sym = buf[(x, y)].symbol();
+                    skip = unicode_width::UnicodeWidthStr::width(sym).saturating_sub(1);
+                    row.push_str(sym);
+                }
+                row
+            })
+            .collect();
+        rows.into_iter().find(|r| r.contains("7f3a9c21")).expect("demo session row at 160 columns")
+    }
+
+    fn whole_title_on_screen(title: &str) {
+        let row = session_row(title);
+        assert!(row.contains(title), "title shown with a space or cut inside a word: {row:?}");
+    }
+
+    #[test]
+    fn hindi_title_shows_as_one_word_at_160_columns() {
+        whole_title_on_screen("क्षत्रिय संस्कृत");
+    }
+
+    #[test]
+    fn thai_title_shows_whole_at_160_columns() {
+        whole_title_on_screen("ที่นี่");
+    }
+
+    #[test]
+    fn arabic_title_with_harakat_shows_whole_at_160_columns() {
+        whole_title_on_screen("مُحَمَّد");
+    }
+
+    /// A title longer than its cell ends in `…` after whole grapheme clusters: the shown part is a grapheme prefix.
+    #[test]
+    fn cut_title_never_splits_a_grapheme_cluster() {
+        for title in [
+            "क्षत्रिय संस्कृत परंपरा के बारे में एक बहुत लंबा शीर्षक जो कॉलम में नहीं आएगा",
+            "ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่ที่นี่",
+            "مُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّدمُحَمَّد",
+        ] {
+            let row = session_row(title);
+            let chars: Vec<char> = title.chars().collect();
+            let k = (1..=chars.len())
+                .rev()
+                .find(|&k| row.contains(&format!("{}…", chars[..k].iter().collect::<String>())))
+                .unwrap_or_else(|| panic!("no cut title with ellipsis on screen: {row:?}"));
+            let shown: String = chars[..k].iter().collect();
+            let boundaries: Vec<usize> = title.grapheme_indices(true).map(|(i, _)| i).chain([title.len()]).collect();
+            assert!(boundaries.contains(&shown.len()), "cut inside a cluster: {shown:?} of {title:?}");
+        }
+    }
+}
