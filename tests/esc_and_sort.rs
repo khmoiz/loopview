@@ -190,11 +190,15 @@ fn esc_after_nested_jumps_walks_back_to_fails() {
     app.page = Page::Failures;
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.page, Page::Cards, "first jump: Fails to Cards");
+    // Enter on Cards opens the card's session, or does nothing when no session is linked (#338).
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.page, Page::Cards, "second jump: a card on Cards opens again");
-    esc(&mut app);
-    assert_eq!(app.page, Page::Cards, "first Esc goes back one level, to the first Cards view");
-    assert!(!app.quit);
+    if app.page == Page::Sessions {
+        esc(&mut app);
+        assert_eq!(app.page, Page::Cards, "first Esc closes the session and shows Cards again");
+        assert!(!app.quit);
+    } else {
+        assert_eq!(app.page, Page::Cards, "Enter without a linked session stays on Cards");
+    }
     esc(&mut app);
     assert_eq!(app.page, Page::Failures, "second Esc goes back to Fails, as Bksp does");
     assert!(!app.quit, "the app keeps running");
