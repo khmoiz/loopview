@@ -42,6 +42,28 @@ $ loopview --demo --json | python3 -c 'import json,sys; d=json.load(sys.stdin); 
 
 The shape matches the demo files in [`demo/`](../demo). The schemas are [`docs/schema/flow.schema.json`](schema/flow.schema.json) and [`docs/schema/metrics.schema.json`](schema/metrics.schema.json). Read them from the repository. Do not copy them into your code.
 
+### Worktree build folders
+
+`loopview --dry-clean [DIR] --json` lists the `target/` folder of each git worktree in repo `DIR`. The default `DIR` is this folder. It is a dry run. It reads git, `ps` and `lsof`. It changes no file.
+
+loopview lists a folder only when all three checks pass.
+
+- The branch is an ancestor of the default branch. The default branch is `origin/HEAD`, else `main`, else `master`.
+- `git status` shows no change outside `target/`.
+- No live process has the worktree folder, or a folder inside it, as its cwd. loopview reads `ps`, then `lsof`. On Linux it reads `/proc`.
+
+Windows has no process check here. The list is empty there. A squash-merged branch is not seen as merged.
+
+Output (`--json`):
+
+```json
+{"schema_version": 1, "dry_run": true, "repo": ".", "default_branch": "main",
+ "safe": [{"path": "/r-wt/a", "branch": "feat/a", "bytes": 2000}],
+ "bytes_total": 2000, "skipped": 3}
+```
+
+`bytes` is the size of the folder in bytes. loopview does not follow symlinks. `null` means no data. A size is null when loopview cannot read the folder fully. A branch is null for a detached HEAD. `bytes_total` is null when any size is unknown. `skipped` counts the worktrees with a build folder that fail a check. The output holds paths, branch names and sizes only. When `DIR` is not a git repo, loopview exits 1 with one `loopview:` line. `--plain` prints one line per folder and a total. This shape has no schema file yet.
+
 ### Session output
 
 With a session source, the output gains `schema_version` and a `sessions` array. The full shape is in [`docs/schema/sessions.schema.json`](schema/sessions.schema.json).

@@ -116,6 +116,8 @@ args = ["--mcp", "--codex"]
 
 Transcripts do not show a session that waits for you, or an agent that exited. Agent hooks do. `loopview --hook` reads one hook JSON on stdin and adds one line to the events file. It always exits 0, prints nothing and writes nothing on bad input, so it never blocks the agent. Each line keeps the event name, session id, time, cwd, the tool name of a failure and the notification type. It never keeps prompt text, tool input or tool output.
 
+Worktree build folders: `loopview --dry-clean [DIR]` lists the `target/` folder of each git worktree in DIR (default: this folder) that is safe to clean, with its size. It deletes nothing. A folder is safe when its branch is merged into the default branch, its worktree is clean, and no live process has it as cwd. Windows has no process check, so the list is empty there. A squash-merged branch is not seen as merged. Add `--json` for an object with sizes in bytes, or `--plain` for text. See [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md#worktree-build-folders).
+
 Disk alert: `LOOPVIEW_DISK_LOW_GB` (whole GB, default 10) sets the threshold for the `disk_low` event of `--watch --json`. See [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md#watch-events).
 
 Events file: `LOOPVIEW_EVENTS` (a full file path), else `$XDG_STATE_HOME/loopview/events.jsonl` when `XDG_STATE_HOME` is set and absolute, else `~/.local/state/loopview/events.jsonl`. At 5 MiB it moves to `events.jsonl.1` (the old `.1` goes). On macOS and Linux a new events file gets mode 0600. If the events file is a symlink, `--hook` writes nothing.

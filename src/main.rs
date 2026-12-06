@@ -13,7 +13,7 @@ use loopview::hooks;
 use loopview::procs;
 use loopview::theme::Theme;
 use loopview::usage_check;
-use loopview::{claude, codex, gitinfo, hermes, ratelimit};
+use loopview::{claude, codex, gitinfo, hermes, ratelimit, worktree_disk};
 use loopview::{data, disk, mcp, plain, session_source, ui, watch};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
@@ -84,6 +84,14 @@ struct Cli {
         conflicts_with_all = ["check", "plain", "json", "session", "file", "flow", "queue", "watch", "filter"]
     )]
     mcp: bool,
+    /// Dry run: worktree build folders (target/) safe to clean. Read only. DIR is a repo.
+    #[arg(
+        long,
+        value_name = "DIR",
+        num_args = 0..=1,
+        conflicts_with_all = ["demo", "check", "mcp", "watch", "hook", "statusline", "file", "flow", "queue", "claude_code", "codex", "hermes", "session", "filter"]
+    )]
+    dry_clean: Option<Option<PathBuf>>,
     /// The clock of `--demo`, set once at start (not a flag).
     #[arg(skip)]
     demo_now: i64,
@@ -318,6 +326,10 @@ fn view(cli: &Cli) -> ExitCode {
     if !data::valid_board(&cli.board) {
         eprintln!("loopview: --board takes letters, digits, '-' and '_' only: {}", cli.board);
         return ExitCode::from(2);
+    }
+    if let Some(dir) = &cli.dry_clean {
+        let repo = dir.clone().unwrap_or_else(|| PathBuf::from("."));
+        return worktree_disk::run(&repo, cli.json);
     }
     if cli.mcp {
         return serve_mcp(cli);

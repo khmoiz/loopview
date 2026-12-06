@@ -22,3 +22,4 @@ pub mod theme;
 pub mod ui;
 pub mod usage_check;
 pub mod watch;
+pub mod worktree_disk;
