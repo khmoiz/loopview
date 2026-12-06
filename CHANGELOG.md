@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.15.0)
 
+- Fixed: Enter on Cards opens the card's session, or does nothing; it keeps the jump filter, and Esc goes back one step; #338.
 - Fixed: numbers are no longer cut on Fails audit, Health and Resumes; part of #328.
 - Fixed: numbers are no longer cut on Applications, Tokens, Queue and Sessions, and a cut note line ends in `…`; part of #328.
 - Fixed: numbers are no longer cut on Roles, Models and Fails; number columns are right-aligned, and a table with no room for its numbers shows one summary line. Closes #328.
