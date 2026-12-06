@@ -388,3 +388,43 @@ fn hermes_json_peak_is_null() {
     assert!(!rows.is_empty());
     assert!(rows.iter().all(|r| r["peak_prompt_tokens"] == serde_json::Value::Null), "{v}");
 }
+
+/// Tool results for `s-a`: one failed (`error` text), two not. The third is plain text, which is not counted.
+const TOOL_ROWS: &str = r#"
+INSERT INTO messages (session_id, role, content, timestamp)
+VALUES ('s-a', 'tool', '{"ok": true}', 1700000001.0),
+       ('s-a', 'tool', '{"error": "Skill not found"}', 1700000002.0),
+       ('s-a', 'tool', 'plain text result', 1700000003.0);
+"#;
+
+#[test]
+fn a_failed_tool_result_counts_into_errors() {
+    let db = build_db("errors", &format!("{ROWS}{TOOL_ROWS}"));
+    let i = hermes::read_db(&db).expect("db reads");
+    assert_eq!(session(&i.sessions, "s-a").tool_errors, 1);
+    assert_eq!(session(&i.sessions, "s-b").tool_errors, 0);
+}
+
+#[test]
+fn each_failed_shape_counts_once_and_a_null_error_does_not() {
+    let rows = r#"
+INSERT INTO messages (session_id, role, content, timestamp)
+VALUES ('s-c', 'tool', '{"output": "x", "error": null}', 1.0),
+       ('s-c', 'tool', '{"success": false}', 2.0),
+       ('s-c', 'tool', '{"status": "blocked"}', 3.0),
+       ('s-c', 'tool', '{"success": true, "status": "ok"}', 4.0),
+       ('s-c', 'assistant', '{"error": "not a tool result"}', 5.0);
+"#;
+    let db = build_db("errshapes", &format!("{ROWS}{rows}"));
+    let i = hermes::read_db(&db).expect("db reads");
+    assert_eq!(session(&i.sessions, "s-c").tool_errors, 2);
+}
+
+#[test]
+fn hermes_plain_errors_show_the_count() {
+    let db = build_db("errplain", &format!("{ROWS}{TOOL_ROWS}"));
+    let out = Command::new(BIN).args(["--hermes", db.to_str().unwrap(), "--plain"]).output().expect("loopview runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let line = stdout.lines().find(|l| l.contains("s-a")).expect("s-a line");
+    assert!(line.contains("errors 1"), "line: {line}");
+}

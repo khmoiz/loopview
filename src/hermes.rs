@@ -19,6 +19,19 @@ pub fn default_db() -> PathBuf {
 const OPTIONAL: [&str; 7] =
     ["display_name", "message_count", "cwd", "git_branch", "git_repo_root", "last_activity_at", "end_reason"];
 
+/// Failed tool results, counted in the same statement (no second read). A result is failed when it is a JSON object
+/// with a non-null `error`, `success` false, or `status` blocked. Other text results are not counted. NULL when the db
+/// has no `messages` table (then it has no tool results).
+fn errors_col(present: &HashSet<String>) -> String {
+    if !present.contains("messages") {
+        return "NULL AS errors".to_string();
+    }
+    "(SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.role = 'tool' AND CASE WHEN json_valid(m.content) \
+     AND json_type(m.content) = 'object' THEN ((json_type(m.content, '$.error') IS NOT NULL AND json_type(m.content, '$.error') <> 'null') \
+     OR json_type(m.content, '$.success') = 'false' OR json_extract(m.content, '$.status') = 'blocked') END) AS errors"
+        .to_string()
+}
+
 /// The SELECT for the columns the db has. The other columns (id, parent, started, ended, model, billing_provider,
 /// tool_call_count) are required and always read.
 ///
@@ -57,6 +70,7 @@ fn query_for(present: &HashSet<String>) -> String {
         "SUM(u.cache_read_tokens) AS cache_read".to_string(),
         "SUM(u.cache_write_tokens) AS cache_write".to_string(),
         "SUM(u.output_tokens) AS output_tokens".to_string(),
+        errors_col(present),
     ];
     format!(
         "SELECT {} FROM sessions s LEFT JOIN session_model_usage u ON u.session_id = s.id GROUP BY s.id",
@@ -89,6 +103,7 @@ struct Row {
     cache_read: Option<u64>,
     cache_write: Option<u64>,
     output_tokens: Option<u64>,
+    errors: Option<u64>,
 }
 
 /// Reads every session in the db at `db`. A missing db, a missing sqlite3 or a locked db gives one line, never a panic.
@@ -162,6 +177,7 @@ fn read_db_kind(db: &Path) -> Result<Ingest, (&'static str, String)> {
                 repo: r.repo_root.as_deref().and_then(repo_name),
                 // Hermes stores no per-call prompt size, so its peak is unknown (never 0).
                 peak_prompt_tokens: None,
+                tool_errors: r.errors.unwrap_or(0),
                 tokens_in: r.prompt,
                 tokens_out: r.output,
                 input_tokens: r.fresh,
@@ -185,7 +201,7 @@ fn read_db_kind(db: &Path) -> Result<Ingest, (&'static str, String)> {
 /// The sqlite3 arguments for one read. A writer holds the db for a moment: wait up to 2 s (`.timeout`) before failing.
 /// Each argument is its own element, never a shell string.
 pub fn sqlite_args(uri: &str) -> Vec<String> {
-    let all: HashSet<String> = OPTIONAL.iter().map(|c| c.to_string()).collect();
+    let all: HashSet<String> = OPTIONAL.iter().map(|c| c.to_string()).chain(["messages".to_string()]).collect();
     query_args(uri, &query_for(&all))
 }
 
@@ -198,10 +214,12 @@ fn query_args(uri: &str, query: &str) -> Vec<String> {
         .collect()
 }
 
-/// The names of the `sessions` columns (PRAGMA table_info). A failed check gives no names; the read then reports its
-/// own error.
+/// The names of the `sessions` columns (PRAGMA table_info), plus `messages` when the db has that table. A failed check
+/// gives no names; the read then reports its own error.
 fn present_columns(uri: &str) -> HashSet<String> {
-    let args = ["-readonly", "-cmd", ".timeout 2000", uri, "SELECT name FROM pragma_table_info('sessions');"];
+    let q = "SELECT name FROM pragma_table_info('sessions') UNION ALL SELECT 'messages' FROM sqlite_master \
+             WHERE type = 'table' AND name = 'messages';";
+    let args = ["-readonly", "-cmd", ".timeout 2000", uri, q];
     match Command::new("sqlite3").args(args).output() {
         Ok(o) if o.status.success() => {
             String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
