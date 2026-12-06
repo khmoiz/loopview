@@ -20,6 +20,10 @@ One line per change. Issue and PR numbers are in brackets.
 - Added: the Sessions list has a Title column (from 100 columns) and the session detail names the session by its newest title. The title comes from Claude Code `customTitle`, `agentName` or `aiTitle` (the newest line wins), the Codex thread name in `session_index.jsonl`, or Hermes `display_name`. `no data` when none. Issue #234.
 - Fixed: session titles drop escape sequences and control or format characters, and cap at 200 characters. Issue #234.
 - Added: `--json` and `--mcp` sessions have `title` (string or null). Schema version stays 1. Issue #234.
+- Added: `loopview --clean [DIR] --confirm <code>` deletes the `target/` folders that `--dry-clean` lists. The dry run prints the code, a hash of the list. A changed list refuses with exit 4. Each folder is checked again just before delete, and each delete goes to the actions log. Issue #233.
+- Added: `i` on Cards hides and shows the Selected card pane, so the list gets the body at 80x24. Footer and help name it. `p` stays free for pins. Issue #354.
+- Fixed: the help overlay clears one column past its right border, so no list text shows beside it at 120x30. Issue #354.
+- Changed: the AGENT-GUIDE says the `--watch` ready line goes to stderr and stdout holds only NDJSON. Issue #354.
 - Fixed: `[rules]` follow-ups from #357: a test sends custom `usage_thresholds` through `watch::run`, a duplicate key prints one line at `--watch` start, and a `[rules]` read error prints one line. Issue #358.
 
 ## v0.15.1
