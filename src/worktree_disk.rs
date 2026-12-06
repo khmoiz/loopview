@@ -1,5 +1,6 @@
 //! Dry run (`--dry-clean`): the build folders (`target/`) of git worktrees that are safe to clean.
-//! Read only: runs `git`, and `ps` or `lsof` for the process check. It never deletes or writes anything.
+//! The dry run is read only: it runs `git`, and `lsof` for the process check. It prints a confirm code (a hash
+//! of the list). `--clean --confirm <code>` deletes the listed `target/` folders only when the code still matches.
 //! Safe means all three hold: the branch is merged into the default branch, the worktree is clean (the build
 //! folder itself does not count), and no live process has the worktree folder (or a folder inside it) as cwd.
 //! Windows: no process check (no cwd lookup in std), so nothing is listed as safe there.
@@ -431,17 +432,191 @@ pub fn to_plain(report: &Report) -> String {
 pub fn run(repo: &Path, json_out: bool) -> ExitCode {
     match scan(repo) {
         Ok(report) => {
-            if json_out {
-                println!("{}", to_json(&report, repo));
-            } else {
-                print!("{}", to_plain(&report));
-            }
+            print_dry(&report, repo, json_out);
             ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("loopview: {}", visible(&e));
             ExitCode::from(1)
         }
+    }
+}
+
+/// Exit code of `--clean` when the confirm code does not match the list now.
+pub const EXIT_CODE_MISMATCH: u8 = 4;
+
+/// The confirm code: 8 hex digits, a hash (FNV-1a 64) of the exact candidate list. Each entry gives its path,
+/// branch, merge rule and size in whole KB (rounded up; null size is `-`). A changed list gives a new code.
+pub fn confirm_code(report: &Report) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for e in &report.safe {
+        let kb = e.bytes.map(|b| b.div_ceil(1024).to_string()).unwrap_or_else(|| "-".into());
+        let line =
+            format!("{}\0{}\0{}\0{kb}\n", e.path.display(), e.branch.as_deref().unwrap_or(""), e.merged_by.name());
+        for b in line.bytes() {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    format!("{:08x}", (h >> 32) ^ (h & 0xffff_ffff))
+}
+
+/// Deletes `<worktree>/target` only. The worktree must be in `roots` (the `git worktree list` paths). Refuses a
+/// symlink `target` (not followed), a canonical parent that is not the worktree root, and a name that is not
+/// `target`. `remove_dir_all` removes a symlink inside the folder as a link and does not follow it.
+/// Returns the bytes freed (None when the size cannot be read).
+pub fn remove_build_dir(worktree: &Path, roots: &[PathBuf]) -> Result<Option<u64>, String> {
+    let wt = std::fs::canonicalize(worktree).map_err(|_| "worktree not found".to_string())?;
+    if !roots.iter().any(|r| std::fs::canonicalize(r).is_ok_and(|r| r == wt)) {
+        return Err("not a listed worktree".into());
+    }
+    let build = wt.join(BUILD_DIR);
+    let meta = std::fs::symlink_metadata(&build).map_err(|_| "no build folder".to_string())?;
+    if meta.file_type().is_symlink() {
+        return Err("build folder is a symlink".into());
+    }
+    if !meta.is_dir() {
+        return Err("build folder is not a folder".into());
+    }
+    let real = std::fs::canonicalize(&build).map_err(|_| "build folder not found".to_string())?;
+    if real.parent() != Some(wt.as_path()) || real.file_name() != Some(std::ffi::OsStr::new(BUILD_DIR)) {
+        return Err("build folder is not <worktree>/target".into());
+    }
+    let bytes = dir_bytes(&real);
+    std::fs::remove_dir_all(&real).map_err(|e| format!("delete failed: {}", e.kind()))?;
+    Ok(bytes)
+}
+
+/// Re-checks one candidate just before its delete: still a listed worktree on the same branch, still merged,
+/// clean, and no live process cwd in it. Fails closed. Returns the reason when it changed.
+fn recheck(repo: &Path, e: &Entry, default: &str) -> Result<Vec<PathBuf>, String> {
+    let list = git(repo, &["worktree", "list", "--porcelain", "-z"]).ok_or("worktree list failed")?;
+    let wts = parse_worktrees(&list);
+    if !wts.iter().any(|w| w.path == e.path && w.branch == e.branch && !w.prunable) {
+        return Err("worktree changed".into());
+    }
+    let branch = e.branch.as_deref().ok_or("no branch")?;
+    if !matches!(check_merged(repo, branch, default, upstream_gone(repo, branch)), Check::Merged(_)) {
+        return Err("not merged".into());
+    }
+    if is_clean(&e.path) != Some(true) {
+        return Err("not clean".into());
+    }
+    let cwds = live_cwds().map_err(str::to_string)?;
+    if in_use(&e.path, &cwds) {
+        return Err("in use".into());
+    }
+    Ok(wts.into_iter().map(|w| w.path).collect())
+}
+
+/// One deleted folder, or one skipped with its reason.
+#[derive(Debug, Default, PartialEq)]
+pub struct CleanResult {
+    pub freed: Vec<(Entry, Option<u64>)>,
+    pub skipped: Vec<(Entry, String)>,
+}
+
+/// Deletes the build folder of each candidate in `report`, re-checked one by one. Logs each delete to `log`.
+pub fn clean(repo: &Path, report: &Report, log: &Path, now: i64) -> CleanResult {
+    let mut res = CleanResult::default();
+    for e in &report.safe {
+        let step = match &report.default_branch {
+            Some(d) => recheck(repo, e, d).and_then(|roots| remove_build_dir(&e.path, &roots)),
+            None => Err("no default branch".into()),
+        };
+        match step {
+            Ok(bytes) => {
+                let name = e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let size = bytes.map(|b| b.to_string()).unwrap_or_else(|| "no data".into());
+                let line = format!(
+                    "{}\tclean\t{}\t{size} bytes\t{}\n",
+                    crate::data::iso_utc(now),
+                    visible(&name),
+                    e.merged_by.name()
+                );
+                let _ = append_log(log, &line);
+                res.freed.push((e.clone(), bytes));
+            }
+            Err(r) => res.skipped.push((e.clone(), r)),
+        }
+    }
+    res
+}
+
+fn append_log(path: &Path, line: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(line.as_bytes())
+}
+
+/// JSON of a clean run: freed bytes per folder and in total, and the skipped list with reasons.
+pub fn clean_json(res: &CleanResult, repo: &Path) -> Value {
+    let total: u64 = res.freed.iter().filter_map(|(_, b)| *b).sum();
+    let freed: Vec<Value> = res
+        .freed
+        .iter()
+        .map(|(e, b)| json!({ "path": e.path.display().to_string(), "branch": e.branch, "bytes_freed": b, "merged_by": e.merged_by.name() }))
+        .collect();
+    let skipped: Vec<Value> = res
+        .skipped
+        .iter()
+        .map(|(e, r)| json!({ "path": e.path.display().to_string(), "branch": e.branch, "reason": r }))
+        .collect();
+    json!({ "schema_version": 1, "dry_run": false, "repo": repo.display().to_string(), "freed": freed, "bytes_freed_total": total, "skipped": skipped })
+}
+
+/// Plain text of a clean run. Paths and reasons are escaped.
+pub fn clean_plain(res: &CleanResult) -> String {
+    let total: u64 = res.freed.iter().filter_map(|(_, b)| *b).sum();
+    let mut out = format!("Clean: {} build folder(s) deleted, {} freed.\n", res.freed.len(), human_bytes(total));
+    for (e, b) in &res.freed {
+        let size = b.map(human_bytes).unwrap_or_else(|| "no data".into());
+        out.push_str(&format!("deleted: {}/{BUILD_DIR}  {size}\n", visible(&e.path.display().to_string())));
+    }
+    for (e, r) in &res.skipped {
+        out.push_str(&format!("skipped: {}  {}\n", visible(&e.path.display().to_string()), visible(r)));
+    }
+    out
+}
+
+/// Runs `--clean [DIR] --confirm <code>`. Exit 4 and the new list when the code does not match; deletes nothing.
+pub fn run_clean(repo: &Path, code: &str, json_out: bool) -> ExitCode {
+    let report = match scan(repo) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("loopview: {}", visible(&e));
+            return ExitCode::from(1);
+        }
+    };
+    if confirm_code(&report) != code {
+        eprintln!("loopview: confirm code does not match the list now. Nothing was deleted. Check the new list.");
+        print_dry(&report, repo, json_out);
+        return ExitCode::from(EXIT_CODE_MISMATCH);
+    }
+    let res = clean(
+        repo,
+        &report,
+        &crate::actions::log_path(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64),
+    );
+    if json_out {
+        println!("{}", clean_json(&res, repo));
+    } else {
+        print!("{}", clean_plain(&res));
+    }
+    ExitCode::SUCCESS
+}
+
+fn print_dry(report: &Report, repo: &Path, json_out: bool) {
+    let code = confirm_code(report);
+    if json_out {
+        let mut v = to_json(report, repo);
+        v["confirm"] = json!(code);
+        println!("{v}");
+    } else {
+        print!("{}", to_plain(report));
+        println!("Confirm code: {code}. To delete: loopview --clean <DIR> --confirm {code}");
     }
 }
 
