@@ -12,10 +12,13 @@ One line per change. Issue and PR numbers are in brackets.
 - Changed: a test keeps the `reloaded` footer status after key presses, until 3 s. Issue #349.
 - Added: `--watch` prints one `loopview: ready: N sessions in the baseline` line on stderr once armed. stdout stays NDJSON. Issue #311.
 - Added: `--watch --demo --json` prints the demo board's events once and exits 0. It reads no user data. Issue #311.
+- Added: `loopview --dry-clean [DIR]` lists the `target/` folders of git worktrees that are safe to clean (merged branch, clean tree, no live process in the folder). Read only, with `--json` and `--plain`. Issue #232.
+- Fixed: `loopview --dry-clean --plain` escapes control characters in paths and names, like the other plain output. Issue #232.
+- Fixed: `loopview --dry-clean` lists nothing when the process check fails (fail closed), and gives each worktree `no data` with the reason. Issue #232.
+- Fixed: `loopview --dry-clean` counts a squash-merged worktree as merged (`merged_by` `squash`), and a rebase-merged one with a gone upstream (`same_tree`). Issue #232.
 - Added: the Sessions list has a Title column (from 100 columns) and the session detail names the session by its newest title. The title comes from Claude Code `customTitle`, `agentName` or `aiTitle` (the newest line wins), the Codex thread name in `session_index.jsonl`, or Hermes `display_name`. `no data` when none. Issue #234.
 - Fixed: session titles drop escape sequences and control or format characters, and cap at 200 characters. Issue #234.
 - Added: `--json` and `--mcp` sessions have `title` (string or null). Schema version stays 1. Issue #234.
-
 - Fixed: `[rules]` follow-ups from #357: a test sends custom `usage_thresholds` through `watch::run`, a duplicate key prints one line at `--watch` start, and a `[rules]` read error prints one line. Issue #358.
 
 ## v0.15.1
