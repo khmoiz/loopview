@@ -2702,3 +2702,75 @@ fn fails_audit_schema_is_shown_at_40_and_60_columns() {
         assert!(schema.contains("3/38 (0.08)") || schema.contains("3 of 38 (0.08)"), "{w}: {schema:?}");
     }
 }
+
+/// The demo board at its own clock, for the Cards and help screens.
+fn demo_board() -> App {
+    let demo = std::fs::read_to_string("demo/metrics.json").unwrap().replace("__GENERATED__", "2026-12-02T10:00:00Z");
+    app_from(&demo)
+}
+
+#[test]
+fn help_overlay_at_120x30_leaves_no_list_cell_beside_its_border() {
+    // The Cards list runs under the help box. The cell one column past its right border must be cleared (#354).
+    let mut app = demo_board();
+    app.handle_key(key('3'));
+    app.show_help = true;
+    let rows = rows_of(&rows(&app, &Theme::new(true, false), 120, 30));
+    let top = rows.iter().position(|r| r.contains("┌ Keys")).expect("help top border");
+    let bottom = rows.iter().position(|r| r.contains("└")).expect("help bottom border");
+    let right = rows[top].chars().position(|c| c == '┐').expect("right corner");
+    for row in &rows[top + 1..bottom] {
+        assert_eq!(row.chars().nth(right + 1), Some(' '), "list text beside the help box: {row:?}");
+    }
+}
+
+#[test]
+fn p_hides_and_shows_the_cards_detail_pane_and_the_list_takes_the_body() {
+    let mut app = demo_board();
+    app.handle_key(key('3'));
+    for (w, h) in [(80, 24), (160, 40)] {
+        let shown = rows_of(&rows(&app, &Theme::new(true, false), w, h));
+        assert!(shown.iter().any(|r| r.contains("Selected card")), "{w}x{h}: detail pane missing before p");
+        let shown_cards = card_rows(&shown);
+        let mut hidden_app = demo_board();
+        hidden_app.handle_key(key('3'));
+        hidden_app.handle_key(key('p'));
+        assert!(!hidden_app.cards_detail);
+        let hidden = rows_of(&rows(&hidden_app, &Theme::new(true, false), w, h));
+        assert!(!hidden.iter().any(|r| r.contains("Selected card")), "{w}x{h}: detail pane shown after p");
+        let hidden_cards = card_rows(&hidden);
+        assert!(hidden_cards >= shown_cards, "{w}x{h}: list lost rows ({shown_cards} -> {hidden_cards})");
+        if h == 24 {
+            assert!(hidden_cards > shown_cards, "{w}x{h}: list did not get the body ({shown_cards} -> {hidden_cards})");
+        }
+        // p again shows the pane.
+        hidden_app.handle_key(key('p'));
+        assert!(rows_of(&rows(&hidden_app, &Theme::new(true, false), w, h))
+            .iter()
+            .any(|r| r.contains("Selected card")));
+    }
+}
+
+#[test]
+fn p_is_named_in_the_cards_footer_and_the_help_overlay() {
+    let mut app = demo_board();
+    app.handle_key(key('3'));
+    assert!(
+        rows_of(&rows(&app, &Theme::new(true, false), 120, 30)).iter().any(|r| r.contains("p detail")),
+        "footer lacks p detail"
+    );
+    app.show_help = true;
+    assert!(
+        rows_of(&rows(&app, &Theme::new(true, false), 120, 30)).iter().any(|r| r.contains("p (Cards)")),
+        "help lacks p row"
+    );
+}
+
+/// Rows of the Cards list: each starts with its state word (the Detail pane rows do not).
+fn card_rows(rows: &[String]) -> usize {
+    rows.iter().filter(|r| ["● green", "▲ amber", "✕ red", "· open"].iter().any(|s| r.starts_with(s))).count()
+}
+
+fn rows_of(text: &str) -> Vec<String> {
+    text.lines().map(str::to_string).collect()
+}

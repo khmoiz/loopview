@@ -151,6 +151,8 @@ pub struct App {
     /// The screen clock (epoch seconds), set by `set_clock` each frame. The data age in the header counts from it.
     pub now: i64,
     pub show_help: bool,
+    /// Cards: the Selected card pane is drawn. `p` hides and shows it, so the list gets the body.
+    pub cards_detail: bool,
     pub quit: bool,
     pub sort: Sort,
     pub session_sort: SessionSort,
@@ -232,6 +234,7 @@ impl App {
             page: Page::Flow,
             now,
             show_help: false,
+            cards_detail: true,
             quit: false,
             sort: Sort::Worst,
             session_sort: SessionSort::Newest,
@@ -829,6 +832,7 @@ impl App {
                     self.sel[si] = i;
                 }
             }
+            KeyCode::Char('p') if self.page == Page::Cards => self.cards_detail = !self.cards_detail,
             KeyCode::Char('f') if self.page == Page::Cards => {
                 self.filter_idx = (self.filter_idx + 1) % self.filter_options().len();
                 self.sel[Page::Cards.index()] = 0;

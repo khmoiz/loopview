@@ -142,6 +142,8 @@ loopview --watch --json --claude-code --codex | while read -r line; do
 done
 ```
 
+The ready line (`loopview: ready: N sessions in the baseline`) goes to stderr. Stdout holds only NDJSON event lines, so a parser on stdout does not skip a ready line. Redirect stderr to keep it in a log.
+
 ## MCP tools
 
 Start the server with `loopview --mcp --claude-code` (or `--codex`, or `--demo`). The server answers `initialize`, `tools/list` and `tools/call`. All four tools are read only.
