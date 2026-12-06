@@ -92,7 +92,9 @@ $ loopview --json --claude-code tests/fixtures/claude_code --session d0000001 | 
 
 ## Watch events
 
-`--watch` keeps the process open. It reads a baseline first, then prints one line for each change. It prints no line at start.
+`--watch` keeps the process open. It reads a baseline first, then prints one line on stdout for each change. It prints no event line at start. Once the baseline is armed, it prints one `loopview: ready: N sessions in the baseline` line on stderr, so a person sees that it works. stdout stays NDJSON only, and the ready line is not an event.
+
+`loopview --watch --demo --json` prints the events of the demo board once, then exits 0. It reads no file, starts no file watch and runs no alert, so it is safe to share. It is a finite stream, not a live one: it does not wait for changes. Its lines have the same shape as a real watch.
 
 Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping`, `limit_stopped`, `rate_limit_reached`, `usage_threshold`, `disk_low`, `waiting_on_human` and `permission_denied`. `permission_denied` fires once per PermissionDenied hook line the session gains, whatever its health (its `reason` is `permission_denied`). A `blocked` health change is a `health_changed` line. `limit_stopped` fires once when health enters `limit_stopped`: `reason` (`usage_limit` or `rate_limit`), `provider` and `tool` are set. It fires again only after the session resumed and stopped again. `resets_at` is the hold-until time of a Codex `usage_limit` stop (null otherwise). Other events have `reason` null. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
 

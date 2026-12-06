@@ -637,6 +637,13 @@ fn join_statusline(
 
 /// `--watch --json`: watches the transcript dirs given by --claude-code and --codex, and the Hermes db given by --hermes.
 fn watch(cli: &Cli) -> ExitCode {
+    if cli.demo {
+        // The demo board's events, once. No watch, no read of the user's data (see `watch::demo_stream`).
+        let sessions = claude::demo_sessions(DEMO_SESSIONS, cli.demo_now);
+        let rates = serde_json::from_str(DEMO_SESSIONS).map(|v| ratelimit::demo(&v, cli.demo_now)).unwrap_or_default();
+        watch::demo_stream(&sessions, &rates, cli.demo_now, &mut std::io::stdout().lock());
+        return ExitCode::SUCCESS;
+    }
     let claude_dir = cli.claude_code.as_ref().map(|d| d.clone().unwrap_or_else(claude::default_dir));
     let codex_dir = cli.codex.as_ref().map(|d| d.clone().unwrap_or_else(codex::default_dir));
     // The real path, as the OS reports it in events. A relative or symlinked path matches no event otherwise.
