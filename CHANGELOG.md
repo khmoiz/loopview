@@ -25,6 +25,7 @@ One line per change. Issue and PR numbers are in brackets.
 - Fixed: the help overlay clears one column past its right border, so no list text shows beside it at 120x30. Issue #354.
 - Changed: the AGENT-GUIDE says the `--watch` ready line goes to stderr and stdout holds only NDJSON. Issue #354.
 - Fixed: `[rules]` follow-ups from #357: a test sends custom `usage_thresholds` through `watch::run`, a duplicate key prints one line at `--watch` start, and a `[rules]` read error prints one line. Issue #358.
+- Fixed: the TUI measures Indic, Thai and Arabic titles by display width and cuts them only at grapheme-cluster boundaries. Issue #363.
 
 ## v0.15.1
 

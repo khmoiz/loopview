@@ -16,10 +16,12 @@ exclude = [".github/", "demo.tape", "demo.gif", "docs/*.md", "docs/*.png", "docs
 [dependencies]
 ratatui = "=0.30.2"
 crossterm = "=0.29.0"
+# Display width and grapheme clusters for the TUI cut and pad (#363). Already in Cargo.lock through ratatui.
+unicode-width = "=0.2.3"
+unicode-segmentation = "=1.13.3"
 clap = { version = "=4.6.10", features = ["derive"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
-unicode-segmentation = "=1.13.3"
 toml = "=1.2.3"
 # File events for --watch (FSEvents, inotify, ReadDirectoryChangesW). Only the macOS FSEvents backend is named.
 notify = { version = "=9.0.0", default-features = false, features = ["macos_fsevent"] }

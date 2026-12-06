@@ -7,6 +7,8 @@ use ratatui::widgets::{
 };
 use ratatui::Frame;
 use serde_json::Value;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use std::collections::BTreeMap;
 
@@ -44,7 +46,7 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
     let pages = app.pages();
     let mut titles: Vec<&str> = pages.iter().map(|p| p.title()).collect();
     // With the Sessions tab an 80-column row overflows: the other tabs then show their key only.
-    if titles.iter().map(|s| s.chars().count() + 1).sum::<usize>() > f.area().width as usize {
+    if titles.iter().map(|s| s.cols() + 1).sum::<usize>() > f.area().width as usize {
         for (s, p) in titles.iter_mut().zip(&pages) {
             if *p != app.page {
                 *s = &s[..1];
@@ -506,9 +508,9 @@ pub fn fit_columns(cols: &[Col], width: usize, gap: usize) -> Vec<usize> {
 /// The least width that keeps `vals` apart: the shortest prefix that tells every value from the others, plus one column
 /// for the `…`. A set with two equal values needs the whole text.
 fn distinct_min(vals: &[&str]) -> usize {
-    let longest = vals.iter().map(|s| s.chars().count()).max().unwrap_or(0);
+    let longest = vals.iter().map(|s| s.cols()).max().unwrap_or(0);
     for k in 1..=longest {
-        let mut heads: Vec<String> = vals.iter().map(|s| s.chars().take(k).collect()).collect();
+        let mut heads: Vec<String> = vals.iter().map(|s| s.cut_cols(k)).collect();
         heads.sort();
         heads.dedup();
         if heads.len() == vals.len() {
@@ -539,11 +541,11 @@ fn table_fit(
             let mut vals: Vec<&str> = data.iter().map(|r| r[i].as_str()).collect();
             vals.sort();
             vals.dedup();
-            let natural = vals.iter().map(|s| s.chars().count()).chain([head[i].chars().count()]).max().unwrap_or(0);
+            let natural = vals.iter().map(|s| s.cols()).chain([head[i].cols()]).max().unwrap_or(0);
             Col {
                 kind: kinds[i],
                 natural,
-                min: if kinds[i] == Kind::Text { distinct_min(&vals).max(head[i].chars().count()).max(6) } else { 0 },
+                min: if kinds[i] == Kind::Text { distinct_min(&vals).max(head[i].cols()).max(6) } else { 0 },
                 drop: None,
             }
         })
@@ -627,14 +629,42 @@ fn value_text(v: Option<f64>) -> String {
     v.map_or("no data".to_string(), |x| format!("{x}"))
 }
 
+/// Measures and cuts text in terminal columns. A width is the display width (`unicode-width`), so a Hindi, Thai or
+/// Arabic title counts what it shows. A cut keeps whole grapheme clusters (`unicode-segmentation`), so no mark is
+/// left without its base letter.
+trait Cols {
+    fn cols(&self) -> usize;
+    fn cut_cols(&self, max: usize) -> String;
+}
+
+impl Cols for str {
+    fn cols(&self) -> usize {
+        UnicodeWidthStr::width(self)
+    }
+
+    fn cut_cols(&self, max: usize) -> String {
+        let mut out = String::new();
+        let mut used = 0;
+        for g in self.graphemes(true) {
+            let w = UnicodeWidthStr::width(g);
+            if used + w > max {
+                break;
+            }
+            used += w;
+            out.push_str(g);
+        }
+        out
+    }
+}
+
 /// Cuts text to `max` columns. A cut text ends with an ellipsis.
 fn clip(s: &str, max: usize) -> String {
     if max == 0 {
         String::new()
-    } else if s.chars().count() <= max {
+    } else if s.cols() <= max {
         s.to_string()
     } else {
-        format!("{}…", s.chars().take(max - 1).collect::<String>())
+        format!("{}…", s.cut_cols(max - 1))
     }
 }
 
@@ -646,16 +676,16 @@ fn top_tools(tools: &[(&String, &u64)], w: usize) -> String {
     let Some(&(name, count)) = tools.first() else { return String::new() };
     let all: Vec<String> = tools.iter().map(|(n, c)| format!("{n} {c}")).collect();
     let whole = all.join(", ");
-    if whole.chars().count() <= w {
+    if whole.cols() <= w {
         return whole;
     }
     for k in (1..all.len()).rev() {
         let line = format!("{} +{}", all[..k].join(", "), all.len() - k);
-        if line.chars().count() <= w {
+        if line.cols() <= w {
             return line;
         }
     }
-    if all[0].chars().count() <= w {
+    if all[0].cols() <= w {
         return all[0].clone();
     }
     let count = count.to_string();
@@ -687,11 +717,11 @@ fn clip_text(s: &str, max: usize) -> String {
 
 /// Like `clip`, but a cut text ends after a whole word, so a reason never breaks mid-word. One long word is cut hard.
 fn clip_words(s: &str, max: usize) -> String {
-    if s.chars().count() <= max || max == 0 {
+    if s.cols() <= max || max == 0 {
         return clip(s, max);
     }
-    let head: String = s.chars().take(max - 1).collect();
-    let whole = s.chars().nth(max - 1) == Some(' ');
+    let head: String = s.cut_cols(max - 1);
+    let whole = s[head.len()..].starts_with(' ');
     match (whole, head.rfind(' ')) {
         (false, Some(i)) => format!("{}…", head[..i].trim_end()),
         _ => format!("{head}…"),
@@ -720,13 +750,13 @@ fn auto_text(model: &str) -> String {
 /// A model cut mid-word (`claude-haik…`) is never shown.
 fn worker_cell(metrics: &Metrics, name: &str, max: usize) -> String {
     let full = profile_label(metrics, name, usize::MAX);
-    if full.chars().count() <= max {
+    if full.cols() <= max {
         return full;
     }
     let role = metrics.profiles.get(name).and_then(|p| p.role.clone()).unwrap_or_else(|| "no data".to_string());
     // The model is left out, so the cell ends in `…` to show that more text exists.
     let short = format!("{name} · {role} …");
-    if short.chars().count() <= max {
+    if short.cols() <= max {
         short
     } else {
         clip_words(&short, max)
@@ -743,10 +773,10 @@ pub fn profile_label(metrics: &Metrics, name: &str, max: usize) -> String {
         None => ("no data".to_string(), "no data".to_string()),
     };
     let full = format!("{name} · {role} · {model}");
-    if full.chars().count() <= max {
+    if full.cols() <= max {
         return full;
     }
-    let fixed = name.chars().count() + role.chars().count() + 6; // two " · " separators
+    let fixed = name.cols() + role.cols() + 6; // two " · " separators
     if max > fixed {
         format!("{name} · {role} · {}", clip_words(&model, max - fixed))
     } else {
@@ -765,7 +795,7 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     // The cause goes whole or not at all: a clipped cause reads as a wrong fact.
     if let Some(x) = cause {
         let seg = format!("  ·  cause: {} {}", x.name, value_text(x.value));
-        if Line::from(spans.clone()).width() + seg.chars().count() <= area.width as usize {
+        if Line::from(spans.clone()).width() + seg.cols() <= area.width as usize {
             spans.push(Span::styled(seg, t.state(x.state)));
         }
     }
@@ -843,7 +873,7 @@ fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
     let thresholds: Vec<String> = ranked.iter().map(|x| m.threshold_text(&x.name)).collect();
     let values: Vec<String> = ranked.iter().map(|x| value_text(x.value)).collect();
     let states: Vec<String> = ranked.iter().map(|x| format!("{} {}", x.state.symbol(), x.state.word())).collect();
-    let longest = |v: &[String], head: &str| v.iter().map(|s| s.chars().count()).chain([head.len()]).max().unwrap_or(0);
+    let longest = |v: &[String], head: &str| v.iter().map(|s| s.cols()).chain([head.len()]).max().unwrap_or(0);
     let cols = [
         Col {
             kind: Kind::Text,
@@ -1032,17 +1062,17 @@ fn bars_panel(f: &mut Frame, area: Rect, b: &Bars, t: &Theme) {
     let left = format!("{}oldest -> now", " ".repeat(YAXIS));
     // A narrow panel drops the gloss after " = " first ("╌ limit 1 = one try" becomes "╌ limit 1"), then clips at a
     // word, so the legend is never cut mid-word.
-    let room = (xrow.width as usize).saturating_sub(left.chars().count());
+    let room = (xrow.width as usize).saturating_sub(left.cols());
     let full = b.limit.map(|(_, name)| name).unwrap_or("");
     let short = full.split(" = ").next().unwrap_or(full);
-    let right = if full.chars().count() <= room {
+    let right = if full.cols() <= room {
         full.to_string()
-    } else if short.chars().count() <= room {
+    } else if short.cols() <= room {
         short.to_string()
     } else {
         clip_words(full, room)
     };
-    let gap = (xrow.width as usize).saturating_sub(left.chars().count() + right.chars().count());
+    let gap = (xrow.width as usize).saturating_sub(left.cols() + right.cols());
     f.render_widget(
         Paragraph::new(Line::from(vec![
             Span::styled(left, t.dim()),
@@ -1184,14 +1214,9 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let list_body = section(f, list, &format!("Cards · sort {sort} · filter {}", app.filter().label()), t);
     let avail = list_body.width as usize;
     // First pass is as wide as its longest value (its header at least, 23 at most). Tries is a number: never cut.
-    let pass_nat = visible
-        .iter()
-        .map(|c| c.first_pass_text().chars().count())
-        .chain(["First pass".len()])
-        .max()
-        .unwrap_or(10)
-        .min(23);
-    let tries_w = visible.iter().map(|c| c.tries.to_string().chars().count()).chain(["Tries".len()]).max().unwrap_or(5);
+    let pass_nat =
+        visible.iter().map(|c| c.first_pass_text().cols()).chain(["First pass".len()]).max().unwrap_or(10).min(23);
+    let tries_w = visible.iter().map(|c| c.tries.to_string().cols()).chain(["Tries".len()]).max().unwrap_or(5);
     // The name column takes what the others leave, at least 24 (a title shows its words). Final action fills the last of the row (16 at least).
     // Too narrow for that: drop Final action, then First pass, then Tries.
     let name_for = |pass: bool, fin: bool, tries: bool| {
@@ -1293,7 +1318,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .iter()
                 .find(|s| crate::cardlink::card_of(s, &ids).as_deref() == Some(c.id.as_str()));
             let session = match linked {
-                Some(s) => format!("session {} {}", s.id.chars().take(8).collect::<String>(), s.health.unwrap_or("-")),
+                Some(s) => format!("session {} {}", s.id.cut_cols(8), s.health.unwrap_or("-")),
                 None => "session -".to_string(),
             };
             let lines = vec![
@@ -1356,12 +1381,12 @@ struct CardsNat {
 }
 
 fn cards_natural(app: &App, visible: &[&crate::data::Card]) -> CardsNat {
-    let state = visible.iter().map(|c| card_state_text(c.state()).chars().count()).chain([5]).max().unwrap_or(5);
+    let state = visible.iter().map(|c| card_state_text(c.state()).cols()).chain([5]).max().unwrap_or(5);
     // The title column: the marker (two columns) and the name, `CODE title`.
-    let name = visible.iter().map(|c| 2 + app.metrics.name(&c.id).chars().count()).chain([4]).max().unwrap_or(4);
-    let tries = visible.iter().map(|c| c.tries.to_string().chars().count()).chain([5]).max().unwrap_or(5);
-    let pass = visible.iter().map(|c| c.first_pass_text().chars().count()).chain([10]).max().unwrap_or(10).min(23);
-    let last = visible.iter().map(|c| card_final_text(app, c).chars().count()).chain([12]).max().unwrap_or(12);
+    let name = visible.iter().map(|c| 2 + app.metrics.name(&c.id).cols()).chain([4]).max().unwrap_or(4);
+    let tries = visible.iter().map(|c| c.tries.to_string().cols()).chain([5]).max().unwrap_or(5);
+    let pass = visible.iter().map(|c| c.first_pass_text().cols()).chain([10]).max().unwrap_or(10).min(23);
+    let last = visible.iter().map(|c| card_final_text(app, c).cols()).chain([12]).max().unwrap_or(12);
     CardsNat { state, name, tries, pass, last }
 }
 
@@ -1617,7 +1642,7 @@ fn schema_faults_short(s: &Value) -> String {
 /// A cause name under its bar: the whole name when it fits, else a short form, else a word-cut.
 /// A single word is never cut mid-word (`execut…`): `executor` shows as `exec`.
 fn cause_label(name: &str, w: usize) -> String {
-    if name.chars().count() <= w {
+    if name.cols() <= w {
         return name.to_string();
     }
     let short = match name {
@@ -1626,7 +1651,7 @@ fn cause_label(name: &str, w: usize) -> String {
         "unknown" => "unk",
         other => other,
     };
-    if short.chars().count() <= w {
+    if short.cols() <= w {
         short.to_string()
     } else {
         clip_words(name, w)
@@ -1708,7 +1733,7 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         let has_num = long.chars().any(|c| c.is_ascii_digit());
         let padded = field(short_label, short_value.clone());
         let plain = format!("{short_label} {short_value}");
-        let fits = |l: &str| l.chars().count() <= note_w;
+        let fits = |l: &str| l.cols() <= note_w;
         if fits(&long) || !has_num {
             audit.push(Line::from(long));
         } else if fits(&padded) {
@@ -1725,7 +1750,7 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     if let (true, Some(at)) = (hidden > 0, mark_at) {
         let full = format!("+{hidden} more (widen)");
-        let mark = if full.chars().count() <= note_w { full } else { format!("+{hidden} more") };
+        let mark = if full.cols() <= note_w { full } else { format!("+{hidden} more") };
         audit[at] = Line::styled(clip(&mark, note_w), t.dim());
     }
     let mut lines: Vec<Line> = audit;
@@ -1756,8 +1781,8 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         })
         .collect();
     // The id and the finding are never cut: each column is as wide as its longest value.
-    let card_w = findings.iter().map(|c| c.id.chars().count()).chain(["Card".len()]).max().unwrap_or(4);
-    let finding_w = texts.iter().map(|x| x.chars().count()).chain(["Finding".len()]).max().unwrap_or(7);
+    let card_w = findings.iter().map(|c| c.id.cols()).chain(["Card".len()]).max().unwrap_or(4);
+    let finding_w = texts.iter().map(|x| x.cols()).chain(["Finding".len()]).max().unwrap_or(7);
     // Worker takes the leftover, at least 8. Too narrow: drop Worker first, then Finding.
     let need = |worker: bool, finding: bool| {
         10 + card_w + if finding { finding_w } else { 0 } + 1 + usize::from(worker) + usize::from(finding)
@@ -1999,7 +2024,7 @@ fn whole_entries(entries: &[String], w: usize) -> String {
     for (i, e) in entries.iter().enumerate() {
         let sep = if shown.is_empty() { "" } else { ", " };
         let more = usize::from(i + 1 < entries.len());
-        if !shown.is_empty() && shown.chars().count() + sep.len() + e.chars().count() + more > w {
+        if !shown.is_empty() && shown.cols() + sep.len() + e.cols() + more > w {
             shown.push('…');
             break;
         }
@@ -2067,7 +2092,7 @@ fn forecast_text(app: &App, key: &str, w: &crate::ratelimit::Window) -> Option<S
         .filter_map(|s| Some((s.window_share?, s)))
         // Equal shares: the smaller id wins, so the pick does not depend on the list order.
         .reduce(|a, b| if b.0 > a.0 || (b.0 == a.0 && b.1.id < a.1.id) { b } else { a })?;
-    let id: String = top.1.id.chars().take(8).collect();
+    let id: String = top.1.id.cut_cols(8);
     let tail = match f.exhausts_at {
         Some(t) => format!("full {}", crate::claude::hms(Some(t), app.utc_offset).get(..5)?),
         None => format!("ends {:.0}%", f.end_percent),
@@ -2085,7 +2110,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     // The newest title replaces the id when the tool wrote one; a long title ends in `…`.
     let id: String = match s.title.as_deref() {
         Some(t) => clip(t, 40),
-        None => s.id.chars().take(8).collect(),
+        None => s.id.cut_cols(8),
     };
     // The sub-header adds the window rate of the session's tool: `· claude 5h +4.1%/h`. It is dropped when the
     // title would not fit, so no word is cut.
@@ -2097,7 +2122,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     let mut parts =
         [format!(" · window share {share}"), rate.unwrap_or_default(), ctx, limit, " (Esc/Bksp back)".into()];
     for i in [1, 4, 3, 2, 0] {
-        if format!("Session {id} requests{}", parts.concat()).chars().count() > width {
+        if format!("Session {id} requests{}", parts.concat()).cols() > width {
             parts[i].clear();
         }
     }
@@ -2256,10 +2281,10 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     for (full, plain) in session_title_rates(app) {
         // The forecast is one part of the rate: a title that does not fit drops it whole, and keeps the rate.
         let mut next = format!("{title} · {full}");
-        if next.chars().count() > room {
+        if next.cols() > room {
             next = format!("{title} · {plain}");
         }
-        if next.chars().count() > room {
+        if next.cols() > room {
             break;
         }
         title = next;
@@ -2302,7 +2327,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             SCol::Session => session_w,
             SCol::Top => TOP_TOOLS_MIN,
             _ => {
-                let longest = raw.iter().map(|r| r[c as usize].chars().count()).max().unwrap_or(0);
+                let longest = raw.iter().map(|r| r[c as usize].cols()).max().unwrap_or(0);
                 let cap = match c {
                     SCol::Branch => 20,
                     SCol::Title => TITLE_MAX,
@@ -2310,7 +2335,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                     SCol::Model => 15,
                     _ => usize::MAX,
                 };
-                sessions_header(c, peak_label).chars().count().max(longest).min(cap)
+                sessions_header(c, peak_label).cols().max(longest).min(cap)
             }
         }
     };
@@ -2422,10 +2447,10 @@ fn session_cell(
         None => (String::new(), s.id.as_str()),
     };
     // The prefix and count keep their place; the id gives up chars first.
-    let room = w.saturating_sub(prefix.chars().count() + count.len());
-    let id: String = id.chars().take(room.min(8)).collect();
+    let room = w.saturating_sub(prefix.cols() + count.len());
+    let id: String = id.cut_cols(room.min(8));
     let cell = format!("{prefix}{id}{count}");
-    cell.chars().take(w).collect()
+    cell.cut_cols(w)
 }
 
 fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
@@ -2468,7 +2493,7 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 tokens_mean(g.tokens_in_mean),
                 tokens_mean(g.tokens_out_mean)
             );
-            if summary.chars().count() <= sum.width as usize {
+            if summary.cols() <= sum.width as usize {
                 f.render_widget(Paragraph::new(Line::styled(summary, t.text())), sum);
             }
             let rows = app
@@ -2709,7 +2734,7 @@ fn chip_text(cells: &[&FlowCard], room: usize) -> Option<(String, String)> {
         })
         .collect();
     let full = format!("[{}]", with_codes.join("  "));
-    if full.chars().count() <= room {
+    if full.cols() <= room {
         return Some((full, worst.to_string()));
     }
     // Lowest priority first (done, parked, queued, ...): each one becomes a bare count until the chip fits.
@@ -2729,13 +2754,13 @@ fn chip_text(cells: &[&FlowCard], room: usize) -> Option<(String, String)> {
             })
             .collect();
         let t = format!("[{}]", text.join("  "));
-        if t.chars().count() <= room {
+        if t.cols() <= room {
             return Some((t, worst.to_string()));
         }
     }
     let all: Vec<String> = parts.iter().map(|(s, n, _)| format!("{} {n}", state_mark(s))).collect();
     let t = format!("[{}]", all.join("  "));
-    Some((t.chars().take(room).collect(), worst.to_string()))
+    Some((t.cut_cols(room), worst.to_string()))
 }
 
 /// The label word of a state in a chip's count.
@@ -2750,41 +2775,66 @@ fn count_word(s: &str) -> &'static str {
     }
 }
 
-fn blank(w: usize) -> Vec<(char, Style)> {
-    vec![(' ', Style::default()); w]
+/// One wire cell: a grapheme cluster in the first of its columns, `""` in the columns a wide cluster spans after it.
+type WireCell = (String, Style);
+
+fn blank(w: usize) -> Vec<WireCell> {
+    vec![(" ".to_string(), Style::default()); w]
 }
 
 /// The first `n` characters of `s`. A name longer than its column is cut, never wrapped.
 fn cut(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
+    s.cut_cols(n)
 }
 
-fn put(cells: &mut [(char, Style)], x: usize, s: &str, style: Style) {
-    for (i, ch) in s.chars().enumerate() {
-        if let Some(c) = cells.get_mut(x + i) {
-            *c = (ch, style);
+/// Writes `s` from column `x`, one grapheme cluster per cell group. A cluster takes its display width in columns
+/// and is never split: a combining mark stays in its base cell. A cluster that does not fit ends the text.
+fn put(cells: &mut [WireCell], x: usize, s: &str, style: Style) {
+    let mut col = x;
+    let mut base: Option<usize> = None;
+    for g in s.graphemes(true) {
+        let w = g.cols();
+        if w == 0 {
+            // A cluster with no width joins the cell before it, or is dropped at the start of the text.
+            if let Some(b) = base.filter(|b| *b < cells.len()) {
+                cells[b].0.push_str(g);
+            }
+            continue;
         }
+        if col + w > cells.len() {
+            break;
+        }
+        cells[col] = (g.to_string(), style);
+        for c in &mut cells[col + 1..col + w] {
+            *c = (String::new(), style);
+        }
+        base = Some(col);
+        col += w;
     }
 }
 
-fn fill(cells: &mut [(char, Style)], x: usize, n: usize, ch: char, style: Style) {
+fn fill(cells: &mut [WireCell], x: usize, n: usize, ch: char, style: Style) {
     for i in x..x + n {
         if let Some(c) = cells.get_mut(i) {
-            *c = (ch, style);
+            *c = (ch.to_string(), style);
         }
     }
 }
 
-fn to_line(cells: Vec<(char, Style)>) -> Line<'static> {
+fn to_line(cells: Vec<WireCell>) -> Line<'static> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut buf = String::new();
     let mut cur = Style::default();
-    for (ch, st) in cells {
+    for (sym, st) in cells {
+        // The empty cells of a wide cluster are drawn by the cluster before them.
+        if sym.is_empty() {
+            continue;
+        }
         if !buf.is_empty() && st != cur {
             spans.push(Span::styled(std::mem::take(&mut buf), cur));
         }
         cur = st;
-        buf.push(ch);
+        buf.push_str(&sym);
     }
     if !buf.is_empty() {
         spans.push(Span::styled(buf, cur));
@@ -2835,7 +2885,7 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
         let lit = |k: usize| k == 0 || lit_upto.is_some_and(|u| k <= u);
         let wire_fill = |l: bool| (if l { '━' } else { '─' }, if l { paint(t, TEXT_C) } else { paint(t, LINE_C) });
         let label = match band {
-            Band::Wide => format!(" {:<4} {:<14}", grp, group_name(flow, grp)),
+            Band::Wide => format!(" {:<4} {}", grp, pad(&group_name(flow, grp), 14)),
             _ => format!(" {:<w$} ", grp, w = g.label - 2),
         };
         let mut line = blank(w);
@@ -2919,10 +2969,10 @@ fn wire_lines(flow: &Flow, cards: &[&FlowCard], band: Band, w: usize, t: &Theme)
     let mut lg = vec![Span::styled(lanes.clone(), t.dim())];
     if band != Band::Compact {
         // The owner key takes "      " and "◆" first. The long form only when it fits whole, else the short one, cut at a word.
-        let used = lanes.chars().count() + 7;
+        let used = lanes.cols() + 7;
         let long = " owner queue = waits on you, shown where it stopped";
         let short = " owner queue = waits on you";
-        let text = if used + long.chars().count() <= w { long } else { short };
+        let text = if used + long.cols() <= w { long } else { short };
         lg.push(Span::styled("      ", t.dim()));
         lg.push(Span::styled("◆", paint(t, OWNER_C)));
         lg.push(Span::styled(clip_words(text, w.saturating_sub(used)), t.dim()));
@@ -3016,7 +3066,7 @@ fn stage_cell(c: &FlowCard, stages: Option<&[String]>, width: usize) -> String {
                 if data::stage_index(list, wire).is_some() {
                     name
                 } else {
-                    let cut: String = name.chars().take(width.saturating_sub(2)).collect();
+                    let cut: String = name.cut_cols(width.saturating_sub(2));
                     format!("{cut} ?")
                 }
             }
@@ -3048,7 +3098,7 @@ fn next_stage(c: &FlowCard, stages: Option<&[String]>) -> String {
 /// The AFTER cell (wide band): the open parents, or the first one and a count when they do not fit.
 fn after_text(open: &[&str]) -> String {
     let all = open.join(", ");
-    if all.chars().count() <= 17 || open.len() < 2 {
+    if all.cols() <= 17 || open.len() < 2 {
         return all;
     }
     format!("{} +{}", open[0], open.len() - 1)
@@ -3083,7 +3133,7 @@ fn why_cell(c: &FlowCard, width: usize, done: &[&str], oldest: bool) -> (String,
             let action: &str = if c.next_action.is_empty() { action_d } else { &c.next_action };
             let mark = if oldest { " ▲ oldest" } else { "" };
             let full = if action.is_empty() { format!("{cause}{mark}") } else { format!("{cause}: {action}{mark}") };
-            if full.chars().count() <= width || action.is_empty() {
+            if full.cols() <= width || action.is_empty() {
                 (full, None)
             } else {
                 (format!("{cause}{mark}"), Some(action.to_string()))
@@ -3108,7 +3158,7 @@ fn why_cell(c: &FlowCard, width: usize, done: &[&str], oldest: bool) -> (String,
                     h => h.to_string(),
                 }
             };
-            if full.chars().count() <= width || open.len() < 2 {
+            if full.cols() <= width || open.len() < 2 {
                 (full, None)
             } else {
                 (format!("{head}after {} +{}", open[0], open.len() - 1), None)
@@ -3317,12 +3367,12 @@ fn fit_line(l: Line<'static>, w: usize) -> Line<'static> {
     let mut left = w.saturating_sub(1);
     let mut spans: Vec<Span<'static>> = Vec::new();
     for s in l.spans {
-        let n = s.content.chars().count();
+        let n = s.content.cols();
         if n <= left {
             left -= n;
             spans.push(s);
         } else {
-            let head: String = s.content.chars().take(left).chain(std::iter::once('…')).collect();
+            let head = format!("{}…", s.content.cut_cols(left));
             spans.push(Span::styled(head, s.style));
             break;
         }
@@ -3588,31 +3638,28 @@ fn footer_tiers(keys: &[String]) -> Vec<String> {
 /// word with `…` and `? keys · q quit` stays.
 fn footer_text(status: Option<&str>, tiers: &[String], width: usize) -> String {
     let Some(s) = status else {
-        return tiers
-            .iter()
-            .find(|t| t.chars().count() <= width)
-            .map_or_else(|| CORE_TIER.chars().take(width).collect(), Clone::clone);
+        return tiers.iter().find(|t| t.cols() <= width).map_or_else(|| CORE_TIER.cut_cols(width), Clone::clone);
     };
-    if let Some(t) = tiers.iter().find(|t| format!("{s} · {t}").chars().count() <= width) {
+    if let Some(t) = tiers.iter().find(|t| format!("{s} · {t}").cols() <= width) {
         return format!("{s} · {t}");
     }
-    let room = width.saturating_sub(CORE_TIER.chars().count() + 3);
+    let room = width.saturating_sub(CORE_TIER.cols() + 3);
     match cut_words(s, room) {
         Some(cut) => format!("{cut} · {CORE_TIER}"),
-        None => CORE_TIER.chars().take(width).collect(),
+        None => CORE_TIER.cut_cols(width),
     }
 }
 
 /// Keeps whole words that fit in `max` columns, counting the `…` that marks the cut.
 /// Returns None when not even one word fits.
 fn cut_words(text: &str, max: usize) -> Option<String> {
-    if text.chars().count() <= max {
+    if text.cols() <= max {
         return (max > 0).then(|| text.to_string());
     }
     let mut out = String::new();
     for word in text.split_whitespace() {
         let next = if out.is_empty() { word.to_string() } else { format!("{out} {word}") };
-        if next.chars().count() + 1 > max {
+        if next.cols() + 1 > max {
             break;
         }
         out = next;
@@ -3625,10 +3672,10 @@ fn wrap_words(text: &str, width: usize) -> Vec<String> {
     let mut lines: Vec<String> = vec![String::new()];
     for word in text.split_whitespace() {
         let cur = lines.last_mut().expect("one line at least");
-        let n = cur.chars().count();
+        let n = cur.cols();
         if n == 0 {
             cur.push_str(word);
-        } else if n + 1 + word.chars().count() <= width {
+        } else if n + 1 + word.cols() <= width {
             cur.push(' ');
             cur.push_str(word);
         } else {
@@ -3758,9 +3805,9 @@ fn clock(s: &str, offset: i64) -> String {
 
 /// Cuts or pads text to `n` columns. A cut ends in `…`.
 fn pad(s: &str, n: usize) -> String {
-    let len = s.chars().count();
+    let len = s.cols();
     if len > n {
-        let head: String = s.chars().take(n.saturating_sub(1)).collect();
+        let head: String = s.cut_cols(n.saturating_sub(1));
         format!("{head}…")
     } else {
         format!("{s}{}", " ".repeat(n - len))
@@ -3962,7 +4009,7 @@ fn queue_fit(l: &str, w: usize) -> Vec<String> {
     let mut out = vec![indent.to_string()];
     for word in l.split_whitespace() {
         let last = out.last_mut().expect("one line");
-        if last.trim().is_empty() || last.chars().count() + 1 + word.chars().count() <= w {
+        if last.trim().is_empty() || last.cols() + 1 + word.cols() <= w {
             if !last.trim().is_empty() {
                 last.push(' ');
             }
@@ -4308,7 +4355,7 @@ mod render_tests {
         let (rows, buf) = rows_of(demo_with_limits(false), Page::Sessions, 120, 40, true);
         let cell = |word: &str| {
             let y = rows.iter().position(|r| r.contains(word)).expect("row");
-            let x = rows[y].split(word).next().expect("prefix").chars().count() as u16;
+            let x = rows[y].split(word).next().expect("prefix").cols() as u16;
             (x, y as u16)
         };
         let (x, y) = cell("limit");
@@ -4369,7 +4416,7 @@ mod render_tests {
         let head = rows[0].trim_end();
         assert!(head.contains("codex 5h"), "codex rate dropped: {head:?}");
         assert!(head.contains("claude 5h"), "claude rate dropped: {head:?}");
-        assert!(head.chars().count() <= 120, "header wider than 120: {head:?}");
+        assert!(head.cols() <= 120, "header wider than 120: {head:?}");
     }
 
     /// No Cards cut ends a word that holds a digit: a cut number reads as another value (no-cut-numbers, round 2).
@@ -4393,7 +4440,7 @@ mod render_tests {
         // The top border row holds the list's border, the gap, then the Detail pane's border and title.
         let row = rows.iter().find(|r| r.contains("Selected card")).expect("detail title row");
         let chars: Vec<char> = row.chars().collect();
-        let title = row.find("Selected card").map(|b| row[..b].chars().count()).expect("title");
+        let title = row.find("Selected card").map(|b| row[..b].cols()).expect("title");
         // The title line starts one space before the title text. Before it: the gap, then the list border.
         let mut i = title - 1;
         let mut gap = 0;
@@ -4475,7 +4522,7 @@ mod render_tests {
             app.sessions_read = Some(14 * 3600 + 2 * 60 + 31);
             let (rows, _) = rows_of(app, Page::Sessions, w, 24, false);
             let head = rows[0].trim_end().to_string();
-            assert!(head.chars().count() <= w as usize, "header wider than {w}: {head:?}");
+            assert!(head.cols() <= w as usize, "header wider than {w}: {head:?}");
             for m in markers {
                 let shown = head.contains(m);
                 if gone.contains(&m) {
@@ -4508,7 +4555,7 @@ mod render_tests {
         // #343: the weekly rate and reset times drop first; the short form `wk 13%` stays while the 5h figure does.
         assert!(head.contains("wk 13%"), "weekly short form dropped before its rate: {head:?}");
         assert!(!head.contains("resets"), "reset times kept at 80 columns: {head:?}");
-        assert!(head.chars().count() <= 80, "header wider than 80: {head:?}");
+        assert!(head.cols() <= 80, "header wider than 80: {head:?}");
     }
 
     /// Both sources fit: Codex, then Claude.
@@ -4540,7 +4587,7 @@ mod render_tests {
             } else {
                 assert!(!head.contains("ago") || head.contains("(18m ago)"), "{cols} columns, age cut: {head:?}");
             }
-            assert!(head.chars().count() <= cols as usize, "{cols} columns: header wider: {head:?}");
+            assert!(head.cols() <= cols as usize, "{cols} columns: header wider: {head:?}");
         }
     }
 
@@ -4598,7 +4645,7 @@ mod render_tests {
         let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 85, 24, false);
         let head = rows[0].trim_end();
         assert!(head.contains("claude 5h 65%"), "claude 5h missing at 85: {head:?}");
-        assert!(head.chars().count() <= 85, "header wider than 85: {head:?}");
+        assert!(head.cols() <= 85, "header wider than 85: {head:?}");
         let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 60, 24, false);
         let head = rows[0].trim_end();
         assert!(head.contains("claude 5h 65%"), "claude 5h missing at 60: {head:?}");
@@ -4627,9 +4674,9 @@ mod render_tests {
         let counts = std::collections::HashMap::from([("p0000001", 12usize)]);
         for w in 0..=12 {
             let c = session_cell(&child, Some(true), 3, &counts, w);
-            assert!(c.chars().count() <= w, "child w={w}: {c:?}");
+            assert!(c.cols() <= w, "child w={w}: {c:?}");
             let p = session_cell(&parent, None, 0, &counts, w);
-            assert!(p.chars().count() <= w, "parent w={w}: {p:?}");
+            assert!(p.cols() <= w, "parent w={w}: {p:?}");
         }
         assert_eq!(session_cell(&parent, None, 0, &counts, 1), " ", "w=1 keeps the space, no glyph past it");
     }
@@ -4736,7 +4783,7 @@ mod render_tests {
             let (rows, buf) = rows_of(app, Page::Sessions, 120, 40, true);
             let y = rows.iter().position(|r| r.contains("98c06d2b")).expect("demo row");
             let x = rows[y].find("33%").expect("ctx cell");
-            let x = rows[y][..x].chars().count() as u16;
+            let x = rows[y][..x].cols() as u16;
             buf[(x, y as u16)].fg
         };
         let theme = Theme::new(true, false);
@@ -4775,7 +4822,7 @@ mod render_tests {
     /// Char column of the first `pat` in `row` (the rows hold one char per cell here).
     fn col_of(row: &str, pat: &str) -> Option<usize> {
         let byte = row.find(pat)?;
-        Some(row[..byte].chars().count())
+        Some(row[..byte].cols())
     }
 
     /// The Turns value of the demo row for session 7f3a9c21: `42`. Model is left-aligned under its header, and Turns
@@ -4943,7 +4990,7 @@ mod render_tests {
             assert!(foot.contains("? keys") && foot.ends_with("q quit"), "core keys lost: {foot:?}");
             assert!(foot.contains("…"), "status not cut at a word with ellipsis: {foot:?}");
             assert!(!foot.contains("still running now"), "full status shown at 80 columns: {foot:?}");
-            assert!(foot.chars().count() <= 80, "footer too wide: {foot:?}");
+            assert!(foot.cols() <= 80, "footer too wide: {foot:?}");
         }
     }
 
@@ -5165,7 +5212,7 @@ mod render_tests {
         }
         assert!(row("reload the metrics and session sources").is_some(), "r row does not say sessions");
         assert!(row("rep failed in the loop").is_some(), "Err row cut: {rows:?}");
-        let col = |r: &str, s: &str| r.find(s).map(|b| r[..b].chars().count());
+        let col = |r: &str, s: &str| r.find(s).map(|b| r[..b].cols());
         let health = row("looping").expect("Health row");
         let err = row("err failed").expect("Err row");
         assert_eq!(col(&health, "looping"), col(&err, "err failed"), "Health and Err rows not aligned");
