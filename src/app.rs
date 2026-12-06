@@ -241,21 +241,24 @@ pub struct App {
     pub pins: BTreeSet<String>,
     /// Where the pins are saved (`pins::path` by default). None for demo: nothing is written.
     pub pins_path: Option<PathBuf>,
+    /// The pins file exists but cannot be used. `p` then changes nothing and never overwrites the file.
+    pub pins_unreadable: bool,
 }
 
 impl App {
     pub fn new(metrics: Metrics, path: PathBuf, board: String, now: i64) -> App {
         // Demo shows invented data: it reads no pins file and writes none.
-        let (pins, pins_path, pin_warning) = if board == "demo" {
-            (BTreeSet::new(), None, None)
+        let (pins, pins_path, pin_warning, pins_unreadable) = if board == "demo" {
+            (BTreeSet::new(), None, None, false)
         } else {
             let file = pins::path();
             let loaded = pins::load(&file);
-            (loaded.ids, Some(file), loaded.warning)
+            (loaded.ids, Some(file), loaded.warning, loaded.unreadable)
         };
         App {
             pins,
             pins_path,
+            pins_unreadable,
             status: pin_warning,
             seen_metrics: data::mtime(&path),
             seen_flow: None,
@@ -585,6 +588,11 @@ impl App {
 
     /// Pins or unpins the selected session, then saves the pins. The selection stays on the same session.
     fn toggle_pin(&mut self) {
+        // A pins file that cannot be read is left as it is: nothing changes and nothing is written.
+        if self.pins_unreadable {
+            self.status = Some("pins file unreadable; fix or delete it".to_string());
+            return;
+        }
         let si = Page::Sessions.index();
         let Some(id) = self.visible_sessions().get(self.sel[si]).map(|s| s.id.clone()) else { return };
         let pinned = if self.pins.remove(&id) {
@@ -593,16 +601,18 @@ impl App {
             self.pins.insert(id.clone());
             true
         };
-        if let Some(file) = self.pins_path.clone() {
-            if let Err(e) = pins::save(&file, &self.pins) {
-                self.status = Some(format!("pins: cannot save: {e}"));
-            }
-        }
+        // Every press sets the footer to its own result, so an older message never stays.
+        self.status = Some(match self.pins_path.clone() {
+            Some(file) => match pins::save(&file, &self.pins) {
+                Ok(()) if pinned => format!("pinned {id}"),
+                Ok(()) => format!("unpinned {id}"),
+                Err(e) => format!("pins: cannot save: {e}"),
+            },
+            None if pinned => format!("pinned {id}"),
+            None => format!("unpinned {id}"),
+        });
         if let Some(i) = self.visible_sessions().iter().position(|s| s.id == id) {
             self.sel[si] = i;
-        }
-        if self.status.is_none() {
-            self.status = Some(if pinned { "pinned".to_string() } else { "unpinned".to_string() });
         }
     }
 

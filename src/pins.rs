@@ -1,9 +1,11 @@
 //! Pinned sessions: `pins.toml` in the loopview state folder, next to the actions log. The file holds session ids
-//! only, never titles or prompt text. A missing file is no pins. A bad or unreadable file is no pins plus one
-//! warning line. Writes are atomic: a temp file, then a rename over the old file.
+//! only, never titles or prompt text. A missing file is no pins. A bad or unreadable file is no pins, one warning
+//! line, and `unreadable`: saving stays off so the bad file is never overwritten. Writes are atomic: a temp file
+//! with a unique name, then a rename over the old file.
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -14,11 +16,12 @@ struct File {
     pins: Vec<String>,
 }
 
-/// The pins read from one file, and the warning to show when the file could not be used.
+/// The pins read from one file, the warning to show, and whether the file exists but cannot be used.
 #[derive(Debug, Default, PartialEq)]
 pub struct Load {
     pub ids: BTreeSet<String>,
     pub warning: Option<String>,
+    pub unreadable: bool,
 }
 
 /// `pins.toml` beside the actions log (`actions::log_path`), so both follow the same state folder.
@@ -26,41 +29,63 @@ pub fn path() -> PathBuf {
     crate::actions::log_path().with_file_name("pins.toml")
 }
 
-/// Reads the pins. A missing file gives none and no warning. Any other failure gives none and one warning line.
+/// Reads the pins. A missing file gives none and no warning. Any other failure gives none, one warning line and
+/// `unreadable`. The message comes first and the path last, so a narrow footer keeps the part that says what to do.
 pub fn load(path: &Path) -> Load {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Load::default(),
-        Err(e) => {
-            return Load {
-                ids: BTreeSet::new(),
-                warning: Some(format!("loopview: {}: cannot read pins: {e}; no pins", path.display())),
-            }
-        }
+        Err(_) => return unreadable(path),
     };
     match toml::from_str::<File>(&text) {
-        Ok(file) => Load { ids: file.pins.into_iter().collect(), warning: None },
-        Err(e) => {
-            let first = e.to_string().lines().next().unwrap_or("").to_string();
-            Load { ids: BTreeSet::new(), warning: Some(format!("loopview: {}: {first}; no pins", path.display())) }
-        }
+        Ok(file) => Load { ids: file.pins.into_iter().collect(), warning: None, unreadable: false },
+        Err(_) => unreadable(path),
     }
 }
 
+fn unreadable(path: &Path) -> Load {
+    Load {
+        ids: BTreeSet::new(),
+        warning: Some(format!("pins file unreadable; fix or delete it: {}", path.display())),
+        unreadable: true,
+    }
+}
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
 /// Writes the pins with a temp file and a rename, so a crash never leaves a half-written file.
+/// The temp name holds the pid and a counter, and the file is made with create_new. That never opens an existing
+/// file or a link at the name, so a planted symlink is left alone.
 pub fn save(path: &Path, ids: &BTreeSet<String>) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let file = File { pins: ids.iter().cloned().collect() };
     let text = toml::to_string(&file).map_err(|e| std::io::Error::other(e.to_string()))?;
-    let tmp = path.with_extension("toml.tmp");
-    {
-        let mut out = std::fs::File::create(&tmp)?;
-        out.write_all(text.as_bytes())?;
-        out.sync_all()?;
+    let (tmp, mut out) = create_temp(path)?;
+    let written = out.write_all(text.as_bytes()).and_then(|()| out.sync_all());
+    drop(out);
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
-    std::fs::rename(&tmp, path)
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+fn create_temp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let mut last = None;
+    for _ in 0..16 {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!("pins.toml.{}.{seq}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("no free temp name")))
 }
 
 #[cfg(test)]
@@ -87,20 +112,24 @@ mod tests {
         save(&p, &ids).expect("save");
         let got = load(&p);
         assert_eq!(got.ids, ids);
-        assert!(got.warning.is_none());
+        assert!(got.warning.is_none() && !got.unreadable);
         let text = std::fs::read_to_string(&p).expect("read");
         assert!(!text.contains("title"), "titles must never be stored: {text}");
-        assert!(!p.with_extension("toml.tmp").exists(), "temp file must be renamed away");
+        let leftovers = std::fs::read_dir(p.parent().unwrap())
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".tmp"));
+        assert_eq!(leftovers.count(), 0, "temp file must be renamed away");
     }
 
     #[test]
-    fn bad_toml_gives_no_pins_and_one_warning() {
+    fn bad_toml_gives_no_pins_one_warning_and_unreadable() {
         let p = scratch("bad");
         std::fs::write(&p, "pins = [ \"a\"").expect("write");
         let got = load(&p);
-        assert!(got.ids.is_empty());
+        assert!(got.ids.is_empty() && got.unreadable);
         let w = got.warning.expect("warning");
-        assert!(w.contains("no pins") && w.contains("pins.toml"), "{w}");
+        assert!(w.starts_with("pins file unreadable; fix or delete it"), "{w}");
+        assert!(w.ends_with(&p.display().to_string()), "path must come last: {w}");
     }
 
     #[test]
@@ -109,7 +138,7 @@ mod tests {
         std::fs::write(&p, "pins = [1, 2]\n").expect("write");
         let got = load(&p);
         assert!(got.ids.is_empty());
-        assert!(got.warning.is_some());
+        assert!(got.unreadable && got.warning.is_some());
     }
 
     #[test]
@@ -118,7 +147,21 @@ mod tests {
         std::fs::create_dir_all(&p).expect("dir");
         let got = load(&p);
         assert!(got.ids.is_empty());
-        assert!(got.warning.is_some());
+        assert!(got.unreadable && got.warning.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_at_the_old_fixed_temp_name_is_left_alone() {
+        let p = scratch("symlink");
+        let outside = p.with_file_name("outside.txt");
+        std::fs::write(&outside, "keep me").expect("outside");
+        // The name the old code used. A link there must not be followed.
+        std::os::unix::fs::symlink(&outside, p.with_extension("toml.tmp")).expect("link");
+        let ids: BTreeSet<String> = ["a-1"].iter().map(|s| s.to_string()).collect();
+        save(&p, &ids).expect("save");
+        assert_eq!(std::fs::read_to_string(&outside).expect("read"), "keep me");
+        assert_eq!(load(&p).ids, ids);
     }
 
     #[test]

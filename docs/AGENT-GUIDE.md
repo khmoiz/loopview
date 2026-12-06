@@ -202,7 +202,7 @@ Start the server with `loopview --mcp --claude-code` (or `--codex`, or `--demo`)
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `list_sessions` | `source` (optional), `limit` (1 to 200, default 20) | Sessions, newest first, in the `--json` schema, with `total` and `returned`. |
+| `list_sessions` | `source` (optional), `limit` (1 to 200, default 20) | Sessions in the `--json` schema, with `total` and `returned`. Pinned sessions come first, then newest first. Each row has a `pinned` bool. The user pins a session with `p` in the Sessions list. The pins come from `pins.toml`. A pin never adds a session outside the scope. |
 | `get_session` | `id` (prefix, required) | Up to 5 matching sessions with their requests. |
 | `health` | none | Count per health state, and the ids of looping and stalled sessions. |
 | `recent_errors` | `hours` (default 2), `limit` | Sessions with a tool error and a record in the window. |
