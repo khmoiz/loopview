@@ -393,3 +393,21 @@ fn clean_needs_a_confirm_code() {
     let out = Command::new(BIN).args(["--clean", "."]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[cfg(unix)]
+#[test]
+fn an_unwritable_log_skips_the_delete() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = fixture("clean-nolog");
+    let repo = root.join("repo");
+    let locked = root.join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let code = dry_code(&repo);
+    let (exit, v) = clean_json(&repo, &code, &locked.join("actions.log"));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(exit, Some(0), "{v}");
+    assert_eq!(v["freed"].as_array().unwrap().len(), 0, "{v}");
+    assert_eq!(v["skipped"][0]["reason"], "cannot write the actions log", "{v}");
+    assert!(root.join("wt-merged/target/debug/app.bin").exists());
+}

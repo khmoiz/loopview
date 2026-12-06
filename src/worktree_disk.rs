@@ -442,6 +442,9 @@ pub fn run(repo: &Path, json_out: bool) -> ExitCode {
     }
 }
 
+/// Skip reason when the audit line cannot be written before a delete.
+pub const REASON_NO_LOG: &str = "cannot write the actions log";
+
 /// Exit code of `--clean` when the confirm code does not match the list now.
 pub const EXIT_CODE_MISMATCH: u8 = 4;
 
@@ -519,35 +522,38 @@ pub struct CleanResult {
 pub fn clean(repo: &Path, report: &Report, log: &Path, now: i64) -> CleanResult {
     let mut res = CleanResult::default();
     for e in &report.safe {
-        let step = match &report.default_branch {
-            Some(d) => recheck(repo, e, d).and_then(|roots| remove_build_dir(&e.path, &roots)),
+        let checked = match &report.default_branch {
+            Some(d) => recheck(repo, e, d),
             None => Err("no default branch".into()),
         };
-        match step {
+        let roots = match checked {
+            Ok(r) => r,
+            Err(r) => {
+                res.skipped.push((e.clone(), r));
+                continue;
+            }
+        };
+        let name = visible(&e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        let at = crate::data::iso_utc(now);
+        let by = e.merged_by.name();
+        // The audit line goes first. No log line, no delete.
+        if crate::actions::append_log(log, &format!("{at}\tclean\t{name}\tremoving\t{by}\n")).is_err() {
+            res.skipped.push((e.clone(), REASON_NO_LOG.into()));
+            continue;
+        }
+        match remove_build_dir(&e.path, &roots) {
             Ok(bytes) => {
-                let name = e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let size = bytes.map(|b| b.to_string()).unwrap_or_else(|| "no data".into());
-                let line = format!(
-                    "{}\tclean\t{}\t{size} bytes\t{}\n",
-                    crate::data::iso_utc(now),
-                    visible(&name),
-                    e.merged_by.name()
-                );
-                let _ = append_log(log, &line);
+                let _ = crate::actions::append_log(log, &format!("{at}\tclean\t{name}\t{size} bytes\t{by}\n"));
                 res.freed.push((e.clone(), bytes));
             }
-            Err(r) => res.skipped.push((e.clone(), r)),
+            Err(r) => {
+                let _ = crate::actions::append_log(log, &format!("{at}\tclean\t{name}\t{}\t{by}\n", visible(&r)));
+                res.skipped.push((e.clone(), r));
+            }
         }
     }
     res
-}
-
-fn append_log(path: &Path, line: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(line.as_bytes())
 }
 
 /// JSON of a clean run: freed bytes per folder and in total, and the skipped list with reasons.
