@@ -4077,7 +4077,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "r                  reload the metrics and session sources",
         "q                  quit",
         "?                  show or hide this list",
-        "Esc back / close; quits on a top page",
+        "Esc                back / close; quits on a top page",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -4954,6 +4954,55 @@ mod render_tests {
             hit += 1;
         }
         assert!(hit > 0, "no demo card without a session");
+    }
+
+    #[test]
+    fn help_rows_describe_in_one_column() {
+        let mut app = footer_app(Page::Cards, false);
+        app.show_help = true;
+        let rows = screen_app(&app, 80, 40);
+        let top = rows.iter().find(|r| r.contains("┌ Keys")).expect("help box top");
+        let left = top.chars().position(|c| c == '┌').expect("corner");
+        let (mut seen, mut continued) = (0, false);
+        for r in &rows {
+            let chars: Vec<char> = r.chars().collect();
+            if chars.get(left) != Some(&'│') {
+                continue;
+            }
+            let inner = &chars[left + 1..];
+            // A key row starts at column 0 of the box text. Its description starts at column 19.
+            if inner[0] != ' ' || r.contains("stalled >10m") {
+                assert_ne!(inner[19], ' ', "no description at column 19: {r:?}");
+                assert_eq!(inner[18], ' ', "description starts early: {r:?}");
+                seen += 1;
+                continued |= r.contains("stalled >10m");
+            }
+        }
+        assert!(seen >= 18 && continued, "help rows checked: {seen}");
+    }
+
+    #[test]
+    fn no_session_status_clears_on_the_next_key() {
+        use crossterm::event::KeyCode;
+        let n = footer_app(Page::Cards, false).selectable().len();
+        let mut tested = false;
+        for i in 0..n {
+            let mut a = footer_app(Page::Cards, false);
+            a.sel_for_test(i);
+            if a.card_opens() {
+                continue;
+            }
+            let before = screen_app(&a, 80, 24)[23].clone();
+            key(&mut a, KeyCode::Enter);
+            assert!(screen_app(&a, 80, 24)[23].contains("no session for this card"), "row {i}: no status");
+            key(&mut a, KeyCode::Char('x'));
+            let after = screen_app(&a, 80, 24)[23].clone();
+            assert!(!after.contains("no session for this card"), "row {i}: status stays: {after:?}");
+            assert_eq!(after, before, "row {i}: footer not back");
+            tested = true;
+            break;
+        }
+        assert!(tested, "no demo card without a session");
     }
 
     #[test]

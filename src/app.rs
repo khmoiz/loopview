@@ -769,6 +769,10 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        // The no-session note lasts until the next key press. The footer keys come back with it.
+        if self.status.as_deref() == Some("no session for this card") {
+            self.status = None;
+        }
         if self.pending.is_some() {
             self.press_pending(key);
             return;
