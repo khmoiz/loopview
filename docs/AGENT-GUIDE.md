@@ -42,6 +42,33 @@ $ loopview --demo --json | python3 -c 'import json,sys; d=json.load(sys.stdin); 
 
 The shape matches the demo files in [`demo/`](../demo). The schemas are [`docs/schema/flow.schema.json`](schema/flow.schema.json) and [`docs/schema/metrics.schema.json`](schema/metrics.schema.json). Read them from the repository. Do not copy them into your code.
 
+### Worktree build folders
+
+`loopview --dry-clean [DIR] --json` lists the `target/` folder of each git worktree in repo `DIR`. The default `DIR` is this folder. It is a dry run. It reads git, `ps` and `lsof`. It changes no file.
+
+loopview lists a folder only when all three checks pass.
+
+- The branch is merged into the default branch. The default branch is `origin/HEAD`, else `main`, else `master`. loopview accepts one of three rules, checked in this order, and the JSON field `merged_by` names the rule:
+  - `ancestor`: the branch tip is an ancestor of the default branch.
+  - `squash`: the branch change since the merge base has the same patch id as one default-branch commit since the base (a squash merge). A branch with one more commit after the squash is not merged.
+  - `same_tree`: the upstream is gone, and the branch tip tree equals a tree on the default branch since the base (a rebase merge).
+  The squash and tree checks read at most 500 default-branch commits. Past that, the worktree goes to `no_data` with the reason `merge check stopped at 500 commits`, not to `skipped`.
+- The process check fails closed. When `lsof` cannot run or exits non-zero, no worktree is listed. Each worktree with a build folder goes to `no_data` with the reason `process check failed`. On Windows the reason is `process check not available on Windows`.
+- `git status` shows no change outside `target/`.
+- No live process has the worktree folder, or a folder inside it, as its cwd. loopview reads `ps`, then `lsof`. On Linux it reads `/proc`.
+
+Windows has no process check here. The list is empty there.
+
+Output (`--json`):
+
+```json
+{"schema_version": 1, "dry_run": true, "repo": ".", "default_branch": "main",
+ "safe": [{"path": "/r-wt/a", "branch": "feat/a", "bytes": 2000, "merged_by": "squash"}],
+ "bytes_total": 2000, "skipped": 3, "no_data": []}
+```
+
+`bytes` is the size of the folder in bytes. loopview does not follow symlinks. `null` means no data. A size is null when loopview cannot read the folder fully. A branch is null for a detached HEAD. `bytes_total` is null when any size is unknown. `skipped` counts the worktrees with a build folder that fail a check. `no_data` lists each worktree the check could not decide, with `path`, `branch` and `reason`. The output holds paths, branch names and sizes only. When `DIR` is not a git repo, loopview exits 1 with one `loopview:` line. `--plain` prints one line per folder and a total. This shape has no schema file yet.
+
 ### Session output
 
 With a session source, the output gains `schema_version` and a `sessions` array. The full shape is in [`docs/schema/sessions.schema.json`](schema/sessions.schema.json).
