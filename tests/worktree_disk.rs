@@ -400,14 +400,129 @@ fn an_unwritable_log_skips_the_delete() {
     use std::os::unix::fs::PermissionsExt;
     let root = fixture("clean-nolog");
     let repo = root.join("repo");
+    // The folder stays writable (the lock lives there). Only the log file is read-only.
     let locked = root.join("locked");
     std::fs::create_dir_all(&locked).unwrap();
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let log = locked.join("actions.log");
+    std::fs::write(&log, "").unwrap();
+    std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o444)).unwrap();
     let code = dry_code(&repo);
-    let (exit, v) = clean_json(&repo, &code, &locked.join("actions.log"));
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (exit, v) = clean_json(&repo, &code, &log);
+    std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(exit, Some(0), "{v}");
     assert_eq!(v["freed"].as_array().unwrap().len(), 0, "{v}");
     assert_eq!(v["skipped"][0]["reason"], "cannot write the actions log", "{v}");
     assert!(root.join("wt-merged/target/debug/app.bin").exists());
+}
+
+/// Starts `--clean` with the confirm code and the test pause. Output is piped.
+#[cfg(unix)]
+fn spawn_clean(repo: &Path, code: &str, log: &Path, pause_ms: &str) -> std::process::Child {
+    Command::new(BIN)
+        .arg("--clean")
+        .arg(repo)
+        .args(["--confirm", code, "--json"])
+        .env("LOOPVIEW_ACTIONS_LOG", log)
+        .env("LOOPVIEW_CLEAN_TEST_PAUSE_MS", pause_ms)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// Polls `check` for up to 10 s. True when it turned true.
+#[cfg(unix)]
+fn wait_until(check: impl Fn() -> bool) -> bool {
+    for _ in 0..200 {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    false
+}
+
+#[cfg(unix)]
+#[test]
+fn two_cleans_at_once_one_frees_and_the_other_exits_4_with_no_delete_and_no_log_line() {
+    let root = fixture("clean-lock");
+    let repo = root.join("repo");
+    let log = root.join("actions.log");
+    let lock = root.join("clean.lock");
+    let code = dry_code(&repo);
+    // A holds the lock for 2 s (test pause), so B starts while A is running.
+    let a = spawn_clean(&repo, &code, &log, "2000");
+    assert!(wait_until(|| lock.exists()), "A never took the lock");
+    let b = Command::new(BIN)
+        .arg("--clean")
+        .arg(&repo)
+        .args(["--confirm", &code, "--json"])
+        .env("LOOPVIEW_ACTIONS_LOG", &log)
+        .output()
+        .unwrap();
+    assert_eq!(b.status.code(), Some(4), "{}", String::from_utf8_lossy(&b.stderr));
+    assert!(
+        String::from_utf8_lossy(&b.stderr).contains("another clean is running"),
+        "{}",
+        String::from_utf8_lossy(&b.stderr)
+    );
+    assert!(b.stdout.is_empty());
+    let a = a.wait_with_output().unwrap();
+    assert_eq!(a.status.code(), Some(0), "{}", String::from_utf8_lossy(&a.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&a.stdout).unwrap();
+    // wt-merged (2000) and wt-busy (1000, idle here: no live cwd) are both merged and clean.
+    assert_eq!(v["bytes_freed_total"], 3000, "{v}");
+    assert!(!root.join("wt-merged/target").exists());
+    // Only A wrote: one `removing` line and one result line.
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(text.matches("\tclean\twt-merged\t").count(), 2, "{text}");
+    assert!(!text.contains("another clean"), "{text}");
+    // The lock is gone after the run.
+    assert!(!lock.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stale_lock_from_a_dead_pid_is_taken_over_with_a_log_line() {
+    let root = fixture("clean-stale");
+    let repo = root.join("repo");
+    let log = root.join("actions.log");
+    // A pid that has exited: no live process has it.
+    let mut dead = Command::new("true").spawn().unwrap();
+    let pid = dead.id();
+    dead.wait().unwrap();
+    std::fs::write(root.join("clean.lock"), format!("{pid}\n")).unwrap();
+    let code = dry_code(&repo);
+    let (exit, v) = clean_json(&repo, &code, &log);
+    assert_eq!(exit, Some(0), "{v}");
+    assert_eq!(v["bytes_freed_total"], 3000, "{v}");
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains(&format!("\tclean\tlock\ttaken over from pid {pid}\t")), "{text}");
+    assert!(!root.join("clean.lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_result_line_lost_after_the_removing_line_warns_and_marks_the_json() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = fixture("clean-lostlog");
+    let repo = root.join("repo");
+    let log = root.join("actions.log");
+    let code = dry_code(&repo);
+    let child = spawn_clean(&repo, &code, &log, "3000");
+    // The `removing` line is in. Make the log read-only before the result line (test pause gives the time).
+    assert!(wait_until(|| std::fs::read_to_string(&log).is_ok_and(|t| t.contains("\tremoving\t"))));
+    std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let out = child.wait_with_output().unwrap();
+    std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let err = String::from_utf8_lossy(&out.stderr);
+    // Which folder gets the read-only window depends on the order, so the test reads the name from the warning.
+    let warn =
+        err.lines().find(|l| l.starts_with("loopview: result not written for ")).unwrap_or_else(|| panic!("{err}"));
+    let folder = warn.rsplit('/').next().unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["log"], "result not written", "{v}");
+    // The delete still ran: the `removing` line was written first.
+    assert!(!root.join(folder).join("target").exists(), "{folder}");
 }
