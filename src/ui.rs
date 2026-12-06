@@ -5300,9 +5300,11 @@ mod render_tests {
             key(&mut a, KeyCode::Enter);
             assert!(screen_app(&a, 80, 24)[23].contains("no session for this card"), "row {i}: no status");
             key(&mut a, KeyCode::Char('x'));
+            // x has no action, so the next key shows its hint in place of the old note, not the old footer.
             let after = screen_app(&a, 80, 24)[23].clone();
             assert!(!after.contains("no session for this card"), "row {i}: status stays: {after:?}");
-            assert_eq!(after, before, "row {i}: footer not back");
+            assert!(after.contains("x: no action here"), "row {i}: x hint missing: {after:?}");
+            assert_ne!(after, before, "row {i}: footer did not change");
             tested = true;
             break;
         }
