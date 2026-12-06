@@ -2,31 +2,29 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
-## Unreleased (v0.15.0)
+## v0.15.0
 
-- Fixed: Fails audit lines use a short form (`Schema 3/38 (0.08)`) before they drop, and a hidden line shows `+N more (widen)`. Issue #336.
-- Fixed: the header drops its segments in one fixed order, keeps each limit's percent with its label, and `checked HH:MM` updates on every source check; part of #339.
-- Fixed: Enter on Cards opens the card's session, or does nothing; it keeps the jump filter, and Esc goes back one step; #338.
-- Fixed: numbers are no longer cut on Fails audit, Health and Resumes; part of #328.
-- Fixed: numbers are no longer cut on Applications, Tokens, Queue and Sessions, and a cut note line ends in `…`; part of #328.
-- Fixed: numbers are no longer cut on Roles, Models and Fails; number columns are right-aligned, and a table with no room for its numbers shows one summary line. Closes #328.
-- Fixed: the first-run and `--check` messages name the schema by its GitHub URL, not a repo path; closes #337.
-- Fixed: a Codex session total adds the model call at a compaction once, in the middle and at the end of a file (Codex's running total never includes it). The `codex per-response sum` line says what a share below and above 100% means. Issue #258.
-- Fixed: a run with no flags and no metrics file names the next step: `try loopview --demo`, and `found <tool> data: try loopview --<flag>` for each agent folder that exists. Issue #299.
-- Fixed: `--help` says `--filter` narrows the TUI rows only; `--plain` ignores it. The TUI Cards and Flow rows take it. Issue #304.
-- Fixed: the TUI help overlay and `--help` for `--mcp` name every session source (`--claude-code`, `--codex`, `--hermes`, `--demo`). Issue #307.
-- Fixed: Esc goes back from a detail view like Backspace and closes help first. Esc quits only on a top page with nothing open. Sort on Sessions keeps the selected session. Issues #294, #306.
-- Changed: the Sessions page reads the session sources again on `r` and when a source file changes (no timer), and keeps the selected session. The header shows the time of the last read. Issue #295.
-- Fixed: MCP tools return `isError: true` with one line `hermes source: <reason>` when a `--hermes` db cannot be read, so an empty answer no longer looks like all healthy. Issue #300.
-- Fixed: MCP tools refuse an unknown argument name with `isError: true` that names it (`unknown argument: limt`), not ignore it. Issue #303.
-- Fixed: `--demo` moves its times to the run's clock, so its Health data age reads 0 h (no Fix line), `--json` and `--plain` agree, `--mcp --demo` `recent_errors` lists its sessions, and a demo session's context percent and context time are set together. Issues #297, #298, #308.
-- Fixed: the footer lists only the keys that work on the current page (Sessions `f`, and `s` or `f` on Health, Fails, Tokens, CVs and the Sessions detail view, are gone). `? keys` and `q quit` stay on the footer at 60, 80 and 120 columns. Issues #296, #301, #305.
-- Fixed: Esc goes back from a card or page that a jump opened (Fails, Enter on a finding), so it no longer quits the app. Esc still quits after a Tab or a page key. Issue #294.
-- Fixed: `--demo` never reads your `actions.toml` (no actions or alerts), and its privacy test covers every source with markers. Issue #313.
-- Fixed: every human-facing time uses the local clock: the TUI header (`metrics 2026-12-05 13:44`, then the zone `EST` when the header has room), the `read` time, the reset, watch, engine, reload and Flow times, and `--plain` request times, which name the zone once. `--json`, `--mcp` and `--watch` keep UTC. Issue #317.
-- Fixed: the age of a queue card reads the same on `--plain` and the Flow page (`4d 14h`, not `5d`), and the demo files agree. Health pass@1 shows one value on the chart and the table (`0.692`); the demo file had `0.72`, which its own cards do not give. Issue #317.
+- Changed: the Sessions page reads the session sources again on `r` and when a source file changes (no timer). It keeps the selected session. The header shows `checked HH:MM`, and it updates on every source check. Issue #295.
+- Fixed: Fails audit lines use a short form (`Schema 3/38 (0.08)`) before they drop. A hidden line shows `+N more (widen)`. Issue #336.
+- Fixed: the header drops its segments in one fixed order. It keeps each limit's percent with its label. `checked HH:MM` updates on every source check. Part of #339.
 - Fixed: Cards gives the card title the width its First pass column does not need. The Sessions, Cards and Fails tables fill their last column to the edge. Issue #302.
-- Fixed: the footer shows `Esc/Bksp back` on a page that a jump opened at 80 columns (`f filter` drops first), and Esc follows the jump history of Backspace, so a nested jump's second Esc returns to the first page. Issue #324.
+- Fixed: numbers are no longer cut on Fails audit, Health, Resumes, Applications, Tokens, Queue, Sessions, Roles and Models. Number columns are right-aligned. A cut note line ends in `…`. A table with no room for its numbers shows one summary line. Closes #328.
+- Fixed: Enter on Cards opens the card's session, or does nothing. It keeps the jump filter. Esc goes back one step. Issue #338.
+- Fixed: Esc goes back from a detail view like Backspace, and closes help first. Esc quits only on a top page with nothing open. Sort on Sessions keeps the selected session. Issues #294, #306.
+- Fixed: Esc goes back from a card or page that a jump opened (Fails, Enter on a finding). It no longer quits the app. Esc still quits after a Tab or a page key. Issue #294.
+- Fixed: the footer lists only the keys that work on the current page. Sessions `f`, and `s` or `f` on Health, Fails, Tokens, CVs and the Sessions detail view, are gone. `? keys` and `q quit` stay on the footer at 60, 80 and 120 columns. Issues #296, #301, #305.
+- Fixed: the footer shows `Esc/Bksp back` on a page that a jump opened at 80 columns. `f filter` drops first. Esc follows the jump history of Backspace. A nested jump's second Esc returns to the first page. Issue #324.
+- Fixed: the first-run and `--check` messages name the schema by its GitHub URL, not a repo path. Closes #337.
+- Fixed: a run with no flags and no metrics file names the next step: `try loopview --demo`, and `found <tool> data: try loopview --<flag>` for each agent folder that exists. Issue #299.
+- Fixed: `--help` says `--filter` narrows the TUI rows only. `--plain` ignores it. The TUI Cards and Flow rows take it. Issue #304.
+- Fixed: the TUI help overlay and `--help` for `--mcp` name every session source (`--claude-code`, `--codex`, `--hermes`, `--demo`). Issue #307.
+- Fixed: MCP tools return `isError: true` with one line `hermes source: <reason>` when a `--hermes` db cannot be read. An empty answer no longer looks like all healthy. Issue #300.
+- Fixed: MCP tools refuse an unknown argument name with `isError: true` that names it (`unknown argument: limt`). They do not ignore it. Issue #303.
+- Fixed: a Codex session total adds the model call at a compaction once, in the middle and at the end of a file. Codex's running total never includes it. The `codex per-response sum` line says what a share below and above 100% means. Issue #258.
+- Fixed: `--demo` moves its times to the run's clock. Its Health data age reads 0 h (no Fix line), and `--json` and `--plain` agree. `--mcp --demo` `recent_errors` lists its sessions. A demo session's context percent and context time are set together. Issues #297, #298, #308.
+- Fixed: `--demo` never reads your `actions.toml` (no actions or alerts). Its privacy test covers every source with markers. Issue #313.
+- Fixed: every human-facing time uses the local clock. That covers the TUI header (`metrics 2026-12-05 13:44`, then the zone `EST` when the header has room), the `checked` time, the reset, watch, engine, reload and Flow times, and `--plain` request times. `--plain` names the zone once. `--json`, `--mcp` and `--watch` keep UTC. Issue #317.
+- Fixed: the age of a queue card reads the same on `--plain` and the Flow page (`4d 14h`, not `5d`), and the demo files agree. Health pass@1 shows one value on the chart and the table (`0.692`). The demo file had `0.72`, which its own cards do not give. Issue #317.
 
 ## v0.14.0
 
