@@ -64,9 +64,11 @@ const INDEX: &str = "session_index.jsonl";
 /// A missing or unreadable file gives an empty map.
 pub fn read_index(path: &Path) -> HashMap<String, String> {
     let mut names = HashMap::new();
-    let Ok(text) = std::fs::read_to_string(path) else { return names };
-    for line in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+    let Ok(bytes) = std::fs::read(path) else { return names };
+    for line in bytes.split(|b| *b == b'\n') {
+        // A line that is not UTF-8 is skipped alone: the other lines still give their names.
+        let Ok(text) = std::str::from_utf8(line) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(text) else { continue };
         let (Some(id), Some(name)) =
             (v.get("id").and_then(Value::as_str), v.get("thread_name").and_then(Value::as_str))
         else {

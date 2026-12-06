@@ -1,0 +1,3 @@
+{"type":"user","sessionId":"sess-agent-0005","timestamp":"2026-12-06T10:00:00Z","cwd":"/work/demo","message":{"role":"user","content":"synthetic prompt"}}
+{"type":"agent-name","sessionId":"sess-agent-0005","agentName":"Invented agent only"}
+{"type":"assistant","sessionId":"sess-agent-0005","timestamp":"2026-12-06T10:00:05Z","cwd":"/work/demo","requestId":"req_sess-agent-0005","message":{"id":"msg_sess-agent-0005","model":"model-a","content":[{"type":"text","text":"synthetic reply"}],"usage":{"input_tokens":3,"output_tokens":9}}}

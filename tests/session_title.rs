@@ -15,8 +15,65 @@ fn session<'a>(all: &'a [Session], tail: &str) -> &'a Session {
 fn claude_newest_title_line_in_file_order_wins() {
     let i = claude::read_dir(Path::new(DIR).join("claude").as_path());
     let s = session(&i.sessions, "sess-title-0001");
-    // Two ai-title lines and one custom-title line: the last ai-title in the file is the title.
-    assert_eq!(s.title.as_deref(), Some("Invented newest title"));
+    // ai-title, ai-title, agent-name, custom-title: the last line of any type in the file is the title.
+    assert_eq!(s.title.as_deref(), Some("Invented custom newest"));
+}
+
+#[test]
+fn claude_each_title_type_alone_gives_its_title() {
+    let i = claude::read_dir(Path::new(DIR).join("claude").as_path());
+    assert_eq!(session(&i.sessions, "sess-custom-0004").title.as_deref(), Some("Invented custom only"));
+    assert_eq!(session(&i.sessions, "sess-agent-0005").title.as_deref(), Some("Invented agent only"));
+    assert_eq!(session(&i.sessions, "sess-ai-0006").title.as_deref(), Some("Invented ai only"));
+}
+
+#[test]
+fn claude_blank_value_does_not_replace_an_earlier_title() {
+    let i = claude::read_dir(Path::new(DIR).join("claude").as_path());
+    assert_eq!(session(&i.sessions, "sess-blank-0007").title.as_deref(), Some("Invented before blank"));
+}
+
+#[test]
+fn codex_bad_utf8_line_is_skipped_alone() {
+    let dir = std::env::temp_dir().join(format!("loopview-title-idx-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("session_index.jsonl");
+    let mut bytes = b"{\"id\":\"ok-1\",\"thread_name\":\"Invented good name\"}\n".to_vec();
+    bytes.extend_from_slice(b"{\"id\":\"bad-1\",\"thread_name\":\"Invented \xff\xfe bytes\"}\n");
+    bytes.extend_from_slice(b"{\"id\":\"ok-2\",\"thread_name\":\"Invented second name\"}\n");
+    std::fs::write(&path, &bytes).unwrap();
+    let names = codex::read_index(&path);
+    assert_eq!(names.get("ok-1").map(String::as_str), Some("Invented good name"));
+    assert_eq!(names.get("ok-2").map(String::as_str), Some("Invented second name"));
+    assert!(!names.contains_key("bad-1"), "the bad line gives no name");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_old_schema_without_display_name_loads_with_null_titles() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let dir = std::env::temp_dir().join(format!("loopview-title-old-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("state.db");
+    let sql = "CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT, started_at REAL, ended_at REAL, \
+model TEXT, billing_provider TEXT, tool_call_count INTEGER);\
+CREATE TABLE session_model_usage (session_id TEXT, input_tokens INTEGER, cache_read_tokens INTEGER, \
+cache_write_tokens INTEGER, output_tokens INTEGER);\
+INSERT INTO sessions VALUES ('old-1', NULL, 1000, 1100, 'model-h', 'acme', 2);\
+INSERT INTO sessions VALUES ('old-2', NULL, 1000, 1100, 'model-h', 'acme', 3);\
+INSERT INTO session_model_usage VALUES ('old-1', 10, 0, 0, 5);";
+    let mut child = Command::new("sqlite3").arg(&db).stdin(Stdio::piped()).spawn().expect("sqlite3 on PATH");
+    child.stdin.take().unwrap().write_all(sql.as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+    let i = loopview::hermes::read_db(&db).expect("an old schema still reads");
+    assert_eq!(i.sessions.len(), 2, "every session loads");
+    assert_eq!(session(&i.sessions, "old-1").tool_calls, 2);
+    assert!(i.sessions.iter().all(|s| s.title.is_none()));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

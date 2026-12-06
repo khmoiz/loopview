@@ -2194,7 +2194,6 @@ const SCOLS: [SCol; 13] = [
 /// Drop order when the Sessions table is too narrow: the first listed goes first. Session is never dropped. Numbers
 /// are dropped whole, never cut: the Peak column goes last.
 const SESSION_DROP: [SCol; 12] = [
-    SCol::Title,
     SCol::Top,
     SCol::Branch,
     SCol::Card,
@@ -2205,6 +2204,7 @@ const SESSION_DROP: [SCol; 12] = [
     SCol::Errors,
     SCol::Model,
     SCol::Health,
+    SCol::Title,
     SCol::Peak,
 ];
 
@@ -4577,7 +4577,7 @@ mod render_tests {
         s.source = crate::claude::Source::Hermes;
         s.tool_calls = 3;
         s.tools.clear();
-        let (rows, _) = rows_of(app, Page::Sessions, 120, 34, false);
+        let (rows, _) = rows_of(app, Page::Sessions, 140, 34, false);
         assert!(rows.iter().any(|r| r.trim_end().ends_with("no data")), "no 'no data' in Top tools: {rows:?}");
     }
 
@@ -4634,6 +4634,17 @@ mod render_tests {
         let (narrow, _) = rows_of(demo_with_limits(false), Page::Sessions, 80, 24, false);
         assert!(narrow.iter().all(|r| !r.contains("Title")), "{narrow:#?}");
         assert!(narrow.iter().any(|r| r.contains("7f3a9c21")), "sessions still listed at 80: {narrow:#?}");
+    }
+
+    /// The Title column shows at 100 and 120 columns too, with the demo titles and `no data`.
+    #[test]
+    fn sessions_title_column_at_100_and_120() {
+        for w in [100u16, 120] {
+            let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, w, 30, false);
+            assert!(rows.iter().any(|r| r.contains("Title")), "w={w}: {rows:#?}");
+            assert!(rows.iter().any(|r| r.contains("Invented")), "w={w}: {rows:#?}");
+            assert!(rows.iter().any(|r| r.contains("no data")), "w={w}: {rows:#?}");
+        }
     }
 
     /// A long title ends in `…` inside its column. The numbers of the row stay whole.
@@ -4840,10 +4851,12 @@ mod render_tests {
     /// blank on every row at both widths.
     #[test]
     fn sessions_top_tools_keep_the_first_name_whole_and_leave_a_right_margin() {
-        for cols in [80u16, 120] {
+        // From 120 columns the Title column takes the room that Top tools had. Top tools is dropped before Title,
+        // so its wide checks run at 160.
+        for cols in [80u16, 160] {
             let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, cols, 34, false);
             let row = rows.iter().find(|r| r.contains("c2e8d104")).expect("codex demo row");
-            if cols == 120 {
+            if cols == 160 {
                 assert!(row.contains("apply_patch 40"), "120 columns: first tool cut or missing: {row:?}");
             } else {
                 assert!(row.trim_end().ends_with("apply_pat… 40"), "80 columns: cut shape wrong: {row:?}");
@@ -4860,12 +4873,12 @@ mod render_tests {
     #[test]
     fn sessions_top_tools_mark_more_tools_with_plus_n() {
         let order = ["Bash 49", "Edit 39", "Glob 31", "Grep 23", "Read 15", "TodoWrite 7"];
-        let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, 120, 34, false);
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, 140, 34, false);
         let row = rows.iter().find(|r| r.contains("4d91b6e7")).expect("demo row with six tools");
         let hit = (1..order.len())
             .find(|&n| row.trim_end().ends_with(&format!("{} +{n}", order[..order.len() - n].join(", "))));
-        assert!(hit.is_some(), "120 columns: no whole entries with a ` +N` mark: {row:?}");
-        assert!(row.ends_with(' '), "120 columns: last column not blank: {row:?}");
+        assert!(hit.is_some(), "140 columns: no whole entries with a ` +N` mark: {row:?}");
+        assert!(row.ends_with(' '), "140 columns: last column not blank: {row:?}");
         let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, 80, 24, false);
         let row = rows.iter().find(|r| r.contains("4d91b6e7")).expect("demo row with six tools");
         assert!(row.trim_end().ends_with("Bash 49 +5"), "80 columns: whole first entry and count not shown: {row:?}");
