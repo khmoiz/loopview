@@ -2,6 +2,10 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
+## Unreleased (v0.16.1)
+- Added: each `--plain` session line shows ` health <value>` after `peak`, or `-` when there is none. Issue #393.
+- Changed: `--plain` with no metrics file prints `Overall health: no data.` and no metric lines. It skips the queue section when no `--queue` flag names a file and the default queue file is missing. Issue #394.
+
 ## v0.16.0
 - Fixed: every text cell the TUI shows, and every `--plain` field, drops C0, C1, escape sequences and bidi or stray format chars. The TUI cleans the frame once at the render boundary. `--plain` keeps real joiners and flag tags, as on main. `--json` and `--mcp` keep raw values. Issue #378.
 - Added: `--scope self` hides the MCP `health` tool, and `tools/list` shows only the tools the scope can use. A hidden call gets the unknown-tool reply. AGENT-GUIDE has the role table. Issue #374 (part 3).

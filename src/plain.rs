@@ -197,6 +197,11 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
     out
 }
 
+/// `--plain` summary when no metrics file is read. Says no data, never a colour.
+pub fn no_data() -> String {
+    "Overall health: no data.\n".to_string()
+}
+
 pub fn summary(m: &Metrics, now: i64) -> String {
     let mut out = format!("Overall health: {}.\n", m.overall.word());
     for metric in m.ranked_metrics() {
@@ -295,12 +300,13 @@ pub fn sessions(list: &[Session]) -> String {
             },
         };
         out += &format!(
-            "{} {model} turns {} tools {} errors {} peak {}{tree_field}\n",
+            "{} {model} turns {} tools {} errors {} peak {} health {}{tree_field}\n",
             visible(&s.id),
             s.turns,
             s.tool_calls,
             s.tool_errors,
-            s.peak_prompt_tokens
+            s.peak_prompt_tokens,
+            s.health.unwrap_or("-")
         );
     }
     out

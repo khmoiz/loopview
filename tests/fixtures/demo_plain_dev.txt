@@ -6,16 +6,16 @@ pass_at_1: 0.692 (green; threshold green 0.6 or more; amber 0.4 or more)
 unhooked_actions: 0 (green; threshold green 0; amber 5 or less)
 Data age: <masked>
 Agent sessions: 10 (Claude Code 7, Codex 3)
-7f3a9c21-4b8e-4d2a-9e61-0c5d8b2f1a47 claude-sonnet-4-5 turns 42 tools 118 errors 3 peak 148200
-b6f3e2a1-8c47-4d09-a5e2-2f9d6c1b7e30 claude-sonnet-4-5 turns 11 tools 24 errors 1 peak 64800
-5e2d7a90-3c61-4f0b-8d47-a19e6b3c2f05 claude-sonnet-4-5 turns 19 tools 41 errors 6 peak 88400
-9a1c3e70-5b2d-4f16-8e04-c7d2a60b9f31 claude-sonnet-4-5 turns 24 tools 66 errors 1 peak 117300
-c2e8d104-91f6-4a3b-b7d2-5e0a6f9c3b18 gpt-5-codex turns 31 tools 77 errors 1 peak 96400
-4d91b6e7-2c05-4f8a-a3e9-71b0d4c6e852 claude-opus-4-5 turns 58 tools 164 errors 6 peak 171900
-a58e0f3c-6d27-4b91-8c40-e2f7193b5d06 claude-haiku-4-5 turns 17 tools 39 errors 2 peak 52300
-e1b7c4a9-0f52-4e83-b6d1-9a2c75f08e3d gpt-5-codex turns 26 tools 61 errors 1 peak 88100
-98c06d2b-e4a1-47f5-9b38-3d6e0a1c7f29 claude-sonnet-4-5 turns 73 tools 205 errors 4 peak 163500
-3b5f82e6-a9d0-4c17-8e24-6f1b09d3a7c5 gpt-5-codex turns 12 tools 28 errors 1 peak 41700
+7f3a9c21-4b8e-4d2a-9e61-0c5d8b2f1a47 claude-sonnet-4-5 turns 42 tools 118 errors 3 peak 148200 health alive
+b6f3e2a1-8c47-4d09-a5e2-2f9d6c1b7e30 claude-sonnet-4-5 turns 11 tools 24 errors 1 peak 64800 health waiting
+5e2d7a90-3c61-4f0b-8d47-a19e6b3c2f05 claude-sonnet-4-5 turns 19 tools 41 errors 6 peak 88400 health looping
+9a1c3e70-5b2d-4f16-8e04-c7d2a60b9f31 claude-sonnet-4-5 turns 24 tools 66 errors 1 peak 117300 health limit_stopped
+c2e8d104-91f6-4a3b-b7d2-5e0a6f9c3b18 gpt-5-codex turns 31 tools 77 errors 1 peak 96400 health alive
+4d91b6e7-2c05-4f8a-a3e9-71b0d4c6e852 claude-opus-4-5 turns 58 tools 164 errors 6 peak 171900 health stalled
+a58e0f3c-6d27-4b91-8c40-e2f7193b5d06 claude-haiku-4-5 turns 17 tools 39 errors 2 peak 52300 health gone
+e1b7c4a9-0f52-4e83-b6d1-9a2c75f08e3d gpt-5-codex turns 26 tools 61 errors 1 peak 88100 health stalled
+98c06d2b-e4a1-47f5-9b38-3d6e0a1c7f29 claude-sonnet-4-5 turns 73 tools 205 errors 4 peak 163500 health -
+3b5f82e6-a9d0-4c17-8e24-6f1b09d3a7c5 gpt-5-codex turns 12 tools 28 errors 1 peak 41700 health gone
 Requests of the newest 5 sessions, times in <zone>: session time model prompt output error tools
 7f3a9c21 11:54:51 sonnet-4-5 81425 1181 - Read,Grep
 7f3a9c21 11:56:27 sonnet-4-5 103595 1106 - Edit

@@ -59,7 +59,7 @@ fn plain_lists_each_session_on_one_line() {
     let text = loopview::plain::sessions(&i.sessions);
     assert!(text.starts_with("Agent sessions: 4\n"), "{text}");
     let line = text.lines().find(|l| l.starts_with("c00000ba-")).expect("line for session ba");
-    assert_eq!(line, "c00000ba-0000-4000-8000-0000000000ba model-a turns 3 tools 0 errors 0 peak 9");
+    assert_eq!(line, "c00000ba-0000-4000-8000-0000000000ba model-a turns 3 tools 0 errors 0 peak 9 health -");
     assert_eq!(loopview::plain::sessions(&[]), "");
 }
 

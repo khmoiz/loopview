@@ -298,3 +298,68 @@ fn old_schema_without_the_new_columns_loads_and_shows_no_data() {
     assert_eq!(s.turns, 0);
     assert_eq!(s.tokens_in, 5);
 }
+
+// Invented rows with times relative to now, so each health state is set by the real clock.
+const HEALTH_ROWS: &str = "
+INSERT INTO sessions (id, source, started_at, ended_at, last_activity_at, model, billing_provider)
+VALUES ('h-alive', 'cli', strftime('%s','now') - 300, NULL, strftime('%s','now') - 30, 'claude-test-1', 'acme'),
+       ('h-stalled', 'cli', strftime('%s','now') - 3000, NULL, strftime('%s','now') - 1500, 'claude-test-1', 'acme'),
+       ('h-gone', 'cli', strftime('%s','now') - 900, strftime('%s','now') - 800, NULL, 'claude-test-1', 'acme'),
+       ('h-old', 'cli', strftime('%s','now') - 20000, NULL, NULL, 'claude-test-1', 'acme');
+";
+
+fn plain_line<'a>(out: &'a str, id: &str) -> &'a str {
+    out.lines().find(|l| l.starts_with(id)).unwrap_or_else(|| panic!("no line for {id} in\n{out}"))
+}
+
+#[test]
+fn plain_session_lines_show_health_after_peak() {
+    let db = build_db("plain-health", HEALTH_ROWS);
+    let out = Command::new(BIN)
+        .current_dir(db.parent().unwrap())
+        .args(["--hermes"])
+        .arg(&db)
+        .arg("--plain")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(plain_line(&text, "h-alive").contains(" peak 0 health alive"), "{text}");
+    assert!(plain_line(&text, "h-stalled").contains(" health stalled"), "{text}");
+    assert!(plain_line(&text, "h-gone").contains(" health gone"), "{text}");
+    assert!(plain_line(&text, "h-old").contains(" health -"), "{text}");
+}
+
+#[test]
+fn plain_without_metrics_says_no_data_and_skips_queue_noise() {
+    let db = build_db("plain-nodata", HEALTH_ROWS);
+    let out = Command::new(BIN)
+        .current_dir(db.parent().unwrap())
+        .args(["--hermes"])
+        .arg(&db)
+        .arg("--plain")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("Overall health: no data.\n"), "{text}");
+    assert!(!text.contains("green"), "{text}");
+    assert!(!text.contains("queue data missing"), "{text}");
+    assert!(plain_line(&text, "h-alive").contains(" health alive"), "{text}");
+}
+
+#[test]
+fn plain_with_missing_queue_flag_file_still_reports_it() {
+    let db = build_db("plain-queue-flag", HEALTH_ROWS);
+    let missing = db.parent().unwrap().join("no-such-queue.json");
+    let out = Command::new(BIN)
+        .current_dir(db.parent().unwrap())
+        .args(["--hermes"])
+        .arg(&db)
+        .args(["--plain", "--queue"])
+        .arg(&missing)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains(&format!("queue data missing: {}", missing.display())), "{text}");
+}
