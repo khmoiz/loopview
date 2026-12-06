@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.0)
 
+- Fixed: the title cleaner removes whole 8-bit C1 sequences, every Unicode format char, tag chars, variation selectors, and zalgo marks beyond 2 per base. Issue #360.
 - Added: `[rules]` in the actions config sets `waiting_minutes`, `disk_low_gb` and `usage_thresholds`. `--check` reports each bad rule on its own line and exits 1. Issue #236.
 - Fixed: the Cards Final action column ends two columns before the Detail pane when the two sit side by side. Issue #349.
 - Fixed: the help overlay's source-flag line starts under the Sessions description column. Issue #349.
