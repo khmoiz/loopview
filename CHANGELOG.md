@@ -4,6 +4,11 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.15.1)
 
+- Fixed: Cards gives the title column the free width at 120 columns too: the list is wider, so titles are not cut to one word. Issue #340.
+- Fixed: Cards list takes the width its columns need, and detail values wrap instead of being cut. Issue #340.
+- Fixed: the Fails audit `+N more (widen)` mark sits where the hidden fact was, not at the bottom. Issue #340.
+- Fixed: a limit's label and percent stay one unit in the header, also when the label has a space. Issue #340.
+- Changed: the Cards jump tests (#341) use a card with a linked session, so the session view runs. Issue #340.
 - Fixed: the help overlay lists `q`, `?`, `g` and `d`, says `r` also reads the session sources, and cuts no row. Its rows line up. Issue #340.
 - Fixed: top pages no longer show `Bksp back`. The footer lists `Esc/Bksp back` only while Esc goes back. Issue #340.
 - Fixed: the Tokens chart labels use `k` and `M` like the rest of the page. Issue #340.
