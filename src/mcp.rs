@@ -558,10 +558,10 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nope","arguments":{}}}"#,
             Scope::Own,
         );
-        assert_eq!(hidden["error"]["code"], unknown["error"]["code"]);
+        // Whole error objects, with the tool name swapped out.
         assert_eq!(
-            hidden["error"]["message"].as_str().unwrap().replace("health", "X"),
-            unknown["error"]["message"].as_str().unwrap().replace("nope", "X")
+            hidden["error"].to_string().replace("health", "X"),
+            unknown["error"].to_string().replace("nope", "X")
         );
         assert_eq!(hidden["error"]["message"], "Unknown tool: health");
     }

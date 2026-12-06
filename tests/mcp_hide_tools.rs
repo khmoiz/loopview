@@ -66,11 +66,10 @@ fn self_scope_hides_health_and_a_call_to_it_is_an_unknown_tool() {
         "tools/list: {}",
         replies[0]
     );
-    assert_eq!(
-        replies[1]["error"],
-        replies[2]["error"].clone().as_object().map(|_| replies[1]["error"].clone()).unwrap(),
-        "hidden call differs"
-    );
+    // Whole error objects, with the tool name swapped out: a hidden tool and a made-up one must match exactly.
+    let hidden = replies[1]["error"].to_string().replace("health", "X");
+    let unknown = replies[2]["error"].to_string().replace("no_such_tool", "X");
+    assert_eq!(hidden, unknown, "hidden tool error differs from unknown tool error");
     assert_eq!(replies[1]["error"]["code"], replies[2]["error"]["code"]);
     assert_eq!(replies[1]["error"]["message"], "Unknown tool: health", "{}", replies[1]);
     assert_eq!(replies[2]["error"]["message"], "Unknown tool: no_such_tool", "{}", replies[2]);
