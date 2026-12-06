@@ -244,7 +244,7 @@ pub fn queue_lines(q: &Queue) -> Vec<String> {
     for (role, depth, oldest, running) in &q.roles {
         out.push(format!("  {:<18} {depth:>5} {:>6} {running:>9}", visible(role), age(*oldest)));
     }
-    let tiers: Vec<String> = q.tiers.iter().map(|(k, n)| format!("{k} {n}")).collect();
+    let tiers: Vec<String> = q.tiers.iter().map(|(k, n)| format!("{} {n}", visible(k))).collect();
     out.push(format!("Dead-letter ladder: {}", tiers.join(", ")));
     out.push(format!(
         "Open cards: {} = owner {} + in flight {} + ready {} + other {}",

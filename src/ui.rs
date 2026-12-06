@@ -158,9 +158,45 @@ const HEADER_DROPS: [Seg; 12] = [
 /// A header part: the step that drops it (None: never dropped) and its spans, in display order.
 type Part = (Option<Seg>, Vec<Span<'static>>);
 
+/// The Flow file's text, cleaned for display. Agents write the file, so each text field goes through `sess_text`.
+/// Only the copy the screen draws is changed. `--json` and `--mcp` read the raw file.
+fn clean_flow(flow: &Flow) -> Flow {
+    let o = |x: &Option<String>| x.as_deref().map(sess_text);
+    let v = |xs: &[String]| xs.iter().map(|x| sess_text(x)).collect::<Vec<String>>();
+    let mut out = flow.clone();
+    out.board = sess_text(&flow.board);
+    out.owner = v(&flow.owner);
+    out.advisor = v(&flow.advisor);
+    out.listed_groups = v(&flow.listed_groups);
+    for c in &mut out.cards {
+        c.card = sess_text(&c.card);
+        c.code = sess_text(&c.code);
+        c.title = sess_text(&c.title);
+        c.group = sess_text(&c.group);
+        c.status = sess_text(&c.status);
+        c.stage = sess_text(&c.stage);
+        c.action = sess_text(&c.action);
+        c.reason = sess_text(&c.reason);
+        c.cause = sess_text(&c.cause);
+        c.next_action = sess_text(&c.next_action);
+        c.next_stage = sess_text(&c.next_stage);
+        c.wire_stage = sess_text(&c.wire_stage);
+        c.profile = o(&c.profile);
+        c.served_model = o(&c.served_model);
+        c.model_source = o(&c.model_source);
+        c.model_pin = o(&c.model_pin);
+        c.profile_default = o(&c.profile_default);
+        c.detour_from = o(&c.detour_from);
+        c.refused = o(&c.refused);
+        c.parents = v(&c.parents);
+        c.open_parents = v(&c.open_parents);
+    }
+    out
+}
+
 fn header(app: &App, t: &Theme, w: usize) -> Line<'static> {
     if let (Page::Flow, Some(flow)) = (app.page, app.flow.as_ref()) {
-        return flow_header(flow, app, t);
+        return flow_header(&clean_flow(flow), app, t);
     }
     let parts = header_parts(app, t);
     let mut line = Line::default();
@@ -799,7 +835,7 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let mut spans = vec![Span::styled("Overall  ", t.dim()), state_span(app.metrics.overall, t)];
     // The cause goes whole or not at all: a clipped cause reads as a wrong fact.
     if let Some(x) = cause {
-        let seg = format!("  ·  cause: {} {}", x.name, value_text(x.value));
+        let seg = format!("  ·  cause: {} {}", sess_text(&x.name), value_text(x.value));
         if Line::from(spans.clone()).width() + seg.cols() <= area.width as usize {
             spans.push(Span::styled(seg, t.state(x.state)));
         }
@@ -902,7 +938,7 @@ fn metric_table(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
         .map(|(x, (thr, val))| {
             let mut cells = Vec::new();
             if w[0] > 0 {
-                cells.push(Cell::from(clip_words(&x.name, w[0])));
+                cells.push(Cell::from(clip_words(&sess_text(&x.name), w[0])));
             }
             if w[1] > 0 {
                 cells.push(Cell::from(val.clone()));
@@ -1008,7 +1044,7 @@ struct Bars<'a> {
 }
 
 fn bars_panel(f: &mut Frame, area: Rect, b: &Bars, t: &Theme) {
-    let body = section(f, area, &format!("{} · {}", b.title, b.now), t);
+    let body = section(f, area, &format!("{} · {}", sess_text(&b.title), sess_text(&b.now)), t);
     if body.height < 3 || body.width < 8 {
         return;
     }
@@ -1255,7 +1291,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let name = {
                 // A two-column marker cell (`⚠ `, or two spaces when the card is not heavy), so the codes line up.
                 let mark = if c.heavy == Some(true) { "⚠ " } else { "  " };
-                format!("{mark}{}", clip_words(&app.metrics.name(&c.id), name_w.saturating_sub(2)))
+                format!("{mark}{}", clip_words(&sess_text(&app.metrics.name(&c.id)), name_w.saturating_sub(2)))
             };
             let mut cells =
                 vec![Cell::from(Line::from(Span::styled(card_state_text(s), t.card_state(s)))), Cell::from(name)];
@@ -1329,15 +1365,15 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let lines = vec![
                 Line::from(vec![
                     Span::styled("Code    ", t.dim()),
-                    Span::styled(c.code.clone().unwrap_or_else(|| "no data".into()), t.text()),
+                    Span::styled(c.code.as_deref().map(sess_text).unwrap_or_else(|| "no data".into()), t.text()),
                 ]),
                 Line::from(vec![
                     Span::styled("Title   ", t.dim()),
-                    Span::styled(c.title.clone().unwrap_or_else(|| "no data".into()), t.text()),
+                    Span::styled(c.title.as_deref().map(sess_text).unwrap_or_else(|| "no data".into()), t.text()),
                 ]),
                 Line::from(vec![
                     Span::styled("Card    ", t.dim()),
-                    Span::styled(format!("{} · {session}", c.id), t.text()),
+                    Span::styled(format!("{} · {session}", sess_text(&c.id)), t.text()),
                 ]),
                 Line::from(vec![
                     Span::styled("State   ", t.dim()),
@@ -1451,7 +1487,7 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .map(|a| {
             let cs = executor_cards(&app.metrics, &a.name);
             vec![
-                profile_label(&app.metrics, &a.name, ex_body.width as usize),
+                sess_text(&profile_label(&app.metrics, &a.name, ex_body.width as usize)),
                 cs.len().to_string(),
                 // Same cards[] source as Card outcomes: done in one try over done.
                 pct(first_pass_rate(&cs)),
@@ -1475,7 +1511,7 @@ fn roles(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .iter()
         .map(|a| {
             vec![
-                profile_label(&app.metrics, &a.name, rv_body.width as usize),
+                sess_text(&profile_label(&app.metrics, &a.name, rv_body.width as usize)),
                 num_opt(a.verdicts),
                 pct(a.reject_rate),
                 num_opt(a.cards_reviewed),
@@ -1610,7 +1646,7 @@ fn num_opt(v: Option<u64>) -> String {
 
 fn group_cells(g: &Group) -> Vec<String> {
     vec![
-        g.name.clone(),
+        sess_text(&g.name),
         g.count.to_string(),
         tokens_mean(g.tokens_in_mean),
         tokens_mean(g.tokens_out_mean),
@@ -1812,7 +1848,7 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let s = c.state();
             let mut cells = vec![
                 Cell::from(Line::from(Span::styled(card_state_text(s), t.card_state(s)))),
-                Cell::from(c.id.clone()),
+                Cell::from(sess_text(&c.id)),
             ];
             if show_finding {
                 cells.push(Cell::from(finding.clone()));
@@ -1858,7 +1894,7 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let n = top_cards.len();
     // Two 10-column numbers and two gaps leave the rest of the row for the name.
     let to_rows = |rows: &[(String, Option<u64>, Option<u64>)]| -> Vec<Vec<String>> {
-        rows.iter().map(|(id, i, o)| vec![app.metrics.name(id), count(*i), count(*o)]).collect()
+        rows.iter().map(|(id, i, o)| vec![sess_text(&app.metrics.name(id)), count(*i), count(*o)]).collect()
     };
     let text_num = [Kind::Text, Kind::Number, Kind::Number];
     let cards_body = section(f, cards_a, "Top 10 cards by tokens (Enter opens Cards)", t);
@@ -1870,7 +1906,7 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     table_fit(f, jobs_table, &["Job", "In", "Out"], to_rows(&top_jobs), &text_num, (sel >= n).then(|| sel - n), t);
     let detail = match sel.checked_sub(n).and_then(|i| top_jobs.get(i)) {
         Some((id, _, _)) => {
-            let name = app.metrics.name(id);
+            let name = sess_text(&app.metrics.name(id));
             let line = if name == *id { format!("Job {id}") } else { format!("Job {id} · {name}") };
             Line::styled(clip(&line, jobs_body.width as usize), t.text())
         }
@@ -1883,7 +1919,7 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             // The usage items with no span carry role "not_in_span"; name them plainly.
             let label = match (kind, g.name.as_str()) {
                 ("role", "not_in_span") => "other (no span)".to_string(),
-                _ => format!("{kind}: {}", g.name),
+                _ => format!("{kind}: {}", sess_text(&g.name)),
             };
             // Fill is per model; the other groups leave the cell empty.
             let fill = if kind == "model" { pct(app.metrics.model_fill(&g.name)) } else { String::new() };
@@ -1907,7 +1943,7 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .filter_map(|m| {
             let f = app.metrics.model_fill(&m.name)?;
             Some((
-                format!("model: {}", m.name),
+                format!("model: {}", sess_text(&m.name)),
                 String::new(),
                 app.metrics.model_peak(&m.name),
                 app.metrics.window_of(&m.name),
@@ -2547,7 +2583,7 @@ fn resumes(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 .metrics
                 .top_rows("top_jobs")
                 .iter()
-                .map(|(id, i, o)| vec![app.metrics.name(id), count(*i), count(*o)])
+                .map(|(id, i, o)| vec![sess_text(&app.metrics.name(id)), count(*i), count(*o)])
                 .collect();
             table_fit(f, table_a, &["Job", "In", "Out"], rows, &[Kind::Text, Kind::Number, Kind::Number], None, t);
         }
@@ -3739,12 +3775,14 @@ fn wrap_words(text: &str, width: usize) -> Vec<String> {
 }
 
 fn flow(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
-    let Some(flow) = app.flow.as_ref() else {
+    let Some(raw) = app.flow.as_ref() else {
         let msg = app.flow_error.clone().unwrap_or_else(|| {
             format!("no flow data: write runs/loop/flow/{}.json (or try loopview --demo)", app.board)
         });
         return note(f, area, &msg, t);
     };
+    // The Flow file is written by agents: every text field is cleaned once, here.
+    let flow = &clean_flow(raw);
     // The page needs 80 columns and 24 rows: the title, the tabs and the keys line take 3 more.
     if area.width < 80 || area.height + 3 < 24 {
         return note(f, area, "terminal too small: 80x24 at least", t);
@@ -4148,7 +4186,12 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             .iter()
             .map(|m| {
                 let cards = app.metrics.cards.iter().filter(|c| card_model(&app.metrics, c) == m.name).count();
-                vec![m.name.clone(), cards.to_string(), m.profiles.join(", "), tokens_mean(m.tokens_per_run)]
+                vec![
+                    sess_text(&m.name),
+                    cards.to_string(),
+                    sess_text(&m.profiles.join(", ")),
+                    tokens_mean(m.tokens_per_run),
+                ]
             })
             .collect();
         let [detail_area, cards_area] =
@@ -4178,7 +4221,7 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                         .and_then(|e| app.metrics.profiles.get(e))
                         .map_or("no data".to_string(), |p| model_shown(p.seen.as_deref(), p.configured.as_deref()));
                     vec![
-                        c.code.clone().unwrap_or_else(|| c.id.clone()),
+                        sess_text(&c.code.clone().unwrap_or_else(|| c.id.clone())),
                         model,
                         count(c.tokens_in),
                         count(c.tokens_out),
@@ -4221,7 +4264,7 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .iter()
         .map(|m| {
             let flags = if m.flags.is_empty() { "none".to_string() } else { m.flags.join(", ") };
-            let mut cells = vec![m.name.clone(), num_opt(m.runs), count(m.fresh_in)];
+            let mut cells = vec![sess_text(&m.name), num_opt(m.runs), count(m.fresh_in)];
             if wide {
                 cells.push(count(m.cache_write));
             }
@@ -4807,6 +4850,32 @@ mod render_tests {
                     event: H.into(),
                 });
             }
+            if let Some(f) = app.flow.as_mut() {
+                for c in f.cards.iter_mut() {
+                    c.code = H.into();
+                    c.title = H.into();
+                    c.next_action = H.into();
+                    c.reason = H.into();
+                    c.cause = H.into();
+                    c.profile = Some(H.into());
+                }
+            }
+            if let Some(q) = app.queue.as_mut() {
+                for c in q.cards.iter_mut() {
+                    c.title = H.into();
+                    c.why = H.into();
+                    c.queue = H.into();
+                }
+            }
+            for m in app.metrics.metrics.iter_mut() {
+                m.name = H.into();
+            }
+            for c in app.metrics.cards.iter_mut() {
+                c.title = Some(H.into());
+            }
+            for m in app.metrics.models.iter_mut() {
+                m.name = H.into();
+            }
             app
         };
         // Sequence pieces that would show if only the ESC were dropped, plus the bytes themselves.
@@ -4829,10 +4898,13 @@ mod render_tests {
         check(&rows, "session detail");
 
         let list = hostile().metrics.sessions;
+        let queue_text = hostile().queue.map(|q| crate::plain::queue_lines(&q).join("\n")).unwrap_or_default();
         let plain = format!(
-            "{}{}",
+            "{}{}{}{}",
             crate::plain::sessions(&list),
-            crate::plain::requests(&list, 0, "UTC", None).unwrap_or_default()
+            crate::plain::requests(&list, 0, "UTC", None).unwrap_or_default(),
+            queue_text,
+            crate::plain::summary(&hostile().metrics, 0)
         );
         assert!(!plain.bytes().any(|b| b < 0x20 && b != b'\n'), "control byte in --plain: {plain:?}");
         assert!(!plain.contains('\u{9b}') && !plain.contains('\u{202e}'), "raw C1 or RLO in --plain");
