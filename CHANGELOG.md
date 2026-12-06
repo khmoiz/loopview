@@ -10,6 +10,7 @@ One line per change. Issue and PR numbers are in brackets.
 - Fixed: the Cards Final action column ends two columns before the Detail pane when the two sit side by side. Issue #349.
 - Fixed: the help overlay's source-flag line starts under the Sessions description column. Issue #349.
 - Changed: the Cards Worker and Review tests check the model and reviewer on their own rows. Issue #349.
+- Fixed: Hermes sessions get health from the state db (alive, stalled, gone, or `-` when older than 2 h), with cwd, branch, repo and turns filled from the db. Added: `end_reason` in the session JSON (closed, reaped, reset, other). Issue #372.
 - Changed: a test keeps the `reloaded` footer status after key presses, until 3 s. Issue #349.
 - Fixed: `--clean` takes an OS file lock on `clean.lock` next to the actions log. A second run exits 4 with `another clean is running` and removes nothing. A `clean.lock` symlink exits 4 and is never opened. A result line that cannot be written prints a warning and sets `"log": "result not written"` in the JSON. Issue #367.
 - Added: `--watch` prints one `loopview: ready: N sessions in the baseline` line on stderr once armed. stdout stays NDJSON. Issue #311.

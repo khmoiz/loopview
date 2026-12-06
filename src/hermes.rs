@@ -1,27 +1,68 @@
 //! Reads Hermes sessions from its state DB (`~/.hermes/state.db`) through the sqlite3 command. Read only: the db
-//! opens with `mode=ro`, and the query selects ids, numbers, timestamps, the provider, the model and the title (`display_name`). No other text column.
+//! opens with `mode=ro`. The query selects ids, numbers, timestamps, the provider, the model, the title (`display_name`)
+//! and the path metadata (`cwd`, `git_branch`, `git_repo_root`). No other text column. Health comes from the db, not
+//! from processes (`set_health`).
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Deserialize;
 
 use crate::claude::{Ingest, Session, Source};
+use crate::procs::{RECENT_SECS, STALLED_SECS};
 
 pub fn default_db() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join(".hermes/state.db")
 }
 
-/// One row per session. Tokens come from `session_model_usage` (summed per session), never from the session's
-/// own totals, so a subagent's counts are not added to its parent. Prompt is input plus cache read plus cache write;
-/// the four kinds are also selected on their own (`fresh`, `cache_read`, `cache_write`, `output_tokens`, NULL without usage rows).
-/// Hermes `display_name` is the one text column read: the session title, nothing else from the text.
-const QUERY: &str = "SELECT s.id AS id, s.parent_session_id AS parent, s.started_at AS started, s.ended_at AS ended, \
-s.model AS model, s.billing_provider AS provider, s.tool_call_count AS tools, s.display_name AS title, \
-COALESCE(SUM(u.input_tokens + u.cache_read_tokens + u.cache_write_tokens), 0) AS prompt, \
-COALESCE(SUM(u.output_tokens), 0) AS output, \
-SUM(u.input_tokens) AS fresh, SUM(u.cache_read_tokens) AS cache_read, SUM(u.cache_write_tokens) AS cache_write, \
-SUM(u.output_tokens) AS output_tokens \
-FROM sessions s LEFT JOIN session_model_usage u ON u.session_id = s.id GROUP BY s.id";
+/// Columns an older Hermes db may lack. A missing one reads as NULL, so the session still loads.
+const OPTIONAL: [&str; 7] =
+    ["display_name", "message_count", "cwd", "git_branch", "git_repo_root", "last_activity_at", "end_reason"];
+
+/// The SELECT for the columns the db has. The other columns (id, parent, started, ended, model, billing_provider,
+/// tool_call_count) are required and always read.
+///
+/// Turns rule: `message_count`. The sessions table has no role column, so user messages cannot be told apart from the
+/// rest. The rule counts every message the session recorded.
+///
+/// Tokens come from `session_model_usage` (summed per session), never from the session's own totals, so a subagent's
+/// counts are not added to its parent. Prompt is input plus cache read plus cache write; the four kinds are also
+/// selected on their own (`fresh`, `cache_read`, `cache_write`, `output_tokens`, NULL without usage rows).
+fn query_for(present: &HashSet<String>) -> String {
+    let col = |name: &str, alias: &str| {
+        if present.contains(name) {
+            format!("s.{name} AS {alias}")
+        } else {
+            format!("NULL AS {alias}")
+        }
+    };
+    let select = [
+        "s.id AS id".to_string(),
+        "s.parent_session_id AS parent".to_string(),
+        "s.started_at AS started".to_string(),
+        "s.ended_at AS ended".to_string(),
+        "s.model AS model".to_string(),
+        "s.billing_provider AS provider".to_string(),
+        "s.tool_call_count AS tools".to_string(),
+        col("display_name", "title"),
+        col("message_count", "turns"),
+        col("cwd", "cwd"),
+        col("git_branch", "branch"),
+        col("git_repo_root", "repo_root"),
+        col("last_activity_at", "activity"),
+        col("end_reason", "end_reason"),
+        "COALESCE(SUM(u.input_tokens + u.cache_read_tokens + u.cache_write_tokens), 0) AS prompt".to_string(),
+        "COALESCE(SUM(u.output_tokens), 0) AS output".to_string(),
+        "SUM(u.input_tokens) AS fresh".to_string(),
+        "SUM(u.cache_read_tokens) AS cache_read".to_string(),
+        "SUM(u.cache_write_tokens) AS cache_write".to_string(),
+        "SUM(u.output_tokens) AS output_tokens".to_string(),
+    ];
+    format!(
+        "SELECT {} FROM sessions s LEFT JOIN session_model_usage u ON u.session_id = s.id GROUP BY s.id",
+        select.join(", ")
+    )
+}
 
 /// Fixed model-prefix table (owner decision on #222), used only when `billing_provider` is blank.
 const PREFIXES: [(&str, &str); 3] = [("claude-", "anthropic"), ("gpt-", "openai"), ("codex", "openai")];
@@ -36,6 +77,12 @@ struct Row {
     provider: Option<String>,
     tools: Option<u64>,
     title: Option<String>,
+    turns: Option<u64>,
+    cwd: Option<String>,
+    branch: Option<String>,
+    repo_root: Option<String>,
+    activity: Option<f64>,
+    end_reason: Option<String>,
     prompt: u64,
     output: u64,
     fresh: Option<u64>,
@@ -69,12 +116,8 @@ fn read_db_kind(db: &Path) -> Result<Ingest, (&'static str, String)> {
     // A file: URI: escape the characters that would end or change the path.
     let path = path.replace('%', "%25").replace('?', "%3F").replace('#', "%23").replace(' ', "%20");
     let uri = format!("file:{path}?mode=ro");
-    // An older Hermes db has no `display_name` column: its title is NULL, and its sessions still load.
-    let query = if has_display_name(&uri) {
-        QUERY.to_string()
-    } else {
-        QUERY.replace("s.display_name AS title", "NULL AS title")
-    };
+    // An older db lacks some columns: they read as NULL (see `query_for`).
+    let query = query_for(&present_columns(&uri));
     let out = Command::new("sqlite3").args(query_args(&uri, &query)).output().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => {
             ("sqlite3 not on PATH", "--hermes needs the sqlite3 command on PATH".to_string())
@@ -101,23 +144,36 @@ fn read_db_kind(db: &Path) -> Result<Ingest, (&'static str, String)> {
     };
     let mut sessions: Vec<Session> = rows
         .into_iter()
-        .map(|r| Session {
-            id: r.id,
-            parent_id: r.parent.filter(|p| !p.is_empty()),
-            source: Source::Hermes,
-            provider: provider_for(r.provider.as_deref(), r.model.as_deref()),
-            model: r.model,
-            tool_calls: r.tools.unwrap_or(0),
-            title: r.title.as_deref().and_then(crate::claude::title_text),
-            tokens_in: r.prompt,
-            tokens_out: r.output,
-            input_tokens: r.fresh,
-            cache_read_tokens: r.cache_read,
-            cache_write_tokens: r.cache_write,
-            output_tokens: r.output_tokens,
-            first_record: r.started.map(|t| t as i64),
-            last_record: r.ended.or(r.started).map(|t| t as i64),
-            ..Default::default()
+        .map(|r| {
+            let started = r.started.map(|t| t as i64);
+            let ended_at = r.ended.map(|t| t as i64);
+            let activity = r.activity.map(|t| t as i64);
+            Session {
+                id: r.id,
+                parent_id: r.parent.filter(|p| !p.is_empty()),
+                source: Source::Hermes,
+                provider: provider_for(r.provider.as_deref(), r.model.as_deref()),
+                model: r.model,
+                turns: r.turns.unwrap_or(0),
+                tool_calls: r.tools.unwrap_or(0),
+                title: r.title.as_deref().and_then(crate::claude::title_text),
+                cwd: r.cwd.filter(|c| !c.trim().is_empty()),
+                branch: r.branch.filter(|b| !b.trim().is_empty()),
+                repo: r.repo_root.as_deref().and_then(repo_name),
+                tokens_in: r.prompt,
+                tokens_out: r.output,
+                input_tokens: r.fresh,
+                cache_read_tokens: r.cache_read,
+                cache_write_tokens: r.cache_write,
+                output_tokens: r.output_tokens,
+                first_record: started,
+                // The newest of the times the db gives for the session.
+                last_record: [activity, ended_at, started].into_iter().flatten().max(),
+                last_activity: activity,
+                ended_at,
+                end_reason: end_reason_code(r.end_reason.as_deref()),
+                ..Default::default()
+            }
         })
         .collect();
     sessions.sort_by(|a, b| a.id.cmp(&b.id));
@@ -127,10 +183,11 @@ fn read_db_kind(db: &Path) -> Result<Ingest, (&'static str, String)> {
 /// The sqlite3 arguments for one read. A writer holds the db for a moment: wait up to 2 s (`.timeout`) before failing.
 /// Each argument is its own element, never a shell string.
 pub fn sqlite_args(uri: &str) -> Vec<String> {
-    query_args(uri, QUERY)
+    let all: HashSet<String> = OPTIONAL.iter().map(|c| c.to_string()).collect();
+    query_args(uri, &query_for(&all))
 }
 
-/// `sqlite_args` for any query (the read picks the title column by the db's schema).
+/// `sqlite_args` for any query (the read picks the columns by the db's schema).
 fn query_args(uri: &str, query: &str) -> Vec<String> {
     ["-readonly", "-json", "-cmd", ".timeout 2000", uri]
         .map(String::from)
@@ -139,19 +196,15 @@ fn query_args(uri: &str, query: &str) -> Vec<String> {
         .collect()
 }
 
-/// True when the `sessions` table has a `display_name` column (PRAGMA table_info). A failed check counts as no column;
-/// the read then reports its own error.
-fn has_display_name(uri: &str) -> bool {
-    let args = [
-        "-readonly",
-        "-cmd",
-        ".timeout 2000",
-        uri,
-        "SELECT name FROM pragma_table_info('sessions') WHERE name = 'display_name';",
-    ];
+/// The names of the `sessions` columns (PRAGMA table_info). A failed check gives no names; the read then reports its
+/// own error.
+fn present_columns(uri: &str) -> HashSet<String> {
+    let args = ["-readonly", "-cmd", ".timeout 2000", uri, "SELECT name FROM pragma_table_info('sessions');"];
     match Command::new("sqlite3").args(args).output() {
-        Ok(o) => o.status.success() && !o.stdout.is_empty(),
-        Err(_) => false,
+        Ok(o) if o.status.success() => {
+            String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
+        }
+        _ => HashSet::new(),
     }
 }
 
@@ -164,9 +217,50 @@ pub fn provider_for(billing: Option<&str>, model: Option<&str>) -> Option<String
     PREFIXES.iter().find(|(p, _)| m.starts_with(p)).map(|(_, v)| (*v).to_string())
 }
 
+/// The repo name of a Hermes `git_repo_root`: its folder name. None when the path has none.
+fn repo_name(root: &str) -> Option<String> {
+    let name: String = Path::new(root.trim()).file_name()?.to_str()?.chars().filter(|c| !c.is_control()).collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// A Hermes `end_reason` as a short code: closed (agent_close, cli_close, cron_complete), reaped (startup_orphan_reap,
+/// ws_orphan_reap: the process died), reset (session_reset); any other text becomes `other`, so the raw text never
+/// reaches the output. None when the db gives no reason.
+pub fn end_reason_code(raw: Option<&str>) -> Option<&'static str> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    Some(match raw {
+        "agent_close" | "cli_close" | "cron_complete" => "closed",
+        // The process died and Hermes cleaned it up: an orchestrator must notice this one.
+        "startup_orphan_reap" | "ws_orphan_reap" => "reaped",
+        "session_reset" => "reset",
+        _ => "other",
+    })
+}
+
+/// Sets `health` on one Hermes session from the db times. Called from `procs::set_health`, the one place health is set.
+/// The record age is `last_activity` (else the newest record time). A session older than RECENT_SECS gets None (`-`,
+/// finished). With `ended_at` set it is `gone`. A running session with no activity column (old db) is `no data`.
+/// Otherwise it is `alive` within STALLED_SECS, else `stalled`.
+pub fn set_health(s: &mut Session, now: i64) {
+    let at = s.last_activity.or(s.last_record);
+    let age = at.map(|t| (now - t).max(0));
+    s.limit_reason = None;
+    s.health = match (s.ended_at, age) {
+        (_, Some(a)) if a > RECENT_SECS => None,
+        (Some(_), _) => Some("gone"),
+        (None, _) if s.last_activity.is_none() => Some("no data"),
+        (None, Some(a)) if a <= STALLED_SECS => Some("alive"),
+        (None, _) => Some("stalled"),
+    };
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{provider_for, sqlite_args};
+    use super::{end_reason_code, provider_for, query_for, repo_name, sqlite_args};
+    use std::collections::HashSet;
 
     #[test]
     fn sqlite_args_set_a_busy_timeout_as_one_argument() {
@@ -183,5 +277,46 @@ mod tests {
         assert_eq!(provider_for(Some("acme"), Some("claude-x")).as_deref(), Some("acme"));
         assert_eq!(provider_for(None, Some("mystery")), None);
         assert_eq!(provider_for(Some(" "), None), None);
+    }
+
+    /// The query may select only the listed columns. A new text column must be added here on purpose.
+    #[test]
+    fn the_query_selects_no_text_column_beyond_the_allowed_metadata() {
+        const ALLOWED: [&str; 7] =
+            ["display_name", "message_count", "cwd", "git_branch", "git_repo_root", "last_activity_at", "end_reason"];
+        let required =
+            ["id", "parent_session_id", "started_at", "ended_at", "model", "billing_provider", "tool_call_count"];
+        let all: HashSet<String> = ALLOWED.iter().map(|c| c.to_string()).collect();
+        let q = query_for(&all);
+        for part in q.split("s.").skip(1) {
+            let name: String = part.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+            assert!(
+                required.contains(&name.as_str()) || ALLOWED.contains(&name.as_str()),
+                "query selects an unlisted column: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_old_schema_query_selects_null_for_the_missing_columns() {
+        let q = query_for(&HashSet::new());
+        assert!(q.contains("NULL AS cwd") && q.contains("NULL AS branch") && q.contains("NULL AS activity"));
+        assert!(!q.contains("s.cwd"));
+    }
+
+    #[test]
+    fn end_reason_maps_known_values_and_hides_the_rest() {
+        assert_eq!(end_reason_code(Some("agent_close")), Some("closed"));
+        assert_eq!(end_reason_code(Some("ws_orphan_reap")), Some("reaped"));
+        assert_eq!(end_reason_code(Some("session_reset")), Some("reset"));
+        assert_eq!(end_reason_code(Some("user typed a secret here")), Some("other"));
+        assert_eq!(end_reason_code(Some("  ")), None);
+        assert_eq!(end_reason_code(None), None);
+    }
+
+    #[test]
+    fn repo_is_the_folder_name_of_the_root() {
+        assert_eq!(repo_name("/a/b/loopview").as_deref(), Some("loopview"));
+        assert_eq!(repo_name("/"), None);
     }
 }
