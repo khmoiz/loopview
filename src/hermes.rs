@@ -1,5 +1,5 @@
 //! Reads Hermes sessions from its state DB (`~/.hermes/state.db`) through the sqlite3 command. Read only: the db
-//! opens with `mode=ro`, and the query selects ids, numbers, timestamps, the provider and the model. No text column.
+//! opens with `mode=ro`, and the query selects ids, numbers, timestamps, the provider, the model and the title (`display_name`). No other text column.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -14,8 +14,9 @@ pub fn default_db() -> PathBuf {
 /// One row per session. Tokens come from `session_model_usage` (summed per session), never from the session's
 /// own totals, so a subagent's counts are not added to its parent. Prompt is input plus cache read plus cache write;
 /// the four kinds are also selected on their own (`fresh`, `cache_read`, `cache_write`, `output_tokens`, NULL without usage rows).
+/// Hermes `display_name` is the one text column read: the session title, nothing else from the text.
 const QUERY: &str = "SELECT s.id AS id, s.parent_session_id AS parent, s.started_at AS started, s.ended_at AS ended, \
-s.model AS model, s.billing_provider AS provider, s.tool_call_count AS tools, \
+s.model AS model, s.billing_provider AS provider, s.tool_call_count AS tools, s.display_name AS title, \
 COALESCE(SUM(u.input_tokens + u.cache_read_tokens + u.cache_write_tokens), 0) AS prompt, \
 COALESCE(SUM(u.output_tokens), 0) AS output, \
 SUM(u.input_tokens) AS fresh, SUM(u.cache_read_tokens) AS cache_read, SUM(u.cache_write_tokens) AS cache_write, \
@@ -34,6 +35,7 @@ struct Row {
     model: Option<String>,
     provider: Option<String>,
     tools: Option<u64>,
+    title: Option<String>,
     prompt: u64,
     output: u64,
     fresh: Option<u64>,
@@ -102,6 +104,7 @@ fn read_db_kind(db: &Path) -> Result<Ingest, (&'static str, String)> {
             provider: provider_for(r.provider.as_deref(), r.model.as_deref()),
             model: r.model,
             tool_calls: r.tools.unwrap_or(0),
+            title: r.title.as_deref().and_then(crate::claude::title_text),
             tokens_in: r.prompt,
             tokens_out: r.output,
             input_tokens: r.fresh,

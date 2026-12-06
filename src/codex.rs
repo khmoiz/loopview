@@ -134,6 +134,9 @@ struct Rec<'a> {
     timestamp: Lax<Cow<'a, str>>,
     #[serde(borrow)]
     payload: Lax<Obj<Payload<'a>>>,
+    /// Codex `thread_name`, when it is on the record itself (the payload is checked too).
+    #[serde(borrow)]
+    thread_name: Lax<Cow<'a, str>>,
 }
 
 impl Line for Rec<'_> {
@@ -153,6 +156,8 @@ struct Payload<'a> {
     model: Lax<Cow<'a, str>>,
     #[serde(borrow)]
     name: Lax<Cow<'a, str>>,
+    #[serde(borrow)]
+    thread_name: Lax<Cow<'a, str>>,
     #[serde(borrow)]
     call_id: Lax<Cow<'a, str>>,
     #[serde(borrow)]
@@ -269,6 +274,10 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLi
         if let Some(t) = time {
             s.last_record = s.last_record.max(Some(t));
             s.first_record = Some(s.first_record.map_or(t, |f| f.min(t)));
+        }
+        // The newest `thread_name` in file order is the title. A blank one does not replace it.
+        if let Some(t) = v.thread_name.str().or_else(|| text!(thread_name)).and_then(crate::claude::title_text) {
+            s.title = Some(t);
         }
         // A turn start or a user/assistant message is a normal turn: it ends an open limit stop.
         let turn = match v.kind.str().unwrap_or("") {

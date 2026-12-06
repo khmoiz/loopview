@@ -6,6 +6,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 - Added: `--watch` prints one `loopview: ready: N sessions in the baseline` line on stderr once armed. stdout stays NDJSON. Issue #311.
 - Added: `--watch --demo --json` prints the demo board's events once and exits 0. It reads no user data. Issue #311.
+- Added: each Claude Code, Codex and Hermes session reads its newest title field (`customTitle`/`agentName`/`aiTitle`, `thread_name`, `display_name`). Not shown yet. Issue #234.
 
 ## v0.15.1
 

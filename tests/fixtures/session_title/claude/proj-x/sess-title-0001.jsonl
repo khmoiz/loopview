@@ -1,0 +1,5 @@
+{"type":"user","sessionId":"sess-title-0001","timestamp":"2026-12-06T10:00:00Z","cwd":"/work/demo","message":{"role":"user","content":"synthetic prompt"}}
+{"type":"ai-title","sessionId":"sess-title-0001","aiTitle":"Invented first title"}
+{"type":"assistant","sessionId":"sess-title-0001","timestamp":"2026-12-06T10:00:05Z","cwd":"/work/demo","requestId":"req_t1","message":{"id":"msg_t1","model":"model-a","content":[{"type":"text","text":"synthetic reply"}],"usage":{"input_tokens":3,"output_tokens":9}}}
+{"type":"custom-title","sessionId":"sess-title-0001","customTitle":"Invented renamed title"}
+{"type":"agent-name","sessionId":"sess-title-0001","agentName":"Invented newest name"}

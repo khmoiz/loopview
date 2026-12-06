@@ -90,6 +90,15 @@ pub struct Session {
     /// Card id from the newest hook line (`LOOPVIEW_CARD`). Not checked here: cardlink uses it only
     /// when a loaded card has that id. None without hooks.
     pub card_hint: Option<String>,
+    /// The newest title the tool wrote: Claude `customTitle`, `agentName` or `aiTitle` (the last such line of
+    /// the file), Codex `thread_name`, Hermes `display_name`. None when the tool wrote none. Text: the title only.
+    pub title: Option<String>,
+}
+
+/// A title from a tool's own field: trimmed, and None when blank (a blank line does not name the session).
+pub(crate) fn title_text(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    (!t.is_empty()).then(|| t.to_string())
 }
 
 /// The agent that wrote a transcript.
@@ -212,6 +221,7 @@ pub fn demo_sessions(text: &str, now: i64) -> Vec<Session> {
                     Source::Claude
                 },
                 waiting_since: None,
+                title: None,
                 model: model.as_deref().map(str::to_string),
                 provider: crate::hermes::provider_for(None, model.as_deref()),
                 turns: n(o, "turns"),
@@ -325,6 +335,8 @@ struct Acc {
     /// tool_use id to its request index and tool name, so a later result flags the request and feeds the streak.
     tool_req: HashMap<String, (usize, Arc<str>)>,
     streak: Streak,
+    /// Made only by title lines so far: no record of a session. Such an entry is not a session (see `refresh`).
+    bare: bool,
 }
 
 /// Longer lines are skipped and counted as malformed, so one huge record cannot exhaust memory.
@@ -571,6 +583,7 @@ impl Cache {
             acc.values().filter(|a| a.s.parent_id.is_none()).flat_map(|a| a.usage.keys().map(String::as_str)).collect();
         out.sessions = acc
             .into_values()
+            .filter(|a| !a.bare)
             .map(|a| {
                 let mut a = a.clone();
                 if a.s.parent_id.is_some() {
@@ -756,6 +769,13 @@ pub(crate) struct Rec<'a> {
     api_error: Lax<bool>,
     #[serde(rename = "apiErrorStatus")]
     api_status: Lax<i64>,
+    /// Title lines (`custom-title`, `agent-name`, `ai-title`): the value under each one's key.
+    #[serde(rename = "customTitle", borrow)]
+    custom_title: Lax<Cow<'a, str>>,
+    #[serde(rename = "agentName", borrow)]
+    agent_name: Lax<Cow<'a, str>>,
+    #[serde(rename = "aiTitle", borrow)]
+    ai_title: Lax<Cow<'a, str>>,
 }
 
 impl Line for Rec<'_> {
@@ -851,6 +871,28 @@ fn read_record(
     acc: &mut BTreeMap<String, Acc>,
 ) {
     let kind = v.kind.str().unwrap_or("");
+    if matches!(kind, "custom-title" | "agent-name" | "ai-title") {
+        // A title line is no turn and no request: it only sets the title (newest line wins, by file order).
+        let raw = match kind {
+            "custom-title" => v.custom_title.str(),
+            "agent-name" => v.agent_name.str(),
+            _ => v.ai_title.str(),
+        };
+        if let Some(t) = raw.and_then(title_text) {
+            let id = match child {
+                Some((own, _)) => own.clone(),
+                None => v.session_id.str().unwrap_or(stem).to_string(),
+            };
+            let fresh = !acc.contains_key(&id);
+            let a = acc.entry(id.clone()).or_default();
+            a.s.id = id;
+            if fresh {
+                a.bare = true;
+            }
+            a.s.title = Some(t);
+        }
+        return;
+    }
     if !matches!(kind, "user" | "assistant" | "system") {
         return;
     }
@@ -867,6 +909,7 @@ fn read_record(
     };
     let a = acc.entry(id.clone()).or_default();
     a.s.id = id;
+    a.bare = false;
     a.s.parent_id = child.map(|(_, p)| p.clone());
     match v.cwd.str() {
         Some(c) => a.s.cwd = Some(c.to_string()),
