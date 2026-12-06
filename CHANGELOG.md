@@ -2,6 +2,11 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
+## Unreleased (v0.16.0)
+
+- Added: `--watch` prints one `loopview: ready: N sessions in the baseline` line on stderr once armed. stdout stays NDJSON. Issue #311.
+- Added: `--watch --demo --json` prints the demo board's events once and exits 0. It reads no user data. Issue #311.
+
 ## v0.15.1
 
 - Fixed: Cards gives the title column the free width at 120 columns too: the list is wider, so titles are not cut to one word. Issue #340.
