@@ -118,6 +118,15 @@ fn help_lists_hidden_pages_as_no_data() {
 }
 
 #[test]
+fn demo_tab_bar_shows_no_cvs_or_apps_at_80x24_and_120x30() {
+    let text = std::fs::read_to_string("demo/metrics.json").unwrap().replace("__GENERATED__", "2026-12-02T10:00:00Z");
+    for (w, h) in [(80, 24), (120, 30)] {
+        let bar = tab_bar_text(&app_from(&text), w, h);
+        assert!(!bar.contains("CVs") && !bar.contains("Apps"), "demo shows job pages at {w}x{h}: {bar:?}");
+    }
+}
+
+#[test]
 fn help_hidden_line_leaves_out_pages_with_data() {
     let mut app = app_from(WITH_DATA);
     app.handle_key(key('?'));

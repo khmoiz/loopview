@@ -4252,7 +4252,13 @@ mod render_tests {
     use ratatui::Terminal;
 
     fn screen(page: Page, w: u16, h: u16) -> Vec<String> {
-        let metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        let mut metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        // The demo has no CVs or Apps data (#310). These pages get their own invented fixture.
+        if matches!(page, Page::Applications | Page::Resumes) {
+            let job: serde_json::Value =
+                serde_json::from_str(include_str!("../tests/fixtures/job_areas.json")).expect("job fixture");
+            metrics.areas = job.get("areas").cloned();
+        }
         let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
         app.page = page;
         let mut term = Terminal::new(TestBackend::new(w, h)).expect("terminal");
