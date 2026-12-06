@@ -48,6 +48,43 @@ pub fn summary(s: &Session, pinned: bool, now: i64) -> Value {
     row
 }
 
+/// Summary Flow: a card keeps its ids, state, stage and age. `alarms` keeps counts, the health colour and no text.
+/// Card titles, reasons, causes and next actions never reach summary output.
+pub fn flow_summary(doc: &mut Value) {
+    if let Some(cards) = doc.get_mut("cards").and_then(Value::as_array_mut) {
+        for c in cards.iter_mut() {
+            *c = json!({
+                "code": c["code"],
+                "id": c["id"],
+                "state": c["state"],
+                "wire_stage": c["wire_stage"],
+                "minutes_in_stage": c["minutes_in_stage"],
+            });
+        }
+    }
+    if let Some(alarms) = doc.get_mut("alarms") {
+        let count = |key: &str| alarms[key].as_array().map_or(0, Vec::len);
+        *alarms = json!({
+            "engine_errors": alarms["engine_errors"],
+            "health": {"colour": alarms["health"]["colour"]},
+            "refused_releases": count("refused_releases"),
+            "watch_alerts": count("watch_alerts"),
+        });
+    }
+}
+
+/// Keeps numbers, bools and nulls. Drops every string value and every string array element (labels and free text
+/// from the source data), so a summary block carries no text.
+pub fn numbers_only(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            Value::Object(m.iter().filter(|(_, x)| !x.is_string()).map(|(k, x)| (k.clone(), numbers_only(x))).collect())
+        }
+        Value::Array(a) => Value::Array(a.iter().filter(|x| !x.is_string()).map(numbers_only).collect()),
+        other => other.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

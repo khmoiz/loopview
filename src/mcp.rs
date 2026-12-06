@@ -239,7 +239,11 @@ fn tools_call(
     let at = now();
     let outcome = match name {
         "list_sessions" => list_sessions(args, &sessions, &ids, &pins, tier, at).map(|mut v| {
-            v["rate_limits"] = crate::plain::rates_json(&rates, at);
+            let rate_limits = crate::plain::rates_json(&rates, at);
+            v["rate_limits"] = match tier {
+                Tier::Summary => tier::numbers_only(&rate_limits),
+                Tier::Detail => rate_limits,
+            };
             v["generated_at"] = json!(at);
             v
         }),

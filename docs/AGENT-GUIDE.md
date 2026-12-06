@@ -142,7 +142,8 @@ $ loopview --json --claude-code tests/fixtures/claude_code --session d0000001 | 
 
 The host sets `--scope` and `--as`. It does so in the MCP server command or in the orchestrator that starts the agent. No tool argument can widen them. loopview does not check `--as`. The host must pass the caller's true session id. The scope root's `parent_id` can name a session outside the scope. That field is the caller's own metadata.
 
-`--tier summary|detail` sets how much each session row carries on `--json` and `--mcp`. `detail` is the full row and the default. `summary` keeps `id`, `source`, `health`, `age` (seconds since the last record, or null), `input_tokens`, `output_tokens` and `errors`. It adds `end_reason` and `pinned` only when the session has them. Summary rows hold no text: no `title`, no `cwd`. Like `--scope`, the tier is fixed at server start, and no tool argument changes it. `--tier` needs `--json` or `--mcp`, and `--tier summary` cannot go with `--session`, because summary rows have no requests.
+The host sets `--tier` in the MCP server command or in the orchestrator that starts the agent, like `--scope` and `--as`. No tool argument can change it.
+`--tier summary|detail` sets how much each session row carries on `--json` and `--mcp`. `detail` is the full row and the default. `summary` keeps `id`, `source`, `health`, `age` (seconds since the last record, or null), `input_tokens`, `output_tokens` and `errors`. It adds `end_reason` and `pinned` only when the session has them. Summary has no free text in any section: no `title`, `reason`, `cause` or `next_action`. Flow cards keep `code`, `id`, `state`, `wire_stage` and `minutes_in_stage`. `alarms` keeps counts and the health colour. `rate_limits` keeps numbers only. `board` is the board name. `--tier` needs `--json` or `--mcp`, and `--tier summary` cannot go with `--session`, because summary rows have no requests.
 
 ## Watch events
 

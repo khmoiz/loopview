@@ -608,12 +608,19 @@ fn view(cli: &Cli) -> ExitCode {
         let sessions = sessions_on.then_some(app.metrics.sessions.as_slice());
         return match plain::json(&app, sessions, cli.session.as_deref()) {
             Ok(Some(mut value)) => {
-                if sessions_on && tier_of(cli) == tier::Tier::Summary {
+                if tier_of(cli) == tier::Tier::Summary {
                     // Summary rows replace the detail rows. Pins are read here, as --mcp reads them per call.
-                    let pins: std::collections::BTreeSet<String> =
-                        if cli.demo { Default::default() } else { loopview::pins::load(&loopview::pins::path()).ids };
-                    let rows = app.metrics.sessions.iter().map(|s| tier::summary(s, pins.contains(&s.id), now));
-                    value["sessions"] = serde_json::Value::Array(rows.collect());
+                    if sessions_on {
+                        let pins: std::collections::BTreeSet<String> = if cli.demo {
+                            Default::default()
+                        } else {
+                            loopview::pins::load(&loopview::pins::path()).ids
+                        };
+                        let rows = app.metrics.sessions.iter().map(|s| tier::summary(s, pins.contains(&s.id), now));
+                        value["sessions"] = serde_json::Value::Array(rows.collect());
+                    }
+                    tier::flow_summary(&mut value);
+                    value["rate_limits"] = tier::numbers_only(&value["rate_limits"]);
                 }
                 if sessions_on && left_out > 0 {
                     if let serde_json::Value::Object(map) = &mut value {

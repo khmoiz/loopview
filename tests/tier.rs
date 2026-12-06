@@ -68,6 +68,119 @@ fn json_summary_rows_have_exactly_the_summary_keys() {
 }
 
 #[test]
+fn summary_has_no_free_text_in_any_section() {
+    // Key paths allowed in `--json --tier summary` (maps collapse to `{}`). An unknown key fails the test.
+    const ALLOW: &[&str] = &[
+        "alarms",
+        "alarms.engine_errors",
+        "alarms.health",
+        "alarms.health.colour",
+        "alarms.refused_releases",
+        "alarms.watch_alerts",
+        "board",
+        "cards",
+        "cards[].code",
+        "cards[].id",
+        "cards[].minutes_in_stage",
+        "cards[].state",
+        "cards[].wire_stage",
+        "counts",
+        "counts.{}",
+        "data_age_s",
+        "generated_at",
+        "lanes",
+        "lanes.{}",
+        "rate_limits",
+        "rate_limits.{}",
+        "rate_limits.{}.plan_type",
+        "rate_limits.{}.primary",
+        "rate_limits.{}.primary.burn_percent_per_hour",
+        "rate_limits.{}.primary.exhausts_at",
+        "rate_limits.{}.primary.forecast_end_percent",
+        "rate_limits.{}.primary.observed_at",
+        "rate_limits.{}.primary.plan",
+        "rate_limits.{}.primary.resets_at",
+        "rate_limits.{}.primary.stale",
+        "rate_limits.{}.primary.used_percent",
+        "rate_limits.{}.primary.window_minutes",
+        "rate_limits.{}.rate_limit_reached_type",
+        "rate_limits.{}.secondary",
+        "rate_limits.{}.secondary.burn_percent_per_hour",
+        "rate_limits.{}.secondary.exhausts_at",
+        "rate_limits.{}.secondary.forecast_end_percent",
+        "rate_limits.{}.secondary.observed_at",
+        "rate_limits.{}.secondary.plan",
+        "rate_limits.{}.secondary.resets_at",
+        "rate_limits.{}.secondary.stale",
+        "rate_limits.{}.secondary.used_percent",
+        "rate_limits.{}.secondary.window_minutes",
+        "rate_limits.{}.time",
+        "schema_version",
+        "sessions",
+        "sessions[].age",
+        "sessions[].errors",
+        "sessions[].health",
+        "sessions[].id",
+        "sessions[].input_tokens",
+        "sessions[].output_tokens",
+        "sessions[].source",
+        "sessions[].end_reason",
+        "sessions[].pinned",
+    ];
+    // Leaves that may be strings: identifiers and enum values. Every other string leaf fails.
+    const STRING_OK: &[&str] = &[
+        "board",
+        "alarms.health.colour",
+        "cards[].code",
+        "cards[].id",
+        "cards[].state",
+        "cards[].wire_stage",
+        "lanes.{}[]",
+        "sessions[].id",
+        "sessions[].source",
+        "sessions[].health",
+        "sessions[].end_reason",
+    ];
+    let doc = json_doc(&["--json", "--demo", "--tier", "summary"]);
+    let mut paths = std::collections::BTreeSet::new();
+    let mut strings = std::collections::BTreeSet::new();
+    walk_paths(&doc, "", &mut paths, &mut strings);
+    let unknown: Vec<&String> = paths.iter().filter(|p| !ALLOW.contains(&p.as_str())).collect();
+    assert!(unknown.is_empty(), "summary key paths not in the allow list: {unknown:?}");
+    let bad: Vec<&String> = strings.iter().filter(|p| !STRING_OK.contains(&p.as_str())).collect();
+    assert!(bad.is_empty(), "summary has string values outside identifiers and enums: {bad:?}");
+}
+
+/// Key paths of a value (maps collapse to `{}`, arrays to `[]`) and the paths of its string leaves.
+fn walk_paths(
+    v: &Value,
+    rel: &str,
+    paths: &mut std::collections::BTreeSet<String>,
+    strings: &mut std::collections::BTreeSet<String>,
+) {
+    let maps = ["counts", "lanes", "rate_limits"];
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                let key = if maps.contains(&rel) { "{}".to_string() } else { k.clone() };
+                let child = if rel.is_empty() { key } else { format!("{rel}.{key}") };
+                paths.insert(child.clone());
+                walk_paths(x, &child, paths, strings);
+            }
+        }
+        Value::Array(a) => {
+            for x in a {
+                walk_paths(x, &format!("{rel}[]"), paths, strings);
+            }
+        }
+        Value::String(_) => {
+            strings.insert(rel.to_string());
+        }
+        _ => {}
+    }
+}
+
+#[test]
 fn json_detail_is_the_default_and_keeps_text_fields() {
     let default = run(&["--json", "--demo"]);
     let explicit = run(&["--json", "--demo", "--tier", "detail"]);
