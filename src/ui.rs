@@ -1167,10 +1167,11 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let nat = cards_natural(app, &visible);
     let (list, detail) = if cards_is_side_by_side(app, area.width) {
         let [l, d] = Layout::horizontal([Constraint::Length(cards_list_width(app, area.width)), Constraint::Min(0)])
-            .spacing(1)
+            .spacing(CARDS_GAP)
             .areas(area);
         (l, d)
     } else {
+        // Stacked: the Detail pane keeps all its lines at 80x24 (13 rows), so the list shows fewer rows and scrolls.
         let [l, d] = Layout::vertical([Constraint::Min(4), Constraint::Length(13)]).areas(area);
         (l, d)
     };
@@ -1328,6 +1329,9 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 /// The Detail pane's least width. Below it, the pane moves under the list (the list keeps the full width).
 const DETAIL_MIN: usize = 36;
 
+/// Columns between the Cards list (its Final action column ends it) and the Detail pane. Two, so the text does not touch the pane.
+const CARDS_GAP: u16 = 2;
+
 /// The Final action cell text of a card: its last step, and the last run line when one is set.
 fn card_final_text(app: &App, c: &crate::data::Card) -> String {
     match app.runs.get(&c.id) {
@@ -1374,7 +1378,7 @@ fn cards_is_side_by_side(app: &App, w: u16) -> bool {
     let visible = app.visible_cards();
     let n = cards_natural(app, &visible);
     let full = n.state + n.name + n.tries + n.pass + n.last + 4;
-    w as usize >= full + 1 + DETAIL_MIN
+    w as usize >= full + CARDS_GAP as usize + DETAIL_MIN
 }
 
 fn card_state_text(s: CardState) -> String {
@@ -4126,7 +4130,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "Tab / Shift-Tab    next or previous page",
         "1 to 9, 0          jump to a page",
         "S                  Sessions. Needs a source flag:",
-        "     --claude-code, --codex, --hermes, --demo",
+        "                   --claude-code, --codex, --hermes, --demo",
         "Health             looping · limit · alive",
         "                   stalled >10m · gone · - old",
         "Err                err failed · rep failed in the loop",
@@ -4353,6 +4357,25 @@ mod render_tests {
                 }
             }
         }
+    }
+
+    /// The Detail pane starts CARDS_GAP columns after the Cards list at 160 columns (its title row, one space before).
+    #[test]
+    fn cards_detail_pane_is_two_columns_past_the_list_at_160() {
+        let rows = screen(Page::Cards, 160, 40);
+        // The top border row holds the list's border, the gap, then the Detail pane's border and title.
+        let row = rows.iter().find(|r| r.contains("Selected card")).expect("detail title row");
+        let chars: Vec<char> = row.chars().collect();
+        let title = row.find("Selected card").map(|b| row[..b].chars().count()).expect("title");
+        // The title line starts one space before the title text. Before it: the gap, then the list border.
+        let mut i = title - 1;
+        let mut gap = 0;
+        while i > 0 && chars[i - 1] == ' ' {
+            gap += 1;
+            i -= 1;
+        }
+        // A literal 2, not CARDS_GAP: the test must fail when the constant drops to 1.
+        assert_eq!(gap, 2, "gap between list and detail: {row:?}");
     }
 
     /// The Cards list never gets narrower as the terminal grows, from 80 to 200 columns (N5 round 2).
