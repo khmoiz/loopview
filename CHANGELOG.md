@@ -5,6 +5,7 @@ One line per change. Issue and PR numbers are in brackets.
 ## Unreleased (v0.16.0)
 
 - Fixed: the title cleaner removes whole 8-bit C1 sequences, every Unicode format char, tag chars, variation selectors, and zalgo marks beyond 2 per base. Issue #360.
+- Fixed: the title cleaner keeps real emoji sequences (variation selector after an emoji or keycap, ZWJ between emoji, England, Scotland and Wales flags) and ZWNJ or ZWJ between letters of Arabic or Indic scripts. Runs of these are still removed. Issue #364.
 - Added: `[rules]` in the actions config sets `waiting_minutes`, `disk_low_gb` and `usage_thresholds`. `--check` reports each bad rule on its own line and exits 1. Issue #236.
 - Fixed: the Cards Final action column ends two columns before the Detail pane when the two sit side by side. Issue #349.
 - Fixed: the help overlay's source-flag line starts under the Sessions description column. Issue #349.
@@ -25,6 +26,8 @@ One line per change. Issue and PR numbers are in brackets.
 - Fixed: the help overlay clears one column past its right border, so no list text shows beside it at 120x30. Issue #354.
 - Changed: the AGENT-GUIDE says the `--watch` ready line goes to stderr and stdout holds only NDJSON. Issue #354.
 - Fixed: `[rules]` follow-ups from #357: a test sends custom `usage_thresholds` through `watch::run`, a duplicate key prints one line at `--watch` start, and a `[rules]` read error prints one line. Issue #358.
+- Fixed: the TUI measures Indic, Thai and Arabic titles by display width and cuts them only at grapheme-cluster boundaries. Issue #363.
+- Added: a key with no action (for example `x`, `z` or `/`) shows a short footer hint, `x: no action here; ? lists keys`, until the next key press. Issue #309.
 
 ## v0.15.1
 
