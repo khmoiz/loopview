@@ -15,8 +15,8 @@ fn session<'a>(all: &'a [Session], tail: &str) -> &'a Session {
 fn claude_newest_title_line_in_file_order_wins() {
     let i = claude::read_dir(Path::new(DIR).join("claude").as_path());
     let s = session(&i.sessions, "sess-title-0001");
-    // ai-title, then custom-title, then agent-name: the last one in the file is the title.
-    assert_eq!(s.title.as_deref(), Some("Invented newest name"));
+    // Two ai-title lines and one custom-title line: the last ai-title in the file is the title.
+    assert_eq!(s.title.as_deref(), Some("Invented newest title"));
 }
 
 #[test]
@@ -32,15 +32,23 @@ fn claude_title_only_file_is_not_a_session() {
 }
 
 #[test]
-fn codex_newest_thread_name_wins_and_blank_does_not_replace_it() {
-    let i = codex::read_dir(&Path::new(DIR).join("codex"));
+fn codex_newest_index_line_per_id_wins() {
+    let i = codex::read_dir(&Path::new(DIR).join("codex-home/sessions"));
     let s = session(&i.sessions, "t1tle001-0000-4000-8000-000000000001");
     assert_eq!(s.title.as_deref(), Some("Invented codex newest"));
 }
 
 #[test]
-fn codex_without_thread_name_is_null() {
-    let i = codex::read_dir(&Path::new(DIR).join("codex"));
+fn codex_missing_index_file_gives_null_titles() {
+    // tests/fixtures/codex has no session_index.jsonl beside its sessions folder.
+    let i = codex::read_dir(Path::new("tests/fixtures/codex"));
+    assert!(!i.sessions.is_empty());
+    assert!(i.sessions.iter().all(|s| s.title.is_none()));
+}
+
+#[test]
+fn codex_blank_or_absent_index_name_is_null() {
+    let i = codex::read_dir(&Path::new(DIR).join("codex-home/sessions"));
     assert_eq!(session(&i.sessions, "t1tle002-0000-4000-8000-000000000002").title, None);
 }
 

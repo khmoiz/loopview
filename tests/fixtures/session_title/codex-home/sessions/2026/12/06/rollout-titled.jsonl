@@ -1,6 +1,3 @@
 {"timestamp":"2026-12-06T10:00:00.000Z","type":"session_meta","payload":{"id":"t1tle001-0000-4000-8000-000000000001","timestamp":"2026-12-06T10:00:00.000Z","cwd":"/tmp/proj-t","originator":"codex_cli_rs","cli_version":"0.0.1","source":"cli","model_provider":"openai"}}
 {"timestamp":"2026-12-06T10:00:01.000Z","type":"turn_context","payload":{"turn_id":"t1","cwd":"/tmp/proj-t","model":"model-y"}}
-{"timestamp":"2026-12-06T10:00:02.000Z","type":"event_msg","payload":{"type":"thread_name_updated","thread_name":"Invented codex first"}}
 {"timestamp":"2026-12-06T10:00:03.000Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"cap1","arguments":"{}"}}
-{"thread_name":"Invented codex newest","timestamp":"2026-12-06T10:00:04.000Z","type":"event_msg","payload":{"type":"thread_name_updated"}}
-{"timestamp":"2026-12-06T10:00:05.000Z","type":"event_msg","payload":{"type":"thread_name_updated","thread_name":"   "}}

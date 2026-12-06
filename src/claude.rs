@@ -90,8 +90,8 @@ pub struct Session {
     /// Card id from the newest hook line (`LOOPVIEW_CARD`). Not checked here: cardlink uses it only
     /// when a loaded card has that id. None without hooks.
     pub card_hint: Option<String>,
-    /// The newest title the tool wrote: Claude `customTitle`, `agentName` or `aiTitle` (the last such line of
-    /// the file), Codex `thread_name`, Hermes `display_name`. None when the tool wrote none. Text: the title only.
+    /// The newest title the tool wrote: Claude `aiTitle` on an `ai-title` line (the last one in the file), Codex
+    /// `thread_name` from the index file, Hermes `display_name`. None when the tool wrote none. Text: the title only.
     pub title: Option<String>,
 }
 
@@ -769,11 +769,7 @@ pub(crate) struct Rec<'a> {
     api_error: Lax<bool>,
     #[serde(rename = "apiErrorStatus")]
     api_status: Lax<i64>,
-    /// Title lines (`custom-title`, `agent-name`, `ai-title`): the value under each one's key.
-    #[serde(rename = "customTitle", borrow)]
-    custom_title: Lax<Cow<'a, str>>,
-    #[serde(rename = "agentName", borrow)]
-    agent_name: Lax<Cow<'a, str>>,
+    /// `ai-title` lines: the title under `aiTitle`.
     #[serde(rename = "aiTitle", borrow)]
     ai_title: Lax<Cow<'a, str>>,
 }
@@ -871,14 +867,9 @@ fn read_record(
     acc: &mut BTreeMap<String, Acc>,
 ) {
     let kind = v.kind.str().unwrap_or("");
-    if matches!(kind, "custom-title" | "agent-name" | "ai-title") {
+    if kind == "ai-title" {
         // A title line is no turn and no request: it only sets the title (newest line wins, by file order).
-        let raw = match kind {
-            "custom-title" => v.custom_title.str(),
-            "agent-name" => v.agent_name.str(),
-            _ => v.ai_title.str(),
-        };
-        if let Some(t) = raw.and_then(title_text) {
+        if let Some(t) = v.ai_title.str().and_then(title_text) {
             let id = match child {
                 Some((own, _)) => own.clone(),
                 None => v.session_id.str().unwrap_or(stem).to_string(),
