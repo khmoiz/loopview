@@ -92,7 +92,14 @@ pub fn load(path: &Path, demo: bool) -> Rules {
     if demo {
         return Rules::default();
     }
-    let Ok(text) = std::fs::read_to_string(path) else { return Rules::default() };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Rules::default(),
+        Err(e) => {
+            eprintln!("loopview: {}: cannot read: {e}; using the default", path.display());
+            return Rules::default();
+        }
+    };
     let (rules, errs) = parse(&path.display().to_string(), &text);
     for e in errs {
         eprintln!("loopview: {e}; using the default");
@@ -160,6 +167,13 @@ mod tests {
         assert_eq!(parse("f", "[rules\n").1.len(), 1);
         let (r, errs) = parse("f", "rules = 3\n");
         assert_eq!((errs.len(), r), (1, Rules::default()));
+    }
+
+    #[test]
+    fn duplicate_key_gives_one_line() {
+        let (r, errs) = parse("cfg.toml", "[rules]\nwaiting_minutes = 2\nwaiting_minutes = 3\n");
+        assert_eq!((errs.len(), r), (1, Rules::default()));
+        assert!(errs[0].starts_with("cfg.toml: not valid TOML"), "{errs:?}");
     }
 
     #[test]

@@ -65,10 +65,21 @@ pub fn alerts_from(path: &Path) -> Alerts {
     match load(path) {
         Load::Loaded(c) => Alerts { commands: c.alerts, log: log_path() },
         Load::Invalid(msg) => {
-            eprintln!("loopview: {msg}");
+            // rules::load already prints a file that cannot be read or is not TOML. Print it here only once.
+            if !file_level_error(path) {
+                eprintln!("loopview: {msg}");
+            }
             Alerts::default()
         }
         Load::Off => Alerts::default(),
+    }
+}
+
+/// True when the file cannot be read or is not TOML. `rules::load` reports these, so `--watch` prints them once.
+fn file_level_error(path: &Path) -> bool {
+    match std::fs::read_to_string(path) {
+        Ok(text) => text.parse::<toml::Table>().is_err(),
+        Err(_) => true,
     }
 }
 
@@ -565,5 +576,24 @@ impl Drop for Job {
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod load_message_tests {
+    use super::*;
+
+    #[test]
+    fn file_level_errors_are_left_to_rules() {
+        let dir = std::env::temp_dir().join(format!("loopview-load-msg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dup = dir.join("dup.toml");
+        std::fs::write(&dup, "[rules]\nwaiting_minutes = 1\nwaiting_minutes = 2\n").unwrap();
+        assert!(file_level_error(&dup), "a duplicate key is not TOML");
+        assert!(file_level_error(&dir.join("missing.toml")), "a read error is file-level");
+        let bad_action = dir.join("bad.toml");
+        std::fs::write(&bad_action, "[actions]\nbad.name = { command = [\"x\"] }\n").unwrap();
+        assert!(!file_level_error(&bad_action), "an action error is printed by actions");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
