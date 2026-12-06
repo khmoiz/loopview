@@ -113,6 +113,11 @@ pub fn set_health(
     // shortcut: when no agent cwd can be read, any agent process marks every recent session; fix if lsof or /proc is often blocked.
     let by_name = live.is_empty();
     for s in sessions {
+        // Hermes health comes from its db (`hermes::set_health`), never from processes: the one place this branch lives.
+        if s.source == Source::Hermes {
+            crate::hermes::set_health(s, now);
+            continue;
+        }
         // A record time in the future (clock skew) counts as now.
         let age = s.last_record.map(|t| (now - t).max(0)).filter(|a| *a <= RECENT_SECS);
         let alive = agents.as_ref().map(|a| {

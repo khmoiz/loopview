@@ -95,6 +95,12 @@ pub struct Session {
     /// (`ai-title`), the last such line of any of the three in the file, Codex
     /// `thread_name` from the index file, Hermes `display_name`. None when the tool wrote none. Text: the title only.
     pub title: Option<String>,
+    /// Hermes `last_activity_at` (epoch seconds). None for other sources and for a db without the column. Internal.
+    pub last_activity: Option<i64>,
+    /// Hermes `ended_at` (epoch seconds). None while the session runs. Internal: `health` is the output.
+    pub ended_at: Option<i64>,
+    /// Hermes `end_reason` as a short code: closed, reaped, reset or other. None when the db gives none.
+    pub end_reason: Option<&'static str>,
 }
 
 /// Most characters a title keeps. A longer one ends in `…`.
@@ -1088,6 +1094,7 @@ pub fn demo_sessions(text: &str, now: i64) -> Vec<Session> {
                         ..Default::default()
                     })
                     .collect(),
+                ..Default::default()
             }
         })
         .collect()

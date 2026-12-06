@@ -70,7 +70,7 @@ loopview --claude-code --plain --session <id-prefix>   # one session's requests,
 
 No terminal at all (a script, a CI log, a pipe): `loopview --demo --plain` prints a text summary and exits. `loopview --demo --json` prints the flow data as one JSON object. With `--plain`, `--session <ID_PREFIX>` prints the request rows of each session whose id starts with that prefix.
 
-Agent sessions as JSON: add a session source to `--json`. The output gains `schema_version` (1) and a `sessions` array. Shape: `docs/schema/sessions.schema.json`.
+Agent sessions as JSON: add a session source to `--json`. The output gains `schema_version` (1) and a `sessions` array. Shape: `docs/schema/sessions.schema.json`. For a few recent sessions only, add `--since 1h --limit 20` (see [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md#session-output)): `loopview --hermes --json --since 1h --limit 20`.
 
 ```sh
 loopview --json --claude-code --codex --session 3f9a

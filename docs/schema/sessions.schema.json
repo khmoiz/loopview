@@ -16,6 +16,11 @@
         "$ref": "#/$defs/session"
       }
     },
+    "truncated": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Present only with --since or --limit when the filter left out sessions: the count left out. Absent when nothing was left out."
+    },
     "generated_at": {
       "type": "integer",
       "description": "Epoch seconds of the view. rate_limits are read at this time: a window age is generated_at minus observed_at (a negative age counts as 0)."
@@ -58,6 +63,7 @@
         "health",
         "limit_reason",
         "blocked_reason",
+        "end_reason",
         "permission_denials",
         "top_tools",
         "parent_id",
@@ -211,6 +217,20 @@
             null
           ],
           "description": "Set only while health is blocked: permission_denied (the PermissionDenied hook). null otherwise. Never the denial reason text or the tool input."
+        },
+        "end_reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "closed",
+            "reaped",
+            "reset",
+            "other",
+            null
+          ],
+          "description": "Hermes end_reason as a short code. closed: agent_close, cli_close or cron_complete. reaped: startup_orphan_reap or ws_orphan_reap, the process died and Hermes cleaned it up. reset: session_reset. other: any other value. null while the session has not ended, or the source gives none. Never the raw text."
         },
         "permission_denials": {
           "type": [

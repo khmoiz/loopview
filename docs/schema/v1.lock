@@ -74,6 +74,7 @@ json sessions[].card
 json sessions[].context_percent
 json sessions[].context_time
 json sessions[].cwd
+json sessions[].end_reason
 json sessions[].errors
 json sessions[].health
 json sessions[].id
@@ -114,6 +115,7 @@ mcp/get_session sessions[].card
 mcp/get_session sessions[].context_percent
 mcp/get_session sessions[].context_time
 mcp/get_session sessions[].cwd
+mcp/get_session sessions[].end_reason
 mcp/get_session sessions[].errors
 mcp/get_session sessions[].health
 mcp/get_session sessions[].id
@@ -192,6 +194,7 @@ mcp/list_sessions sessions[].card
 mcp/list_sessions sessions[].context_percent
 mcp/list_sessions sessions[].context_time
 mcp/list_sessions sessions[].cwd
+mcp/list_sessions sessions[].end_reason
 mcp/list_sessions sessions[].errors
 mcp/list_sessions sessions[].health
 mcp/list_sessions sessions[].id
@@ -228,6 +231,7 @@ mcp/recent_errors sessions[].card
 mcp/recent_errors sessions[].context_percent
 mcp/recent_errors sessions[].context_time
 mcp/recent_errors sessions[].cwd
+mcp/recent_errors sessions[].end_reason
 mcp/recent_errors sessions[].errors
 mcp/recent_errors sessions[].health
 mcp/recent_errors sessions[].id
@@ -374,6 +378,12 @@ schema/sessions sessions[].card
 schema/sessions sessions[].context_percent
 schema/sessions sessions[].context_time
 schema/sessions sessions[].cwd
+schema/sessions sessions[].end_reason
+schema/sessions sessions[].end_reason=closed
+schema/sessions sessions[].end_reason=null
+schema/sessions sessions[].end_reason=other
+schema/sessions sessions[].end_reason=reaped
+schema/sessions sessions[].end_reason=reset
 schema/sessions sessions[].errors
 schema/sessions sessions[].health
 schema/sessions sessions[].health=alive
@@ -418,6 +428,7 @@ schema/sessions sessions[].top_tools[].calls
 schema/sessions sessions[].top_tools[].name
 schema/sessions sessions[].turns
 schema/sessions sessions[].window_share
+schema/sessions truncated
 watch deadline_s
 watch event
 watch free_bytes
