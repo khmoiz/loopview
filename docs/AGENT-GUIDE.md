@@ -98,9 +98,9 @@ $ loopview --json --claude-code tests/fixtures/claude_code --session d0000001 | 
 
 Each line has `schema_version`, `time`, `event`, `session`, `source`, `from` and `to`. The event names are `session_started`, `health_changed`, `session_gone`, `looping`, `limit_stopped`, `rate_limit_reached`, `usage_threshold`, `disk_low`, `waiting_on_human` and `permission_denied`. `permission_denied` fires once per PermissionDenied hook line the session gains, whatever its health (its `reason` is `permission_denied`). A `blocked` health change is a `health_changed` line. `limit_stopped` fires once when health enters `limit_stopped`: `reason` (`usage_limit` or `rate_limit`), `provider` and `tool` are set. It fires again only after the session resumed and stopped again. `resets_at` is the hold-until time of a Codex `usage_limit` stop (null otherwise). Other events have `reason` null. The full shape is in [`docs/schema/events.schema.json`](schema/events.schema.json).
 
-`usage_threshold` fires when a rate-limit window's used percent crosses 80 or 95 upward. It fires once per threshold per window. It fires again only after the window resets: its reset time moves by more than 60 seconds. A drop below the threshold in the same window does not re-arm it. A stale window never fires. Two thresholds crossed in one step give two lines, lower first.
+`usage_threshold` fires when a rate-limit window's used percent crosses a threshold upward. Default thresholds: 80 and 95. `[rules] usage_thresholds` sets them (see [Rules](../README.md#rules-thresholds)). It fires once per threshold per window. It fires again only after the window resets: its reset time moves by more than 60 seconds. A drop below the threshold in the same window does not re-arm it. A stale window never fires. Two thresholds crossed in one step give two lines, lower first.
 
-`waiting_on_human` fires once when a session stays in health `waiting` (a permission prompt, from the hook sink) for longer than the deadline. The deadline is `LOOPVIEW_WAITING_MINUTES`, default 10. A value that is not a whole number above 0 is refused with one line, and the default is used. The wait starts at the hook event time, `waiting_since`. The event fires once per waiting spell. A session that leaves `waiting` before the deadline gives no event. A new spell can fire again. `deadline_s` is the deadline in seconds. Provider and tool are set for Claude and Codex, else null. The watch timer also wakes at the deadline. A wait already past the deadline when the watch starts fires at the first read. A hook time later than now counts as the first read that sees it.
+`waiting_on_human` fires once when a session stays in health `waiting` (a permission prompt, from the hook sink) for longer than the deadline. The deadline is `LOOPVIEW_WAITING_MINUTES` when set, else `[rules] waiting_minutes` (default 10). A value that is not a whole number above 0 is refused with one line, and the default is used. The wait starts at the hook event time, `waiting_since`. The event fires once per waiting spell. A session that leaves `waiting` before the deadline gives no event. A new spell can fire again. `deadline_s` is the deadline in seconds. Provider and tool are set for Claude and Codex, else null. The watch timer also wakes at the deadline. A wait already past the deadline when the watch starts fires at the first read. A hook time later than now counts as the first read that sees it.
 
 Fields of `usage_threshold`:
 
@@ -109,7 +109,7 @@ Fields of `usage_threshold`:
 - `provider`: `anthropic` or `openai`.
 - `tool`: `claude-code` or `codex`.
 - `window_kind`: `5h` or `weekly`. Null for another window length.
-- `threshold`: 80 or 95.
+- `threshold`: the percent that fired, from `[rules] usage_thresholds` (default 80 or 95).
 - `percent`: the used percent. It may be over 100.
 - `resets_at`: Unix seconds when the window resets. Null when the source sent no reset time. Use it to hold work until the reset.
 
@@ -117,7 +117,7 @@ Fields of `usage_threshold`:
 
 `disk_low` fires when free space on the disk falls below the threshold. The disk holds the first watched folder: the first `--claude-code` or `--codex` folder, or the folder of the `--hermes` db when no folder is given. loopview reads free space with `df -Pk`. It adds no dependency. Windows gives no reading, so `disk_low` never fires there.
 
-- Threshold: `LOOPVIEW_DISK_LOW_GB`, a whole number of GB (2^30 bytes). Unset, zero or not a number: 10 GB. The config file `~/.config/loopview/actions.toml` is for actions only, so it has no disk setting.
+- Threshold: `LOOPVIEW_DISK_LOW_GB`, a whole number of GB (2^30 bytes). Unset: `[rules] disk_low_gb` in `~/.config/loopview/actions.toml`, default 10 GB. Zero or not a number in the env var: 10 GB.
 - Triggers: no timer. The disk is read at most once each 60 seconds, and only when a watch read happens. A hook line (`WorktreeCreate`, `WorktreeRemove`, `SessionStart` and the others) is written to the sink folder, which the watch watches, so it wakes a read and reaches this check. `--hook` itself does not read the disk.
 - Once per downward crossing. After a fire, the event is armed again only when free space is at least 1 GB above the threshold. A dip inside that 1 GB band gives no second line.
 - A disk already below the threshold at start gives no event. It gives one only after free space rises to the threshold plus 1 GB and then drops below the threshold again.

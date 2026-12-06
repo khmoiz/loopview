@@ -152,7 +152,7 @@ pub fn disk_poll(
     disk_step(low, (disk.free)(), disk.threshold, disk.source, time)
 }
 
-/// Usage percents that fire `usage_threshold`, ascending. shortcut: fixed thresholds, no rules config yet; upgrade to config when #236 lands.
+/// Default usage percents that fire `usage_threshold`, ascending. `[rules] usage_thresholds` replaces them.
 pub const THRESHOLDS: [u32; 2] = [80, 95];
 
 /// What a watch remembers per window (`source/slot`): its reset time and the thresholds already reported in it.
@@ -192,12 +192,23 @@ pub fn diff_reached(old: &Reached, new: &Reached, sessions: &[Session], time: i6
 /// `RESET_JITTER_S`. A drop below the threshold in the same window does not re-arm it. A stale window fires nothing
 /// and keeps its state. Each poll compares the reset time with the previous poll's, so drift cannot add up.
 /// A window of a source with no session is skipped, so the first session of that source gets
-/// its event. Lower thresholds come first.
+/// its event. Lower thresholds come first. Uses the default `THRESHOLDS`.
 pub fn usage_crossings(
     old: &Usage,
     rates: &BTreeMap<String, RateLimits>,
     sessions: &[Session],
     now: i64,
+) -> (Vec<Value>, Usage) {
+    usage_crossings_with(old, rates, sessions, now, &THRESHOLDS)
+}
+
+/// `usage_crossings` for the given percents (from `[rules]`), ascending.
+pub fn usage_crossings_with(
+    old: &Usage,
+    rates: &BTreeMap<String, RateLimits>,
+    sessions: &[Session],
+    now: i64,
+    thresholds: &[u32],
 ) -> (Vec<Value>, Usage) {
     let (mut events, mut new) = (Vec::new(), old.clone());
     for (src, r) in rates {
@@ -215,7 +226,7 @@ pub fn usage_crossings(
                 fired = Vec::new();
             }
             reset = w.resets_at;
-            for t in THRESHOLDS {
+            for t in thresholds.iter().copied() {
                 if !fired.contains(&t) && w.used_percent >= f64::from(t) {
                     fired.push(t);
                     events.push(usage_event(now, s, &w, t));
@@ -419,6 +430,7 @@ pub fn run(
     now: impl Fn() -> i64,
     mut disk: Disk<impl FnMut() -> Option<u64>>,
     deadline_s: i64,
+    thresholds: &[u32],
     out: &mut impl Write,
 ) -> Result<(), String> {
     for (agent, d) in sources {
@@ -466,7 +478,7 @@ pub fn run(
     // Stderr, not the NDJSON stream: the baseline is armed, so a change from now on gets a line.
     eprintln!("loopview: ready: {} sessions in the baseline", sessions.len());
     let mut last_reached = reached(&rates, now());
-    let mut last_usage = usage_crossings(&Usage::new(), &rates, &sessions, now()).1;
+    let mut last_usage = usage_crossings_with(&Usage::new(), &rates, &sessions, now(), thresholds).1;
     let mut last_denials = denials(&sessions);
     // No baseline for waits: the start pass (see `start`) reports a wait already past the deadline.
     let mut last_waiting = Waiting::new();
@@ -508,7 +520,7 @@ pub fn run(
         }
         // A limit hit while its source has no session is not marked seen, so the first session that appears gets it.
         last_reached = remember(&last_reached, next_reached, &sessions);
-        let (usage_events, next_usage) = usage_crossings(&last_usage, &rates, &sessions, t);
+        let (usage_events, next_usage) = usage_crossings_with(&last_usage, &rates, &sessions, t, thresholds);
         events.extend(usage_events);
         last_usage = next_usage;
         let (waiting_events, next_waiting) = diff_waiting(&last_waiting, &sessions, t, deadline_s);
@@ -769,6 +781,18 @@ mod tests {
         // Still above 80 on the third snapshot: no second event.
         let (ev, _) = usage_crossings(&s, &snap(90.0, 9_000, now + 2), &sessions, now + 2);
         assert!(ev.is_empty());
+    }
+
+    #[test]
+    fn custom_usage_thresholds_reach_the_alert() {
+        // `[rules] usage_thresholds = [70]`: 72 percent fires at 70. The default 80 would not fire.
+        let (sessions, now) = ([claude("a", 1)], 5_000);
+        let (_, s) = usage_crossings_with(&Usage::new(), &snap(60.0, 9_000, now), &sessions, now, &[70]);
+        let (ev, _) = usage_crossings_with(&s, &snap(72.0, 9_000, now + 1), &sessions, now + 1, &[70]);
+        assert_eq!(ev.len(), 1);
+        assert_eq!((&ev[0]["threshold"], &ev[0]["percent"]), (&json!(70), &json!(72.0)));
+        let (ev, _) = usage_crossings(&s, &snap(72.0, 9_000, now + 1), &sessions, now + 1);
+        assert!(ev.is_empty(), "the default 80 must not fire at 72");
     }
 
     #[test]
@@ -1044,6 +1068,7 @@ mod tests {
                 move || clock.load(Ordering::SeqCst),
                 Disk { threshold: 0, source: Source::Claude, free: || None },
                 deadline_s,
+                &THRESHOLDS,
                 &mut { pipe },
             );
             let _ = tx.send(r);
@@ -1077,6 +1102,75 @@ mod tests {
             (json!("waiting_on_human"), json!(102), json!(100))
         );
         assert_eq!(out.lines().count(), 1);
+    }
+
+    #[test]
+    fn custom_usage_thresholds_through_run_fire_the_event() {
+        // Reads 1 and 2 (before and at start) show 60 percent. Read 3, after a file write, shows 72.
+        // `run` gets `[70]` from `[rules]`, so one usage_threshold line with threshold 70 is written.
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{mpsc, Arc, Mutex};
+        struct Pipe(Arc<Mutex<Vec<u8>>>);
+        impl Write for Pipe {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                if self.0.lock().unwrap().contains(&b'\n') {
+                    Err(std::io::ErrorKind::BrokenPipe.into())
+                } else {
+                    Ok(())
+                }
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("loopview-usage-rules-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let r = reads.clone();
+        let read = move || {
+            let n = r.fetch_add(1, Ordering::SeqCst) + 1;
+            let rates = if n >= 3 { snap(72.0, 9_000, 1_000) } else { snap(60.0, 9_000, 1_000) };
+            // A usage reading needs a session of its source to name, so one fresh Claude session is read too.
+            (vec![claude("a", 1_000)], rates)
+        };
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let (pipe, sink) = (Pipe(out.clone()), out.clone());
+        let (tx, rx) = mpsc::channel();
+        let watch_dir = dir.clone();
+        std::thread::spawn(move || {
+            let r = run(
+                &[("Claude Code", watch_dir)],
+                None,
+                None,
+                None,
+                &actions::Alerts::default(),
+                read,
+                || 1_000,
+                Disk { threshold: 0, source: Source::Claude, free: || None },
+                600,
+                &[70],
+                &mut { pipe },
+            );
+            let _ = tx.send(r);
+        });
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while reads.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // FSEvents can report the folder made just before the watch: let that settle, then write.
+        std::thread::sleep(Duration::from_millis(800));
+        std::fs::write(dir.join("a.jsonl"), "1\n").unwrap();
+        let r = rx.recv_timeout(Duration::from_secs(10)).expect("run() did not return within 10 s");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(r, Ok(()));
+        let text = String::from_utf8(sink.lock().unwrap().clone()).unwrap();
+        let ev: Value = serde_json::from_str(text.trim()).expect(&text);
+        assert_eq!(
+            (&ev["event"], &ev["threshold"], &ev["percent"]),
+            (&json!("usage_threshold"), &json!(70), &json!(72.0))
+        );
     }
 
     /// One read of a session waiting on a hook time `hook`, at clock `now`: the clamp, then the diff.
@@ -1164,6 +1258,7 @@ mod tests {
                 || 0,
                 Disk { threshold: 0, source: Source::Claude, free: || None },
                 600,
+                &THRESHOLDS,
                 &mut std::io::sink(),
             )
         });

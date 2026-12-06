@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.0)
 
+- Added: `[rules]` in the actions config sets `waiting_minutes`, `disk_low_gb` and `usage_thresholds`. `--check` reports each bad rule on its own line and exits 1. Issue #236.
 - Fixed: the Cards Final action column ends two columns before the Detail pane when the two sit side by side. Issue #349.
 - Fixed: the help overlay's source-flag line starts under the Sessions description column. Issue #349.
 - Changed: the Cards Worker and Review tests check the model and reviewer on their own rows. Issue #349.
@@ -13,6 +14,8 @@ One line per change. Issue and PR numbers are in brackets.
 - Added: the Sessions list has a Title column (from 100 columns) and the session detail names the session by its newest title. The title comes from Claude Code `customTitle`, `agentName` or `aiTitle` (the newest line wins), the Codex thread name in `session_index.jsonl`, or Hermes `display_name`. `no data` when none. Issue #234.
 - Fixed: session titles drop escape sequences and control or format characters, and cap at 200 characters. Issue #234.
 - Added: `--json` and `--mcp` sessions have `title` (string or null). Schema version stays 1. Issue #234.
+
+- Fixed: `[rules]` follow-ups from #357: a test sends custom `usage_thresholds` through `watch::run`, a duplicate key prints one line at `--watch` start, and a `[rules]` read error prints one line. Issue #358.
 
 ## v0.15.1
 
