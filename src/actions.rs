@@ -459,7 +459,7 @@ fn clean(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
 }
 
-fn append_log(path: &Path, line: &str) -> std::io::Result<()> {
+pub(crate) fn append_log(path: &Path, line: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

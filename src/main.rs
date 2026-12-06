@@ -93,6 +93,18 @@ struct Cli {
         conflicts_with_all = ["demo", "check", "mcp", "watch", "hook", "statusline", "file", "flow", "queue", "claude_code", "codex", "hermes", "session", "filter"]
     )]
     dry_clean: Option<Option<PathBuf>>,
+    /// Deletes the build folders that `--dry-clean` lists. Needs `--confirm <code>`. DIR is a repo.
+    #[arg(
+        long,
+        value_name = "DIR",
+        num_args = 0..=1,
+        requires = "confirm",
+        conflicts_with_all = ["dry_clean", "demo", "check", "mcp", "watch", "hook", "statusline", "file", "flow", "queue", "claude_code", "codex", "hermes", "session", "filter"]
+    )]
+    clean: Option<Option<PathBuf>>,
+    /// The confirm code that `--dry-clean` prints. For `--clean`.
+    #[arg(long, value_name = "CODE", requires = "clean")]
+    confirm: Option<String>,
     /// The clock of `--demo`, set once at start (not a flag).
     #[arg(skip)]
     demo_now: i64,
@@ -331,6 +343,10 @@ fn view(cli: &Cli) -> ExitCode {
     if let Some(dir) = &cli.dry_clean {
         let repo = dir.clone().unwrap_or_else(|| PathBuf::from("."));
         return worktree_disk::run(&repo, cli.json);
+    }
+    if let (Some(dir), Some(code)) = (&cli.clean, &cli.confirm) {
+        let repo = dir.clone().unwrap_or_else(|| PathBuf::from("."));
+        return worktree_disk::run_clean(&repo, code, cli.json);
     }
     if cli.mcp {
         return serve_mcp(cli);
