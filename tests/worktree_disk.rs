@@ -69,7 +69,12 @@ fn only_the_merged_clean_idle_worktree_is_listed_and_nothing_is_deleted() {
     let v = run_json(&repo);
     let _ = busy.kill();
     let _ = busy.wait();
-
+    // Windows has no process check, so it lists nothing and skips all four.
+    if cfg!(windows) {
+        assert_eq!(v["safe"].as_array().unwrap().len(), 0, "{v}");
+        assert_eq!(v["skipped"], 4, "{v}");
+        return;
+    }
     assert_eq!(v["schema_version"], 1);
     assert_eq!(v["dry_run"], true);
     assert_eq!(v["default_branch"], "main");
@@ -92,6 +97,11 @@ fn plain_output_names_the_safe_folder_and_the_count() {
     let out = Command::new(BIN).args(["--dry-clean"]).arg(root.join("repo")).arg("--plain").output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8(out.stdout).unwrap();
+    if cfg!(windows) {
+        assert!(text.starts_with("Dry clean: 0 safe build folder(s), 0 B"), "{text}");
+        assert!(text.contains("Skipped: 4"), "{text}");
+        return;
+    }
     assert!(text.starts_with("Dry clean: 2 safe build folder(s), 2.9 KB"), "{text}");
     assert!(text.contains("feat/merged  2.0 KB"), "{text}");
     assert!(!text.contains("feat/open") && !text.contains("feat/dirty"), "{text}");
