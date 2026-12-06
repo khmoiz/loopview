@@ -4,7 +4,12 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.0)
 
+<<<<<<< HEAD
 - Added: each session reads its newest monk snapshot from the repo's `refs/monk` (read only, no monk binary). The session detail shows `saved: <branch> <age> ago (<event>)`, or `saved: no data`. Issue #381 (part 1: module, field and detail line; JSON and the wiring in main.rs follow).
+=======
+- Added: `--tier summary|detail` on `--json` and `--mcp`. Summary rows keep id, source, health, age and token totals, with no text. The four MCP tools say `openWorldHint: false`. Issue #374 (part 2).
+
+>>>>>>> origin/main
 - Added: MCP `list_sessions` lists pinned sessions first and adds `pinned` (bool) to each row. A pin never brings an out-of-scope session into view. Issue #235 (part B).
 - Added: `p` pins or unpins the selected session on the Sessions page. Pinned sessions sort first and show ` *`. The pins live in `pins.toml` beside the actions log and hold ids only. Issue #235 (part A; MCP follows after #379).
 - Added: `--scope self|children|all` with `--as <ID>` on `--json` and `--mcp`. The MCP tools see only the in-scope sessions. Issue #374.

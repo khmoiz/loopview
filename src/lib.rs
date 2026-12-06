@@ -23,6 +23,7 @@ pub mod rules;
 pub mod scope;
 pub mod session_source;
 pub mod theme;
+pub mod tier;
 pub mod ui;
 pub mod usage_check;
 pub mod watch;
