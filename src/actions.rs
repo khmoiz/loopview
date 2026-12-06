@@ -181,6 +181,8 @@ pub fn parse(text: &str) -> Result<Config, String> {
             "alerts" => config.alerts = parse_alerts(value)?,
             // Read by `rules.rs`, which keeps a bad rule to its own line.
             "rules" => {}
+            // Read by `monk.rs` (`[monk] repos`), which keeps a bad value to its own line.
+            "monk" => {}
             _ => return Err(format!("actions.toml: unknown key `{key}`")),
         }
     }
