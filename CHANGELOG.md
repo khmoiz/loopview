@@ -2,6 +2,20 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
+## v0.15.1
+
+- Fixed: Cards gives the title column the free width at 120 columns too: the list is wider, so titles are not cut to one word. Issue #340.
+- Fixed: Cards list takes the width its columns need, and detail values wrap instead of being cut. Under about 130 columns, Cards shows its detail below the list. Issue #340.
+- Fixed: the Fails audit `+N more (widen)` mark sits where the hidden fact was, not at the bottom. Issue #340.
+- Fixed: a limit's label and percent stay one unit in the header, also when the label has a space. Issue #340.
+- Changed: the Cards jump tests (#341) use a card with a linked session, so the session view runs. Issue #340.
+- Fixed: the help overlay lists `q`, `?`, `g` and `d`, says `r` also reads the session sources, and cuts no row. Its rows line up. Issue #340.
+- Fixed: top pages no longer show `Bksp back`. The footer lists `Esc/Bksp back` only while Esc goes back. Issue #340.
+- Fixed: the Tokens chart labels use `k` and `M` like the rest of the page. Issue #340.
+- Fixed: the header says `1 session` for one session, the Tokens title says `CVs`, and the session detail title says `Esc/Bksp back`. Issue #340.
+- Fixed: Enter on a Cards row with no linked session shows `no session for this card`. Issue #340.
+- Fixed: the TUI notes and the plain queue error name `loopview --demo`, not a `demo/` file. Issue #340.
+
 ## v0.15.0
 
 - Changed: the Sessions page reads the session sources again on `r` and when a source file changes (no timer). It keeps the selected session. The header shows `checked HH:MM`, and it updates on every source check. Issue #295.

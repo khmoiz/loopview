@@ -102,7 +102,7 @@ fn missing_areas_show_the_fix_line() {
     let mut app = app_from(NO_AREAS);
     app.handle_key(key('8'));
     let (text, _) = screen(&app, &Theme::new(true, false), 100, 30);
-    assert!(text.contains("No data. Write runs/loop/metrics/latest.json (see demo/metrics.json)."), "{text}");
+    assert!(text.contains("No data. Write runs/loop/metrics/latest.json (or try loopview --demo)."), "{text}");
 }
 
 #[test]
@@ -318,8 +318,11 @@ fn cards_detail_names_the_worker_and_the_reviewers() {
     let mut app = app_from(GOOD);
     app.handle_key(key('3'));
     let text = screen_text(&app, 120, 40);
-    assert!(text.contains("Worker  worker-beta · worker · claude-haiku-5-5"), "{text}");
-    assert!(text.contains("Review  reviewer-one · reviewer · claude-sonnet-5-5"), "{text}");
+    assert!(text.contains("Worker  worker-beta · worker"), "{text}");
+    assert!(text.contains("claude-haiku-5-5"), "{text}");
+    assert!(text.contains("Review  reviewer-one · reviewer"), "{text}");
+    // The model wraps onto the next row at 120 columns: the value stays whole (no-cut-numbers).
+    assert!(text.contains("claude-sonnet-5-5"), "{text}");
 }
 
 #[test]
