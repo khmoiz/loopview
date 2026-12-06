@@ -90,7 +90,12 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         confirm(f, body, pending, t);
     }
     if app.show_help {
-        help(f, f.area(), t, &app.action_help());
+        let mut lines = app.action_help();
+        let hidden: Vec<&str> = Page::ALL.into_iter().filter(|p| !app.has_data(*p)).map(|p| p.title()).collect();
+        if !hidden.is_empty() {
+            lines.push(format!("hidden: no data ({})", hidden.join(", ")));
+        }
+        help(f, f.area(), t, &lines);
     }
 }
 

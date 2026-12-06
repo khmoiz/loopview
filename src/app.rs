@@ -303,9 +303,21 @@ impl App {
         opts[self.group_idx % opts.len()].clone()
     }
 
-    /// The tabs shown: Sessions only when transcripts were read.
+    /// The tabs shown. A page with no data in the loaded inputs is hidden (Sessions, CVs, Apps).
     pub fn pages(&self) -> Vec<Page> {
-        Page::ALL.into_iter().filter(|p| *p != Page::Sessions || !self.metrics.sessions.is_empty()).collect()
+        Page::ALL.into_iter().filter(|p| self.has_data(*p)).collect()
+    }
+
+    /// True when the loaded inputs hold data for the page. Core pages always show their own empty state.
+    pub fn has_data(&self, page: Page) -> bool {
+        let some =
+            |name: &str| self.metrics.area(name).and_then(serde_json::Value::as_object).is_some_and(|o| !o.is_empty());
+        match page {
+            Page::Sessions => !self.metrics.sessions.is_empty(),
+            Page::Resumes => some("resume"),
+            Page::Applications => ["fill", "apply", "account", "mail", "captcha"].iter().any(|n| some(n)),
+            _ => true,
+        }
     }
 
     /// Reads the metrics file. A failed read keeps the last good metrics and logs the error (not shown on the screen).
@@ -820,12 +832,12 @@ impl App {
                 let step = if key.code == KeyCode::Tab { 1 } else { pages.len() - 1 };
                 self.set_page(pages[(i + step) % pages.len()]);
             }
-            KeyCode::Char(c @ '1'..='9') => {
-                let i = c as usize - '1' as usize;
-                self.set_page(Page::ALL[i]);
+            // A hidden page's key takes the unknown-key hint, like S without sessions (no data = no tab to go to).
+            KeyCode::Char(c @ '1'..='9') if self.has_data(Page::ALL[c as usize - '1' as usize]) => {
+                self.set_page(Page::ALL[c as usize - '1' as usize]);
             }
-            KeyCode::Char('0') => self.set_page(Page::Queue),
-            KeyCode::Char('S') if !self.metrics.sessions.is_empty() => self.set_page(Page::Sessions),
+            KeyCode::Char('0') if self.has_data(Page::Queue) => self.set_page(Page::Queue),
+            KeyCode::Char('S') if self.has_data(Page::Sessions) => self.set_page(Page::Sessions),
             KeyCode::Char(c @ ('n' | 'N' | 'R' | 'X')) if matches!(self.page, Page::Flow | Page::Cards) => {
                 self.start_action(c);
             }
