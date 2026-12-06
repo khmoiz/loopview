@@ -4,6 +4,10 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.0)
 
+- Fixed: the Cards Final action column ends two columns before the Detail pane when the two sit side by side. Issue #349.
+- Fixed: the help overlay's source-flag line starts under the Sessions description column. Issue #349.
+- Changed: the Cards Worker and Review tests check the model and reviewer on their own rows. Issue #349.
+- Changed: a test keeps the `reloaded` footer status after key presses, until 3 s. Issue #349.
 - Added: `--watch` prints one `loopview: ready: N sessions in the baseline` line on stderr once armed. stdout stays NDJSON. Issue #311.
 - Added: `--watch --demo --json` prints the demo board's events once and exits 0. It reads no user data. Issue #311.
 - Added: each Claude Code, Codex and Hermes session reads its newest title field (`customTitle`/`agentName`/`aiTitle`, `thread_name`, `display_name`). Not shown yet. Issue #234.
