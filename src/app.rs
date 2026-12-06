@@ -16,6 +16,26 @@ pub const PAGES: usize = 11;
 /// Seconds the footer shows "reloaded HH:MM:SS" after a reload.
 pub const RELOAD_SHOWN_SECS: i64 = 3;
 
+/// Ends the footer hint for a key with no action. The hint reads `<key>: no action here; ? lists keys`.
+const UNKNOWN_KEY_TAIL: &str = "; ? lists keys";
+
+/// The name of a key in the footer hint. None for keys with no name (modifiers, media keys, F keys).
+fn key_label(code: KeyCode) -> Option<String> {
+    Some(match code {
+        KeyCode::Char(' ') => "space".to_string(),
+        KeyCode::Char(c) => c.to_string(),
+        KeyCode::Left => "left".to_string(),
+        KeyCode::Right => "right".to_string(),
+        KeyCode::Home => "home".to_string(),
+        KeyCode::End => "end".to_string(),
+        KeyCode::PageUp => "pgup".to_string(),
+        KeyCode::PageDown => "pgdn".to_string(),
+        KeyCode::Delete => "del".to_string(),
+        KeyCode::Insert => "ins".to_string(),
+        _ => return None,
+    })
+}
+
 /// Epoch seconds now.
 fn wall_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
@@ -776,6 +796,10 @@ impl App {
         if self.status.as_deref() == Some("no session for this card") {
             self.status = None;
         }
+        // The unknown-key hint lasts until the next key press, like the note above.
+        if self.status.as_deref().is_some_and(|s| s.ends_with(UNKNOWN_KEY_TAIL)) {
+            self.status = None;
+        }
         if self.pending.is_some() {
             self.press_pending(key);
             return;
@@ -860,7 +884,17 @@ impl App {
             },
             KeyCode::Backspace if !self.text.is_empty() => self.text.clear(),
             KeyCode::Backspace => self.go_back(),
-            _ => {}
+            _ => self.unknown_key(key),
+        }
+    }
+
+    /// Shows a short footer hint for a key that does nothing here. Ctrl and Alt chords and keys without a name get none.
+    fn unknown_key(&mut self, key: KeyEvent) {
+        if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+            return;
+        }
+        if let Some(label) = key_label(key.code) {
+            self.status = Some(format!("{label}: no action here{UNKNOWN_KEY_TAIL}"));
         }
     }
 
