@@ -14,6 +14,7 @@ pub mod hooks;
 mod lax;
 pub mod mcp;
 mod par;
+pub mod pins;
 pub mod plain;
 pub mod procs;
 pub mod ratelimit;

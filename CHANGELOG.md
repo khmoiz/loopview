@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.0)
 
+- Added: `p` pins or unpins the selected session on the Sessions page. Pinned sessions sort first and show ` *`. The pins live in `pins.toml` beside the actions log and hold ids only. Issue #235 (part A; MCP follows after #379).
 - Changed: the tab bar lists only pages with data. CVs and Apps hide when their metrics areas are empty. Tab and number keys skip hidden pages, and the `?` help says `hidden: no data`. Issue #310.
 
 - Added: `--since <DURATION>` and `--limit <N>` on `--json` and `--plain`. `--json` gets `truncated` when a filter removes sessions. Issue #373.
