@@ -23,7 +23,43 @@ use crate::theme::{
 const NO_METRICS: &str = "No data. Write runs/loop/metrics/latest.json (or try loopview --demo).";
 const NO_AREAS: &str = "No data. Write runs/loop/metrics/latest.json (or try loopview --demo).";
 
+/// Draws the whole frame, then cleans it once. The buffer pass is the backstop for every cell, see `clean_buffer`.
 pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
+    draw_widgets(f, app, t);
+    clean_buffer(f.buffer_mut());
+}
+
+/// The render boundary. Each cell symbol goes through the title cleaner (`claude::title_text`): C0 and C1 controls,
+/// ESC sequences, and bidi or stray format chars go. Joiners and tag chars stay where the cleaner keeps them, inside
+/// emoji, flag and Indic or Arabic sequences. A cell that cleans to nothing becomes a space, so the layout keeps its width.
+pub fn clean_buffer(buf: &mut ratatui::buffer::Buffer) {
+    let w = buf.area.width as usize;
+    let syms: Vec<String> = buf.content.iter().map(|c| c.symbol().to_string()).collect();
+    for (i, cell) in buf.content.iter_mut().enumerate() {
+        let sym = &syms[i];
+        if !sym.chars().any(|c| c.is_control() || crate::plain::is_format(c)) {
+            continue;
+        }
+        // A joiner ends its cell (`ی` + ZWNJ), so the cleaner needs the next cell's first char to keep it.
+        let next = if w > 0 && (i + 1) % w != 0 { syms[i + 1].chars().next() } else { None };
+        let cleaned = match next {
+            Some(n) => {
+                let full = format!("{sym}{n}");
+                let mut c = crate::claude::title_text(&full).unwrap_or_default();
+                if c.ends_with(n) {
+                    c.pop();
+                }
+                c
+            }
+            None => crate::claude::title_text(sym).unwrap_or_default(),
+        };
+        if cleaned != *sym {
+            cell.set_symbol(if cleaned.is_empty() { " " } else { &cleaned });
+        }
+    }
+}
+
+fn draw_widgets(f: &mut Frame, app: &App, t: &Theme) {
     let warn_h = u16::from(matches!(app.actions, Load::Invalid(_)));
     let [head, tabs, body, warn, foot] = Layout::vertical([
         Constraint::Length(1),
@@ -1299,7 +1335,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 cells.push(Cell::from(c.tries.to_string()));
             }
             if show_pass {
-                cells.push(Cell::from(clip(&c.first_pass_text(), pass_nat)));
+                cells.push(Cell::from(clip(&sess_text(&c.first_pass_text()), pass_nat)));
             }
             if show_final {
                 cells.push(Cell::from(clip(&card_final_text(app, c), final_w)));
@@ -1341,17 +1377,19 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         Some(c) => {
             // Values are not clipped: the paragraph wraps them at whole words (no cut number).
             let label_w = usize::MAX;
-            let worker =
-                c.executor.as_deref().map_or("no data".to_string(), |n| profile_label(&app.metrics, n, label_w));
+            let worker = c
+                .executor
+                .as_deref()
+                .map_or("no data".to_string(), |n| sess_text(&profile_label(&app.metrics, n, label_w)));
             let mut names = c.reviewers.clone();
             names.sort();
             names.dedup();
             let review = if names.is_empty() {
                 "no data".to_string()
             } else {
-                names.iter().map(|n| profile_label(&app.metrics, n, label_w)).collect::<Vec<_>>().join("; ")
+                names.iter().map(|n| sess_text(&profile_label(&app.metrics, n, label_w))).collect::<Vec<_>>().join("; ")
             };
-            let trail = c.trail().join(" → ");
+            let trail = c.trail().iter().map(|t| sess_text(t)).collect::<Vec<_>>().join(" → ");
             // The live session on this card: the newest one whose folder or branch names the card id.
             let linked = app
                 .metrics
@@ -1622,7 +1660,7 @@ fn outcome_rows(cards: &[data::Card]) -> Vec<Vec<String>> {
             let escalated = cs.iter().filter(|c| c.escalations > 0).count();
             let no_ack = cs.iter().filter(|c| c.done_without_ack.unwrap_or(c.done && !c.acked)).count();
             vec![
-                name,
+                sess_text(&name),
                 n.to_string(),
                 done.to_string(),
                 first.to_string(),
@@ -1854,8 +1892,10 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 cells.push(Cell::from(finding.clone()));
             }
             if show_worker {
-                let worker =
-                    c.executor.as_deref().map_or("no data".to_string(), |n| worker_cell(&app.metrics, n, worker_w));
+                let worker = c
+                    .executor
+                    .as_deref()
+                    .map_or("no data".to_string(), |n| sess_text(&worker_cell(&app.metrics, n, worker_w)));
                 cells.push(Cell::from(worker));
             }
             Row::new(cells)
@@ -3937,7 +3977,8 @@ fn health_spans(flow: &Flow, app: &App, t: &Theme) -> Vec<Span<'static>> {
         "green" => vec![Span::styled("✓ Health green", t.dim())],
         "amber" | "red" => {
             let (mark, style) = if state == "amber" { ("▲", paint(t, AMBER_C)) } else { ("✕", paint(t, STUCK_C)) };
-            let why = if cause.is_empty() { state.clone() } else { format!("{state}: {cause}") };
+            let why =
+                if cause.is_empty() { state.clone() } else { format!("{}: {}", sess_text(&state), sess_text(&cause)) };
             vec![Span::styled(format!("{mark} Health {why} · press 2"), style)]
         }
         _ => vec![Span::styled("? Health no data · press 2", t.dim())],
@@ -3974,10 +4015,10 @@ fn engine_spans(flow: &Flow, narrow: bool, offset: i64, t: &Theme) -> Vec<Span<'
     let errors = if e.errors == 0 { "no errors".to_string() } else { format!("{} errors", e.errors) };
     let mut rest = format!(" · {errors}");
     if let Some((code, _)) = e.refused.first() {
-        rest += &format!(" · {code} release refused");
+        rest += &format!(" · {} release refused", sess_text(code));
     }
     if let Some(r) = &e.last_release {
-        rest += &format!(" · last release {r}");
+        rest += &format!(" · last release {}", sess_text(r));
     }
     if flow.held > 0 {
         let noun = if flow.held == 1 { "card" } else { "cards" };
@@ -4142,7 +4183,7 @@ fn queue(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .roles
         .iter()
         .map(|(role, depth, oldest, running)| {
-            vec![crate::check::visible(role), depth.to_string(), crate::plain::age(*oldest), running.to_string()]
+            vec![sess_text(role), depth.to_string(), crate::plain::age(*oldest), running.to_string()]
         })
         .collect();
     let kinds = [Kind::Text, Kind::Number, Kind::Number, Kind::Number];
@@ -4263,7 +4304,7 @@ fn models(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .models
         .iter()
         .map(|m| {
-            let flags = if m.flags.is_empty() { "none".to_string() } else { m.flags.join(", ") };
+            let flags = if m.flags.is_empty() { "none".to_string() } else { sess_text(&m.flags.join(", ")) };
             let mut cells = vec![sess_text(&m.name), num_opt(m.runs), count(m.fresh_in)];
             if wide {
                 cells.push(count(m.cache_write));
@@ -4826,7 +4867,7 @@ mod render_tests {
     /// No TUI page, the session detail or `--plain` shows any of them, or a piece of the sequence after its ESC.
     #[test]
     fn every_session_text_field_is_clean_on_every_page_and_plain() {
-        const H: &str = "\x1b]52;c;SGk=\x07 \x1b]8;;http://e.x\x1b\\ \u{9b}31m \u{202e}x\nend";
+        const H: &str = "\x1b]52;c;SGk=\x07 \x1b]8;;http://e.x\x1b\\ \u{9b}31m \u{202e}x\u{200b}\u{e0041}\u{9d}\nend";
         let hostile = || {
             let mut app = demo_with_limits(false);
             let sources = [crate::claude::Source::Hermes, crate::claude::Source::Claude, crate::claude::Source::Codex];
@@ -4876,12 +4917,34 @@ mod render_tests {
             for m in app.metrics.models.iter_mut() {
                 m.name = H.into();
             }
+            for c in app.metrics.cards.iter_mut() {
+                c.executor = Some(H.into());
+                c.reviewers = vec![H.into()];
+                c.first_pass = Some(H.into());
+            }
+            for m in app.metrics.models.iter_mut() {
+                m.flags = vec![H.into()];
+            }
+            if let Some(q) = app.queue.as_mut() {
+                for r in q.roles.iter_mut() {
+                    r.0 = H.into();
+                }
+            }
+            if let Some(f) = app.flow.as_mut() {
+                f.health = Some((H.into(), H.into()));
+                f.engine.refused = vec![(H.into(), H.into())];
+                f.engine.last_release = Some(H.into());
+            }
             app
         };
         // Sequence pieces that would show if only the ESC were dropped, plus the bytes themselves.
         let leaks = |row: &str| {
-            row.chars().any(|c| c.is_control() || c == '\u{9b}' || c == '\u{202e}')
-                || ["52;c;", "]8;;", "31m", "http://e.x"].iter().any(|f| row.contains(f))
+            row.chars().any(|c| {
+                c.is_control()
+                    || ('\u{200b}'..='\u{200f}').contains(&c)
+                    || ('\u{202a}'..='\u{202e}').contains(&c)
+                    || ('\u{e0000}'..='\u{e007f}').contains(&c)
+            }) || ["52;c;", "]8;;", "31m", "http://e.x"].iter().any(|f| row.contains(f))
         };
         let check = |rows: &[String], label: &str| {
             for row in rows {
@@ -4908,6 +4971,40 @@ mod render_tests {
         );
         assert!(!plain.bytes().any(|b| b < 0x20 && b != b'\n'), "control byte in --plain: {plain:?}");
         assert!(!plain.contains('\u{9b}') && !plain.contains('\u{202e}'), "raw C1 or RLO in --plain");
+    }
+
+    /// Real text (Devanagari with virama and ZWJ, Persian with ZWNJ, a ZWJ family emoji, a Scotland tag flag) prints
+    /// unchanged in the TUI and in `--plain`. The render boundary and the `--plain` writer keep the joiners and tags.
+    #[test]
+    fn real_text_prints_unchanged_in_tui_and_plain() {
+        let real = [
+            "क्\u{200d}ष",
+            "می\u{200c}خواهم",
+            "👨\u{200d}👩\u{200d}👧",
+            "🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+        ];
+        let mut app = demo_with_limits(false);
+        for (s, m) in app.metrics.sessions.iter_mut().zip(real.iter()) {
+            s.model = Some(m.to_string());
+        }
+        let list = app.metrics.sessions.clone();
+        let plain = crate::plain::sessions(&list);
+        for m in real.iter() {
+            assert!(plain.contains(m), "real text changed in --plain: {m:?}\n{plain}");
+        }
+        let (rows, _) = rows_of(app, Page::Sessions, 200, 40, false);
+        let all = rows.join("\n");
+        for m in real.iter() {
+            assert!(
+                all.contains(m),
+                "real text changed on screen: {m:?}\n{}",
+                rows.iter()
+                    .filter(|r| r.contains("7f3a") || r.contains("b6f3"))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+        }
     }
 
     /// The Title column shows at 100 and 120 columns too, with the demo titles and `no data`.

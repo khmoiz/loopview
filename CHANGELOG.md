@@ -4,7 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.0)
 
-- Fixed: every text field the TUI and `--plain` show, from sessions, cards, Flow, queue and metrics, is cleaned at one point. Escape sequences, C0 and C1 controls, and bidi or format chars no longer reach the terminal. `--plain` escapes bidi and format chars too. `--json` and `--mcp` keep raw values. Issue #378.
+- Fixed: every text cell the TUI shows, and every `--plain` field, drops C0, C1, escape sequences and bidi or stray format chars. The TUI cleans the frame once at the render boundary. `--plain` keeps real joiners and flag tags, as on main. `--json` and `--mcp` keep raw values. Issue #378.
 - Added: `--scope self` hides the MCP `health` tool, and `tools/list` shows only the tools the scope can use. A hidden call gets the unknown-tool reply. AGENT-GUIDE has the role table. Issue #374 (part 3).
 - Added: `--monk <REPO>` (repeatable) and `[monk] repos` in `actions.toml` name repos whose `refs/monk` holds snapshots. A session outside its worktree gets `last_snapshot` from them. Worktrees of one repo count once. A path that is not a repo gives one stderr line. Issue #384.
 - Added: each session reads its newest monk snapshot from the repo's `refs/monk` (read only, no monk binary). The session detail shows `saved: <branch> <age> ago (<event>)`, or `saved: no data`. `--json` and `--mcp` detail rows carry `last_snapshot` when a snapshot names the session. Summary rows never do. Issue #381.

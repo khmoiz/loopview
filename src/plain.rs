@@ -4,16 +4,23 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::app::App;
-/// Escapes for `--plain`: C0 and C1 controls, and every bidi or format char, as `\u{..}`. No raw byte or bidi char
-/// reaches the terminal. `check::visible` keeps its own, narrower rule for `--check`.
+/// `--plain` text for one untrusted field. C0 and C1 controls become `\u{..}`. A bidi or format char becomes `\u{..}`
+/// unless the title cleaner keeps it (a joiner in Indic, Persian or emoji text, a flag tag run). So real text prints as on main.
 fn visible(s: &str) -> String {
+    let kept = crate::claude::title_text(s).unwrap_or_default();
     s.chars()
-        .map(|c| if c.is_control() || is_format(c) { format!("\\u{{{:x}}}", c as u32) } else { c.to_string() })
+        .map(|c| {
+            if c.is_control() || (is_format(c) && !kept.contains(c)) {
+                format!("\\u{{{:x}}}", c as u32)
+            } else {
+                c.to_string()
+            }
+        })
         .collect()
 }
 
 /// Bidi controls, zero-width and invisible format chars, BOM and tag chars (Unicode Cf that can hide or reorder text).
-fn is_format(c: char) -> bool {
+pub fn is_format(c: char) -> bool {
     matches!(c as u32, 0x061C | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF | 0xE0000..=0xE007F)
 }
 use crate::claude::{Request, Session};
