@@ -31,6 +31,22 @@ fn no_data_names_demo_and_no_source_lines() {
     let _ = std::fs::remove_dir_all(&cwd);
 }
 
+/// True when a word in `text` is a repo-relative `demo/` or `docs/` path (a URL is not one).
+fn has_repo_path(text: &str) -> bool {
+    text.split(|c: char| c.is_whitespace() || "()<>\"'".contains(c))
+        .any(|w| w.starts_with("demo/") || w.starts_with("docs/"))
+}
+
+#[test]
+fn first_run_message_names_no_repo_path() {
+    let home = temp("no-repo-path");
+    let cwd = temp("no-repo-path-cwd");
+    let (_, err) = run(&cwd, &home);
+    assert!(!has_repo_path(&err), "repo-relative path in first-run output: {err}");
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
 #[test]
 fn empty_hermes_folder_gives_no_hermes_line() {
     let home = temp("hermes-empty");
