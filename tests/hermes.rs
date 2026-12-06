@@ -161,3 +161,102 @@ fn reasoning_tokens_are_inside_output_and_not_added() {
     let r = session(&i.sessions, "s-r");
     assert_eq!((r.output_tokens, r.tokens_out), (Some(100), 100), "reasoning 40 must not be added to output 100");
 }
+
+/// Epoch seconds now. Health tests build rows relative to it, because the binary judges health by the real clock.
+fn epoch_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock").as_secs() as i64
+}
+
+/// Invented sessions for health, relative to `now`. `h-run` runs (alive), `h-stall` runs with no activity for 700 s
+/// (stalled), `h-end` ended 30 s ago with the orphan-reap reason (gone, reaped), `h-old` idled for 9000 s (`-`).
+/// The paths are invented.
+fn health_rows(now: i64) -> String {
+    format!(
+        "INSERT INTO sessions (id, source, started_at, ended_at, last_activity_at, end_reason, model, billing_provider, message_count, tool_call_count, cwd, git_branch, git_repo_root)
+VALUES ('h-run', 'cli', {a}, NULL, {b}, NULL, 'claude-test-1', 'acme', 3, 0, '/invented/work/repo-x', 'feature-x', '/invented/work/repo-x'),
+       ('h-stall', 'cli', {c}, NULL, {d}, NULL, 'claude-test-1', 'acme', 9, 0, NULL, NULL, NULL),
+       ('h-end', 'cli', {e}, {f}, {f}, 'startup_orphan_reap', 'claude-test-1', 'acme', 2, 0, NULL, NULL, NULL),
+       ('h-old', 'cli', {g}, NULL, {g}, NULL, 'claude-test-1', 'acme', 2, 0, NULL, NULL, NULL);
+INSERT INTO session_model_usage (session_id, model, billing_provider, input_tokens, output_tokens)
+VALUES ('h-run', 'claude-test-1', 'acme', 1, 1), ('h-stall', 'claude-test-1', 'acme', 1, 1),
+       ('h-end', 'claude-test-1', 'acme', 1, 1), ('h-old', 'claude-test-1', 'acme', 1, 1);",
+        a = now - 100,
+        b = now - 60,
+        c = now - 2000,
+        d = now - 700,
+        e = now - 500,
+        f = now - 30,
+        g = now - 9000,
+    )
+}
+
+#[test]
+fn running_ended_and_stalled_subagents_get_alive_gone_and_stalled() {
+    let now = epoch_now();
+    let db = build_db("health", &health_rows(now));
+    let mut all = hermes::read_db(&db).expect("db reads").sessions;
+    loopview::procs::set_health(&mut all, Some(&[]), &Default::default(), None, now);
+    assert_eq!(session(&all, "h-run").health, Some("alive"));
+    assert_eq!(session(&all, "h-stall").health, Some("stalled"));
+    assert_eq!(session(&all, "h-end").health, Some("gone"));
+    assert_eq!(session(&all, "h-old").health, None, "idle past the recent window shows `-`");
+}
+
+#[test]
+fn an_ended_session_reports_reaped_in_the_json() {
+    let db = build_db("reaped", &health_rows(epoch_now()));
+    let out = Command::new(BIN).args(["--hermes"]).arg(&db).arg("--json").output().expect("loopview runs");
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    let rows = v["sessions"].as_array().expect("sessions");
+    let by_id = |id: &str| rows.iter().find(|r| r["id"] == id).expect("row").clone();
+    assert_eq!(by_id("h-end")["end_reason"], "reaped", "startup_orphan_reap is the reaped code");
+    assert_eq!(by_id("h-end")["health"], "gone");
+    assert_eq!(by_id("h-run")["end_reason"], serde_json::Value::Null, "a running session has no end reason");
+}
+
+#[test]
+fn cwd_branch_and_repo_come_from_the_db_and_turns_from_message_count() {
+    let db = build_db("paths", &health_rows(epoch_now()));
+    let all = hermes::read_db(&db).expect("db reads").sessions;
+    let run = session(&all, "h-run");
+    assert_eq!(run.cwd.as_deref(), Some("/invented/work/repo-x"));
+    assert_eq!(run.branch.as_deref(), Some("feature-x"));
+    assert_eq!(run.repo.as_deref(), Some("repo-x"));
+    assert_eq!(run.turns, 3, "turns is message_count");
+    assert_eq!(session(&all, "h-stall").cwd, None, "a NULL cwd stays empty");
+}
+
+#[test]
+fn old_schema_without_the_new_columns_loads_and_shows_no_data() {
+    // Only the columns every Hermes db had: no display_name, message_count, cwd, git_*, last_activity_at, end_reason.
+    const OLD: &str = "CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL, parent_session_id TEXT,
+        started_at REAL NOT NULL, ended_at REAL, model TEXT, billing_provider TEXT, tool_call_count INTEGER DEFAULT 0);
+        CREATE TABLE session_model_usage (session_id TEXT NOT NULL, model TEXT NOT NULL, billing_provider TEXT NOT NULL DEFAULT '',
+        input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0);";
+    let now = epoch_now();
+    let dir = std::env::temp_dir().join(format!("loopview-hermes-oldschema-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("state.db");
+    let rows = format!(
+        "INSERT INTO sessions (id, source, started_at, ended_at, model, billing_provider, tool_call_count)
+        VALUES ('o-run', 'cli', {}, NULL, 'claude-test-1', 'acme', 1);
+        INSERT INTO session_model_usage (session_id, model, billing_provider, input_tokens) VALUES ('o-run', 'claude-test-1', 'acme', 5);",
+        now - 100
+    );
+    let mut child = Command::new("sqlite3").arg(&db).stdin(Stdio::piped()).spawn().expect("sqlite3 on PATH");
+    child.stdin.take().unwrap().write_all(format!("{OLD}\n{rows}").as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+    let mut all = hermes::read_db(&db).expect("old db still loads").sessions;
+    loopview::procs::set_health(&mut all, Some(&[]), &Default::default(), None, now);
+    let s = session(&all, "o-run");
+    assert_eq!(s.health, Some("no data"));
+    assert_eq!(
+        (s.title.as_deref(), s.cwd.as_deref(), s.branch.as_deref(), s.repo.as_deref()),
+        (None, None, None, None)
+    );
+    assert_eq!(s.turns, 0);
+    assert_eq!(s.tokens_in, 5);
+}
