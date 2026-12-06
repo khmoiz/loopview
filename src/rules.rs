@@ -87,6 +87,15 @@ fn percents(v: &Value) -> Result<Vec<u32>, &'static str> {
     Ok(out)
 }
 
+/// The one stderr line for a `[rules]` file that exists but cannot be read. The reason is the error kind.
+pub fn read_error_line(path: &Path, kind: std::io::ErrorKind) -> String {
+    let why = match kind {
+        std::io::ErrorKind::PermissionDenied => "permission denied".to_string(),
+        other => format!("{other:?}"),
+    };
+    format!("loopview: {}: cannot read: {why}; using the default", path.display())
+}
+
 /// The rules for `--watch`. `demo` never reads the file, so a demo shows the defaults. Bad keys go to stderr.
 pub fn load(path: &Path, demo: bool) -> Rules {
     if demo {
@@ -96,7 +105,7 @@ pub fn load(path: &Path, demo: bool) -> Rules {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Rules::default(),
         Err(e) => {
-            eprintln!("loopview: {}: cannot read: {e}; using the default", path.display());
+            eprintln!("{}", read_error_line(path, e.kind()));
             return Rules::default();
         }
     };
@@ -174,6 +183,19 @@ mod tests {
         let (r, errs) = parse("cfg.toml", "[rules]\nwaiting_minutes = 2\nwaiting_minutes = 3\n");
         assert_eq!((errs.len(), r), (1, Rules::default()));
         assert!(errs[0].starts_with("cfg.toml: not valid TOML"), "{errs:?}");
+    }
+
+    #[test]
+    fn read_error_line_names_the_reason() {
+        let p = Path::new("/cfg/actions.toml");
+        assert_eq!(
+            read_error_line(p, std::io::ErrorKind::PermissionDenied),
+            "loopview: /cfg/actions.toml: cannot read: permission denied; using the default"
+        );
+        assert_eq!(
+            read_error_line(p, std::io::ErrorKind::IsADirectory),
+            "loopview: /cfg/actions.toml: cannot read: IsADirectory; using the default"
+        );
     }
 
     #[test]
