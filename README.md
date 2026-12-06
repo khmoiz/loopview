@@ -409,6 +409,10 @@ usage_thresholds = [80, 95]
 - Unknown keys are rejected the same way.
 - The internal accuracy and back-test numbers are not rules.
 
+## Monk repos (snapshots)
+
+`last_snapshot` finds a session's monk snapshot in its own repo. A session whose folder is not its worktree (Hermes subagents) needs the repo named: `loopview --hermes --json --monk ~/code/app`, or `[monk] repos = ["~/code/app"]` in `actions.toml`. See [AGENT-GUIDE](docs/AGENT-GUIDE.md#session-output). A path that is not a repo gives one stderr line.
+
 ## Check the files
 
 `loopview --check` checks the three exporter files and an existing actions config. It prints findings, schema references and a summary:

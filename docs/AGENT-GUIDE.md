@@ -171,7 +171,10 @@ The key appears only when a snapshot carries the session id.
 `monk hook` or `monk snap --session <id>` writes that id.
 Without a snapshot for the session, the key is absent.
 It is detail tier only: `--tier summary` never carries it.
-Reading other repos for snapshots is issue #384, so only the session's own repo is read today.
+loopview reads `refs/monk` in the session's own repo and in each repo named by `--monk <REPO>` (repeatable) or by `[monk] repos = [...]` in `~/.config/loopview/actions.toml` (`~` expands. `LOOPVIEW_ACTIONS_CONFIG` picks another file.). One repo covers all its worktrees, so a worktree path counts once. The newest snapshot that names the session wins across all of them.
+Use this when a session's folder is not its worktree, as with Hermes subagents. Snapshots carry a session id only when `monk hook` makes them, or when `monk snap --session <id>` runs (monk `docs/hooks.md`).
+A `--monk` path that is not a git repo gives one `loopview:` line on stderr and is skipped. It is not a failure. A demo reads no named repo.
+`--monk` applies to `--json`, `--plain` and the TUI. `--mcp` does not read the named repos yet.
 
 ## Watch events
 

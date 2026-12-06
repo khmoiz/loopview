@@ -1,8 +1,8 @@
 //! The last monk snapshot of each session, read from the repo's `refs/monk/*`. Read only: `git for-each-ref` and the
 //! commit trailers (`Monk-Session`, `Monk-Event`). The monk binary is never run, so this works without monk.
 //! Snapshots are commits under `refs/monk/<task>/<n>`. `<task>` is the branch, %-encoded (`feat%2Fx` is `feat/x`).
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::claude::{title_text, Session};
@@ -53,7 +53,7 @@ pub struct Snapshot {
 }
 
 /// One parsed ref. The session ids and the event come from the trailers, before cleaning.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Found {
     ref_name: String,
     time: i64,
@@ -77,14 +77,103 @@ fn monk_trailers(block: &str) -> (Vec<String>, String) {
     (sessions, event)
 }
 
-/// Sets `last_snapshot` on each session that has a cwd and a snapshot for its id. Sessions without one keep None.
-/// Each cwd is read once per call.
-pub fn fill(sessions: &mut [Session], now: i64) {
+/// Sets `last_snapshot` on each session that has a snapshot for its id. A session's refs are its cwd's repo plus each
+/// repo in `repos` (from `--monk` and `[monk] repos`), and the newest snapshot wins across all of them.
+/// Sessions without one keep None. Each cwd and each named repo is read once per call.
+pub fn fill(sessions: &mut [Session], now: i64, repos: &[PathBuf]) {
+    let named: Vec<Vec<Found>> = repos.iter().map(|r| read_refs(r)).collect();
     let mut cache: HashMap<String, Vec<Found>> = HashMap::new();
     for s in sessions.iter_mut() {
-        let Some(cwd) = s.cwd.clone() else { continue };
-        let refs = cache.entry(cwd.clone()).or_insert_with(|| read_refs(Path::new(&cwd)));
+        if s.id.is_empty() {
+            continue;
+        }
+        let cwd = s.cwd.clone().unwrap_or_default();
+        let refs = cache.entry(cwd.clone()).or_insert_with(|| {
+            let mut all = if cwd.is_empty() { Vec::new() } else { read_refs(Path::new(&cwd)) };
+            for r in &named {
+                all.extend(r.iter().cloned());
+            }
+            // Newest first across all repos. The sort is stable, so ties keep the cwd's order.
+            all.sort_by_key(|r| std::cmp::Reverse(r.time));
+            all
+        });
         s.last_snapshot = newest(refs, &s.id, now);
+    }
+}
+
+/// The git common dir of `dir`, absolute and canonical. Worktrees of one repo give the same one. None when `dir` is
+/// not a repo (or cannot be read).
+fn common_dir(dir: &Path) -> Option<PathBuf> {
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "core.longpaths=true", "-C"]).arg(dir).args(["rev-parse", "--git-common-dir"]);
+    for var in ISOLATED_ENV {
+        cmd.env_remove(var);
+    }
+    let out = cmd.stderr(Stdio::null()).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
+    let p = Path::new(&text);
+    let abs = if p.is_absolute() { p.to_path_buf() } else { dir.join(p) };
+    abs.canonicalize().ok()
+}
+
+/// `~` or `~/...` expanded with HOME. Other paths are kept as they are.
+pub fn expand_home(path: &str) -> PathBuf {
+    match path.strip_prefix("~/").or((path == "~").then_some("")) {
+        Some(rest) => match std::env::var_os("HOME").map(PathBuf::from) {
+            Some(home) => home.join(rest),
+            None => PathBuf::from(path),
+        },
+        None => PathBuf::from(path),
+    }
+}
+
+/// Turns the named paths into the repos to read. Each path is `~`-expanded. A path that is not a git repo gives one
+/// line through `warn` and is dropped; it is not a failure. Paths that share a git common dir (worktrees) keep the
+/// first one only. Order is kept.
+pub fn resolve_repos(paths: &[PathBuf], warn: &mut dyn FnMut(&str)) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for p in paths {
+        let p = expand_home(&p.to_string_lossy());
+        match common_dir(&p) {
+            Some(common) => {
+                if seen.insert(common) {
+                    out.push(p);
+                }
+            }
+            None => warn(&format!("monk repo {} is not a git repo; skipped", p.display())),
+        }
+    }
+    out
+}
+
+/// `[monk] repos` from the config text: the paths as written. A bad value gives one line and no repos.
+/// A file that is not TOML gives nothing here: `actions.rs` and `rules.rs` report that line.
+pub fn parse_config(file: &str, text: &str) -> (Vec<PathBuf>, Vec<String>) {
+    let Ok(root) = text.parse::<toml::Table>() else { return (Vec::new(), Vec::new()) };
+    let Some(section) = root.get("monk") else { return (Vec::new(), Vec::new()) };
+    let bad = |why: &str| (Vec::new(), vec![format!("{file}: [monk] repos {why}; skipped")]);
+    let Some(table) = section.as_table() else { return bad("needs [monk] to be a table") };
+    let Some(value) = table.get("repos") else { return (Vec::new(), Vec::new()) };
+    let Some(items) = value.as_array() else { return bad("must be a list of paths") };
+    let mut out = Vec::new();
+    for item in items {
+        match item.as_str().filter(|s| !s.is_empty()) {
+            Some(s) => out.push(PathBuf::from(s)),
+            None => return bad("takes non-empty path strings only"),
+        }
+    }
+    (out, Vec::new())
+}
+
+/// The `[monk] repos` of the config file at `path`. A missing file gives none.
+pub fn config_repos(path: &Path) -> (Vec<PathBuf>, Vec<String>) {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse_config(&path.display().to_string(), &text),
+        Err(_) => (Vec::new(), Vec::new()),
     }
 }
 
@@ -231,7 +320,7 @@ mod tests {
             ],
         );
         let mut list = vec![sess("sess-a", &dir), sess("sess-b", &dir)];
-        fill(&mut list, 2_120);
+        fill(&mut list, 2_120, &[]);
         let a = list[0].last_snapshot.clone().expect("a has a snapshot");
         assert_eq!(a.ref_name, "refs/monk/feat%2Fa/2");
         assert_eq!(a.branch, "feat/a");
@@ -249,7 +338,7 @@ mod tests {
         let repo = repo_with("none", &[]);
         let plain = scratch("plain-folder");
         let mut list = vec![sess("sess-a", &repo), sess("sess-b", &plain), Session::default()];
-        fill(&mut list, 10);
+        fill(&mut list, 10, &[]);
         assert!(list.iter().all(|s| s.last_snapshot.is_none()));
     }
 
@@ -257,7 +346,7 @@ mod tests {
     fn trailer_text_is_cleaned_before_it_is_shown() {
         let dir = repo_with("escape", &[("feat%2Fe/1", "sess-e", "pre\u{1b}]52;c;eA==\u{7}-edit", 500)]);
         let mut list = vec![sess("sess-e", &dir)];
-        fill(&mut list, 600);
+        fill(&mut list, 600, &[]);
         let snap = list[0].last_snapshot.clone().expect("snapshot");
         assert!(
             !snap.event.contains('\u{1b}') && !snap.event.contains('\u{7}'),
@@ -271,7 +360,7 @@ mod tests {
     fn session_id_must_match_the_trailer_exactly() {
         let dir = repo_with("exact", &[("feat%2Fx/1", "sess-1", "stop", 500)]);
         let mut list = vec![sess("sess", &dir)];
-        fill(&mut list, 600);
+        fill(&mut list, 600, &[]);
         assert!(list[0].last_snapshot.is_none());
     }
 
@@ -307,5 +396,25 @@ mod tests {
         assert_eq!(age_text(720), "12m ago");
         assert_eq!(age_text(7_300), "2h ago");
         assert_eq!(age_text(3 * 86_400), "3d ago");
+    }
+
+    #[test]
+    fn config_repos_read_the_list_and_refuse_a_bad_value() {
+        let (repos, errs) = parse_config("f", "[monk]\nrepos = [\"~/a\", \"/b\"]\n");
+        assert!(errs.is_empty());
+        assert_eq!(repos, vec![PathBuf::from("~/a"), PathBuf::from("/b")]);
+        let (repos, errs) = parse_config("f", "[monk]\nrepos = \"not a list\"\n");
+        assert!(repos.is_empty());
+        assert_eq!(errs, vec!["f: [monk] repos must be a list of paths; skipped".to_string()]);
+        assert_eq!(parse_config("f", "[alerts]\n"), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn tilde_is_expanded_and_other_paths_are_kept() {
+        assert_eq!(expand_home("/x/y"), PathBuf::from("/x/y"));
+        assert_eq!(expand_home("rel/z"), PathBuf::from("rel/z"));
+        if let Some(home) = std::env::var_os("HOME") {
+            assert_eq!(expand_home("~/repo"), PathBuf::from(home).join("repo"));
+        }
     }
 }

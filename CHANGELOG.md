@@ -5,6 +5,7 @@ One line per change. Issue and PR numbers are in brackets.
 ## Unreleased (v0.16.0)
 
 - Added: `--scope self` hides the MCP `health` tool, and `tools/list` shows only the tools the scope can use. A hidden call gets the unknown-tool reply. AGENT-GUIDE has the role table. Issue #374 (part 3).
+- Added: `--monk <REPO>` (repeatable) and `[monk] repos` in `actions.toml` name repos whose `refs/monk` holds snapshots. A session outside its worktree gets `last_snapshot` from them. Worktrees of one repo count once. A path that is not a repo gives one stderr line. Issue #384.
 - Added: each session reads its newest monk snapshot from the repo's `refs/monk` (read only, no monk binary). The session detail shows `saved: <branch> <age> ago (<event>)`, or `saved: no data`. `--json` and `--mcp` detail rows carry `last_snapshot` when a snapshot names the session. Summary rows never do. Issue #381.
 - Fixed: `last_snapshot` skips annotated tags under `refs/monk`, ignores the caller's `GIT_*` repo variables, and caps the JSON `ref` at 200 chars. Issue #381.
 - Added: `--tier summary|detail` on `--json` and `--mcp`. Summary rows keep id, source, health, age and token totals, with no text. The four MCP tools say `openWorldHint: false`. Issue #374 (part 2).

@@ -94,6 +94,9 @@ struct Cli {
     /// Read Codex CLI transcripts in DIR (default ~/.codex/sessions). Alone: no metrics file. --file wins.
     #[arg(long, value_name = "DIR", num_args = 0..=1, conflicts_with = "demo")]
     codex: Option<Option<PathBuf>>,
+    /// A repo whose `refs/monk` holds snapshots. Repeatable; worktrees count once.
+    #[arg(long, value_name = "REPO")]
+    monk: Vec<PathBuf>,
     /// Hermes state DB (default ~/.hermes/state.db), read only via sqlite3. Alone: no metrics file.
     #[arg(long, value_name = "DB", num_args = 0..=1, conflicts_with = "demo")]
     hermes: Option<Option<PathBuf>>,
@@ -404,17 +407,32 @@ fn session_paths(cli: &Cli) -> session_source::Paths {
     }
 }
 
+/// The repos that hold snapshots: `--monk` and `[monk] repos` from the config, `~` expanded, worktrees counted once.
+/// A demo reads no user repo. A path that is not a repo gives one stderr line.
+fn monk_repos(cli: &Cli) -> Vec<PathBuf> {
+    if cli.demo {
+        return Vec::new();
+    }
+    let (mut named, bad) = monk::config_repos(&actions::config_path());
+    for line in bad {
+        eprintln!("loopview: {line}");
+    }
+    named.extend(cli.monk.iter().cloned());
+    monk::resolve_repos(&named, &mut |m| eprintln!("loopview: {m}"))
+}
+
 /// The steps after a read that the start, `r` and the live refresh share: git info, health from the processes and
 /// the hook sink, and the statusline join (Claude Code only).
 fn finish_sessions(
     statusline: bool,
     events: Option<PathBuf>,
+    monk_repos: &[PathBuf],
     mut sessions: Vec<claude::Session>,
     mut rates: Rates,
 ) -> (Vec<claude::Session>, Rates) {
     gitinfo::fill(&mut sessions);
     let now = now_epoch();
-    monk::fill(&mut sessions, now);
+    monk::fill(&mut sessions, now, monk_repos);
     set_health(&mut sessions, loopview::ratelimit::codex_hold(&rates, now), now, events.as_deref());
     join_statusline(statusline, events.as_deref(), &mut sessions, &mut rates);
     (sessions, rates)
@@ -557,6 +575,7 @@ fn view(cli: &Cli) -> ExitCode {
     let tui = !cli.json && !cli.plain && std::io::stdout().is_terminal();
     // The hook events file: none in a demo. Its stamp then reads nothing (an empty path).
     let events = events_file(cli.demo);
+    let monk_repos = monk_repos(cli);
     let mut source = session_source::source(
         paths.clone(),
         events.clone().unwrap_or_default(),
@@ -566,7 +585,7 @@ fn view(cli: &Cli) -> ExitCode {
             }
             data::append_log(&data::log_file(), now_epoch(), m);
         }),
-        move |sessions, rates| finish_sessions(statusline, events.clone(), sessions, rates),
+        move |sessions, rates| finish_sessions(statusline, events.clone(), &monk_repos, sessions, rates),
     );
     let seen = (source.stamp)();
     let (sessions, rates) = if paths.any() && !cli.demo { (source.read)() } else { (Vec::new(), Rates::new()) };
