@@ -116,29 +116,34 @@ fn confirm(f: &mut Frame, area: Rect, p: &Pending, t: &Theme) {
 enum Seg {
     Zone,
     Metrics,
+    CodexWeekRate,
+    ClaudeWeekRate,
+    CodexFiveRate,
+    ClaudeFiveRate,
     CodexWeek,
     ClaudeWeek,
-    CodexFigure,
-    CodexLabel,
-    ClaudeFigure,
-    ClaudeLabel,
+    CodexFive,
+    ClaudeFive,
     Checked,
     State,
 }
 
 /// The fixed drop order. The header drops the first `k` steps, the least `k` that fits the width. So a step dropped at
-/// one width stays dropped at every narrower width. The app name and board are never dropped. The metrics date goes
-/// before the weekly parts, the weekly parts before the 5h figures, the 5h figures one at a time before the 5h labels,
-/// and the checked time after the 5h labels. The state goes last.
-const HEADER_DROPS: [Seg; 10] = [
+/// one width stays dropped at every narrower width. The app name and board are never dropped. A limit drops in two
+/// steps: its rate and reset times first (the short form `5h 42%` stays), then the whole unit, label and percent
+/// together, so a label never shows without its percent. The weekly unit goes before the 5h unit of the same source,
+/// the metrics date before both, and the checked time after the limits. The state goes last.
+const HEADER_DROPS: [Seg; 12] = [
     Seg::Zone,
     Seg::Metrics,
+    Seg::CodexWeekRate,
+    Seg::ClaudeWeekRate,
+    Seg::CodexFiveRate,
+    Seg::ClaudeFiveRate,
     Seg::CodexWeek,
     Seg::ClaudeWeek,
-    Seg::CodexFigure,
-    Seg::CodexLabel,
-    Seg::ClaudeFigure,
-    Seg::ClaudeLabel,
+    Seg::CodexFive,
+    Seg::ClaudeFive,
     Seg::Checked,
     Seg::State,
 ];
@@ -213,8 +218,9 @@ fn header_parts(app: &App, t: &Theme) -> Vec<Part> {
     parts
 }
 
-/// One window's text as the header shows it: the label word, then the figure (`42% rate 1.2%/h resets 15:40`).
-/// `primary` picks the 5h window, else the weekly one. None when the source has no such window.
+/// One limit window as the header shows it: the short form `5h 42%` (label and percent, one unit) and the rest,
+/// `rate 1.2%/h resets 15:40` (empty when there is none). `primary` picks the 5h window, else the weekly one.
+/// None when the source has no such window. The bool is the reached flag.
 fn window_text(r: &crate::ratelimit::RateLimits, offset: i64, primary: bool) -> Option<(String, String, bool)> {
     let mut one = r.clone();
     if primary {
@@ -226,46 +232,50 @@ fn window_text(r: &crate::ratelimit::RateLimits, offset: i64, primary: bool) -> 
         w.age_s = None;
     }
     let (text, reached) = crate::ratelimit::segments_with_rate(&one, offset, true, true).into_iter().next()?;
-    let (label, figure) =
-        text.split_once(' ').map_or((text.clone(), String::new()), |(l, f)| (l.to_string(), f.to_string()));
-    Some((label, figure, reached))
+    let mut words = text.splitn(3, ' ');
+    let short = format!("{} {}", words.next()?, words.next()?);
+    let rest = words.next().unwrap_or("").to_string();
+    Some((short, rest, reached))
 }
 
-/// The rate-limit parts per source, Codex then Claude. Each source is a name with its age, a 5h label and figure, and a
-/// weekly part: `· codex (12m ago) 5h 42% resets 15:40 · wk 13%`. An old snapshot shows its age after the name.
+/// The rate-limit parts per source, Codex then Claude: `· codex (12m ago) 5h 42% rate 6.5%/h resets 10:50 · wk 13%`.
+/// The source name and its age sit before its first unit. An old snapshot shows its age, as before.
 fn rate_parts(app: &App, t: &Theme) -> Vec<Part> {
     let rate_now = app.metrics.generated_epoch.unwrap_or(app.now);
     let offset = app.utc_offset;
     let mut out: Vec<Part> = Vec::new();
     let sources = [
-        ("codex", Seg::CodexLabel, Seg::CodexFigure, Seg::CodexWeek),
-        ("claude", Seg::ClaudeLabel, Seg::ClaudeFigure, Seg::ClaudeWeek),
+        ("codex", [(Seg::CodexFive, Seg::CodexFiveRate), (Seg::CodexWeek, Seg::CodexWeekRate)]),
+        ("claude", [(Seg::ClaudeFive, Seg::ClaudeFiveRate), (Seg::ClaudeWeek, Seg::ClaudeWeekRate)]),
     ];
-    for (name, label_seg, figure_seg, week_seg) in sources {
+    for (name, [(five_unit, five_rate), (week_unit, week_rate)]) in sources {
         let Some(r) = app.metrics.rate_limits.get(name) else { continue };
         let r = r.at(rate_now);
-        let style = |reached: bool| if reached { paint(t, STUCK_C) } else { t.text() };
-        let mut label = vec![Span::styled(" · ", t.dim()), Span::styled(format!("{name} "), t.text())];
+        let mut head = vec![Span::styled(" · ", t.dim()), Span::styled(format!("{name} "), t.text())];
         if let Some(a) = crate::ratelimit::age_label(rate_now - r.time) {
             // An old value is still within its window but can be low: usage only grows until the reset.
-            label.push(Span::styled(format!("{a} "), data_age(rate_now - r.time, t).1));
+            head.push(Span::styled(format!("{a} "), data_age(rate_now - r.time, t).1));
         }
-        let five = window_text(&r, offset, true);
-        if let Some((lab, _, reached)) = &five {
-            label.push(Span::styled(lab.clone(), style(*reached)));
-        }
-        out.push((Some(label_seg), label));
-        if let Some((_, figure, reached)) = five {
-            out.push((Some(figure_seg), vec![Span::styled(format!(" {figure}"), style(reached))]));
-        }
-        if let Some((lab, figure, reached)) = window_text(&r, offset, false) {
-            let text = if figure.is_empty() { lab } else { format!("{lab} {figure}") };
-            out.push((Some(week_seg), vec![Span::styled(" · ", t.dim()), Span::styled(text, style(reached))]));
+        let mut name_pending = Some(head);
+        for (win, unit, rate) in [(true, five_unit, five_rate), (false, week_unit, week_rate)] {
+            let Some((short, rest, reached)) = window_text(&r, offset, win) else { continue };
+            let style = if reached { paint(t, STUCK_C) } else { t.text() };
+            // The unit: the name (once per source), the label and the percent, one unit.
+            let mut spans = Vec::new();
+            match name_pending.take() {
+                Some(h) => spans.extend(h),
+                None if !win => spans.push(Span::styled(" · ", t.dim())),
+                None => {}
+            }
+            spans.push(Span::styled(short, style));
+            out.push((Some(unit), spans));
+            if !rest.is_empty() {
+                out.push((Some(rate), vec![Span::styled(format!(" {rest}"), style)]));
+            }
         }
     }
     out
 }
-
 /// Narrowest width that shows the Sessions Branch and Ctx columns.
 const BRANCH_MIN_WIDTH: usize = 120;
 /// Narrowest width that shows the Sessions Card column.
@@ -4240,6 +4250,17 @@ mod render_tests {
                     gone.push(m);
                 }
             }
+            // A limit label never shows without its percent: every `5h` or `wk` token is followed by `NN%` (#343).
+            let words: Vec<&str> = head.split(' ').collect();
+            for (i, word) in words.iter().enumerate() {
+                if *word == "5h" || *word == "wk" {
+                    let pct = words.get(i + 1).copied().unwrap_or("");
+                    assert!(
+                        pct.strip_suffix('%').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())),
+                        "{word} shows without its percent at {w} columns: {head:?}"
+                    );
+                }
+            }
         }
     }
 
@@ -4250,8 +4271,9 @@ mod render_tests {
         let (rows, _) = rows_of(app, Page::Cards, 80, 24, false);
         let head = rows[0].trim_end();
         assert!(head.contains("codex 5h 42%"), "5h window missing: {head:?}");
-        // #339: the weekly part drops before the 5h figure, so at 80 columns the weekly window is gone.
-        assert!(!head.contains("wk 13%"), "weekly window kept before the 5h figure: {head:?}");
+        // #343: the weekly rate and reset times drop first; the short form `wk 13%` stays while the 5h figure does.
+        assert!(head.contains("wk 13%"), "weekly short form dropped before its rate: {head:?}");
+        assert!(!head.contains("resets"), "reset times kept at 80 columns: {head:?}");
         assert!(head.chars().count() <= 80, "header wider than 80: {head:?}");
     }
 
@@ -4335,14 +4357,18 @@ mod render_tests {
         assert!(rows.iter().any(|r| r.trim_end().ends_with("no data")), "no 'no data' in Top tools: {rows:?}");
     }
 
-    /// Only one fits: the older snapshot (demo Codex, 20 min old) goes, the newer Claude one stays.
+    /// Only one fits: the Codex unit goes first (#339 fixed order), the Claude 5h unit stays.
     #[test]
-    fn header_drops_the_older_source_when_both_do_not_fit() {
+    fn header_drops_codex_before_claude_when_both_do_not_fit() {
+        // #339 fixed order: the codex unit drops before the claude unit, whatever the snapshot age.
         let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 85, 24, false);
         let head = rows[0].trim_end();
-        assert!(head.contains("claude 5h 65%"), "newer source missing: {head:?}");
-        assert!(!head.contains("codex"), "older source kept: {head:?}");
+        assert!(head.contains("claude 5h 65%"), "claude 5h missing at 85: {head:?}");
         assert!(head.chars().count() <= 85, "header wider than 85: {head:?}");
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 60, 24, false);
+        let head = rows[0].trim_end();
+        assert!(head.contains("claude 5h 65%"), "claude 5h missing at 60: {head:?}");
+        assert!(!head.contains("codex"), "codex kept before claude: {head:?}");
     }
 
     /// The Codex tree fixture: the middle session is a child with a child, so its row shows `+1`, and the root `+2`.
