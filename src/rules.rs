@@ -87,12 +87,28 @@ fn percents(v: &Value) -> Result<Vec<u32>, &'static str> {
     Ok(out)
 }
 
+/// The one stderr line for a `[rules]` file that exists but cannot be read. The reason is the error kind.
+pub fn read_error_line(path: &Path, kind: std::io::ErrorKind) -> String {
+    let why = match kind {
+        std::io::ErrorKind::PermissionDenied => "permission denied".to_string(),
+        other => format!("{other:?}"),
+    };
+    format!("loopview: {}: cannot read: {why}; using the default", path.display())
+}
+
 /// The rules for `--watch`. `demo` never reads the file, so a demo shows the defaults. Bad keys go to stderr.
 pub fn load(path: &Path, demo: bool) -> Rules {
     if demo {
         return Rules::default();
     }
-    let Ok(text) = std::fs::read_to_string(path) else { return Rules::default() };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Rules::default(),
+        Err(e) => {
+            eprintln!("{}", read_error_line(path, e.kind()));
+            return Rules::default();
+        }
+    };
     let (rules, errs) = parse(&path.display().to_string(), &text);
     for e in errs {
         eprintln!("loopview: {e}; using the default");
@@ -160,6 +176,26 @@ mod tests {
         assert_eq!(parse("f", "[rules\n").1.len(), 1);
         let (r, errs) = parse("f", "rules = 3\n");
         assert_eq!((errs.len(), r), (1, Rules::default()));
+    }
+
+    #[test]
+    fn duplicate_key_gives_one_line() {
+        let (r, errs) = parse("cfg.toml", "[rules]\nwaiting_minutes = 2\nwaiting_minutes = 3\n");
+        assert_eq!((errs.len(), r), (1, Rules::default()));
+        assert!(errs[0].starts_with("cfg.toml: not valid TOML"), "{errs:?}");
+    }
+
+    #[test]
+    fn read_error_line_names_the_reason() {
+        let p = Path::new("/cfg/actions.toml");
+        assert_eq!(
+            read_error_line(p, std::io::ErrorKind::PermissionDenied),
+            "loopview: /cfg/actions.toml: cannot read: permission denied; using the default"
+        );
+        assert_eq!(
+            read_error_line(p, std::io::ErrorKind::IsADirectory),
+            "loopview: /cfg/actions.toml: cannot read: IsADirectory; using the default"
+        );
     }
 
     #[test]
