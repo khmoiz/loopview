@@ -1566,30 +1566,37 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let s = &app.metrics.system;
     let escalated = app.metrics.cards.iter().filter(|c| c.escalations > 0).count();
     let spec = app.metrics.causes.iter().find(|(n, _)| *n == "spec").and_then(|(_, v)| *v);
-    // Each fact has a long form (label at column 17, values aligned) and a short form that keeps every number.
-    // A fact shows long if it fits, else short, else it is hidden and counted in one `+N more` mark line.
+    // Each fact tries three forms in order: the long form, the short form padded to the label column, and the short
+    // form unpadded. The first that fits is shown. A fact that fits in none is hidden and counted in the `+N more` mark.
     let field = |label: &str, value: String| format!("{label:<17}{value}");
     let runtime = value_text(s.get("runtime_faults").and_then(Value::as_f64));
     let spec_v = spec.map_or("no data".to_string(), |v| v.to_string());
     let unhooked = app.metrics.sys_u64("unhooked_actions").map_or("no data".to_string(), |v| v.to_string());
     let no_ack = value_text(app.metrics.done_without_ack());
-    let facts: Vec<(String, String)> = vec![
-        (field("Schema faults", schema_faults(s)), field("Schema", schema_faults_short(s))),
-        (field("Runtime faults", runtime.clone()), field("Runtime", runtime.clone())),
-        (field("Spec causes", spec_v.clone()), field("Spec", spec_v.clone())),
-        (field("Unhooked actions", unhooked.clone()), field("Unhooked", unhooked.clone())),
-        (field("Done without ack", no_ack.clone()), field("No ack", no_ack.clone())),
-        (field("Escalated cards", escalated.to_string()), field("Escalated", escalated.to_string())),
+    let escalated_v = escalated.to_string();
+    // (long form, short label, short value)
+    let facts: Vec<(String, &str, String)> = vec![
+        (field("Schema faults", schema_faults(s)), "Schema", schema_faults_short(s)),
+        (field("Runtime faults", runtime.clone()), "Runtime", runtime.clone()),
+        (field("Spec causes", spec_v.clone()), "Spec", spec_v.clone()),
+        (field("Unhooked actions", unhooked.clone()), "Unhooked", unhooked.clone()),
+        (field("Done without ack", no_ack.clone()), "No ack", no_ack.clone()),
+        (field("Escalated cards", escalated_v.clone()), "Escalated", escalated_v.clone()),
     ];
     let note_w = audit_body.width as usize;
     let mut audit: Vec<Line> = Vec::new();
     let mut hidden = 0;
-    for (long, short) in facts {
+    for (long, short_label, short_value) in facts {
         let has_num = long.chars().any(|c| c.is_ascii_digit());
-        if long.chars().count() <= note_w || !has_num {
+        let padded = field(short_label, short_value.clone());
+        let plain = format!("{short_label} {short_value}");
+        let fits = |l: &str| l.chars().count() <= note_w;
+        if fits(&long) || !has_num {
             audit.push(Line::from(long));
-        } else if short.chars().count() <= note_w {
-            audit.push(Line::from(short));
+        } else if fits(&padded) {
+            audit.push(Line::from(padded));
+        } else if fits(&plain) {
+            audit.push(Line::from(plain));
         } else {
             hidden += 1;
         }

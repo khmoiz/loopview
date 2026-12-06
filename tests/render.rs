@@ -2648,3 +2648,17 @@ fn fails_audit_every_fact_is_whole_or_counted_in_the_mark_at_every_width() {
         }
     }
 }
+
+/// Fails audit panel at 40 and 60 columns: the Schema fault fact is shown, not hidden, in the padded or the plain
+/// short form (`3/38 (0.08)`). Its row is not counted in the `+N more` mark.
+#[test]
+fn fails_audit_schema_is_shown_at_40_and_60_columns() {
+    for w in [40u16, 60] {
+        let rows = page(&demo_app(Page::Failures, false), w, 40);
+        let rule = rows.iter().position(|r| r.contains("Findings")).unwrap_or(rows.len());
+        let right: Vec<String> = rows[..rule].iter().map(|r| r.chars().skip(w as usize / 2).collect()).collect();
+        let schema = right.iter().find(|r| r.contains("Schema"));
+        let schema = schema.unwrap_or_else(|| panic!("{w} columns hides Schema faults:\n{}", right.join("\n")));
+        assert!(schema.contains("3/38 (0.08)") || schema.contains("3 of 38 (0.08)"), "{w}: {schema:?}");
+    }
+}
