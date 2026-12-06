@@ -411,7 +411,7 @@ usage_thresholds = [80, 95]
 
 ## Monk repos (snapshots)
 
-`last_snapshot` finds a session's monk snapshot in its own repo. A session whose folder is not its worktree (Hermes subagents) needs the repo named: `loopview --hermes --json --monk ~/code/app`, or `[monk] repos = ["~/code/app"]` in `actions.toml`. See [AGENT-GUIDE](docs/AGENT-GUIDE.md#session-output). A path that is not a repo gives one stderr line.
+`last_snapshot` finds a session's monk snapshot in its own repo. A session whose folder is not its worktree (Hermes subagents) needs the repo named: `loopview --hermes --json --monk ~/code/app`, or `[monk] repos = ["~/code/app"]` in `actions.toml`. See [AGENT-GUIDE](docs/AGENT-GUIDE.md#session-output). A path that is not a repo gives one stderr line. Only `~` and `~/` expand. `~user/x` does not expand.
 
 ## Check the files
 

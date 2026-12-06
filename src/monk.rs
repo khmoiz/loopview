@@ -26,6 +26,9 @@ const ISOLATED_ENV: [&str; 7] = [
     "GIT_NAMESPACE",
 ];
 
+/// A snapshot dated more than this many seconds after now is skipped. A forged future date must not win.
+pub const FUTURE_SLACK: i64 = 300;
+
 /// Most characters a JSON `ref` keeps. A longer one ends in `…`.
 pub const REF_CAP: usize = 200;
 
@@ -144,7 +147,11 @@ pub fn resolve_repos(paths: &[PathBuf], warn: &mut dyn FnMut(&str)) -> Vec<PathB
                     out.push(p);
                 }
             }
-            None => warn(&format!("monk repo {} is not a git repo; skipped", p.display())),
+            None => {
+                // The path is a user input and may hold control bytes: clean and cap it, as the snapshot text is.
+                let shown = cap_ref(&title_text(&p.display().to_string()).unwrap_or_default());
+                warn(&format!("monk repo {shown} is not a git repo; skipped"));
+            }
         }
     }
     out
@@ -218,9 +225,9 @@ fn parse(text: &str) -> Vec<Found> {
 
 /// The first (newest) ref whose Monk-Session trailer names `id`. `refs` is newest first.
 fn newest(refs: &[Found], id: &str, now: i64) -> Option<Snapshot> {
-    let hit = refs.iter().find(|r| r.sessions.iter().any(|s| s == id))?;
+    let hit = refs.iter().find(|r| r.time <= now + FUTURE_SLACK && r.sessions.iter().any(|s| s == id))?;
     Some(Snapshot {
-        ref_name: hit.ref_name.clone(),
+        ref_name: cap_ref(&title_text(&hit.ref_name).unwrap_or_default()),
         branch: title_text(&decode_task(&hit.ref_name)).unwrap_or_default(),
         age_secs: (now - hit.time).max(0),
         event: title_text(&hit.event).unwrap_or_default(),

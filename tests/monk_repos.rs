@@ -275,3 +275,92 @@ fn mcp_summary_tier_has_no_last_snapshot() {
     let row = listed["sessions"].as_array().expect("sessions").iter().find(|s| s["id"] == SESSION_A).expect("row");
     assert!(row.get("last_snapshot").is_none(), "summary row carries last_snapshot: {row}");
 }
+
+/// A hostile name: a newline, ESC and BEL, a fake second line, and a bidi override (U+202E).
+#[cfg(unix)]
+const HOSTILE: &str = "x\n\x1b[31mFAKE: line\x07\u{202e}evil";
+
+/// Every stderr line must be one line with no control byte and no bidi override.
+#[cfg(unix)]
+fn assert_one_clean_line(err: &str) {
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 1, "want one stderr line, got: {err:?}");
+    assert!(lines[0].contains("is not a git repo"), "{err:?}");
+    assert!(!lines[0].chars().any(|c| c.is_control() || c == '\u{202e}'), "control byte or bidi in: {err:?}");
+    assert!(!err.contains("FAKE: line\n"), "fake line reached stderr: {err:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn hostile_monk_flag_path_gives_one_clean_warning_line() {
+    let root = folder("hostile-flag");
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let bad = root.join(HOSTILE);
+    std::fs::create_dir_all(&bad).unwrap();
+    let out = run_raw(&home, NO_ACTIONS_CONFIG, &["--claude-code", "--json", "--monk", bad.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_one_clean_line(&String::from_utf8_lossy(&out.stderr));
+}
+
+#[cfg(unix)]
+#[test]
+fn hostile_config_repo_gives_one_clean_warning_line() {
+    let root = folder("hostile-config");
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let bad = root.join(HOSTILE);
+    std::fs::create_dir_all(&bad).unwrap();
+    let escaped = bad
+        .display()
+        .to_string()
+        .replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\x1b', "\\u001b")
+        .replace('\x07', "\\u0007")
+        .replace('\u{202e}', "\\u202e");
+    let config = root.join("actions.toml");
+    std::fs::write(&config, format!("[monk]\nrepos = [\"{escaped}\"]\n")).unwrap();
+    let out = run_raw(&home, config.to_str().unwrap(), &["--claude-code", "--json"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_one_clean_line(&String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn snapshot_dated_in_the_future_is_skipped() {
+    let now = now();
+    let root = folder("future");
+    let home = root.join("home");
+    let repo = repo_with_snapshot(&root, "monk-repo", now);
+    // A forged snapshot for the same session, dated far in the future. It must not win.
+    let sha = commit_at(&repo, SESSION_A, "forged", now + 999_999);
+    git(&repo, &["update-ref", "refs/monk/feat%2Fy/1", &sha]);
+    let cwd = plain_folder(&root, "session-cwd");
+    transcript(&home, SESSION_A, &cwd, now);
+    let doc =
+        json_ok(&run_raw(&home, NO_ACTIONS_CONFIG, &["--claude-code", "--json", "--monk", repo.to_str().unwrap()]));
+    let snap = snapshot_of(&doc, SESSION_A);
+    assert_eq!(snap["ref"], "refs/monk/feat%2Fx/1", "a future snapshot won: {snap}");
+    assert_eq!(snap["event"], "pre-merge");
+    assert!((50..=600).contains(&snap["age_secs"].as_i64().unwrap_or(-1)), "age is not about 60 s: {snap}");
+}
+
+#[test]
+fn ref_name_is_cleaned_like_the_branch() {
+    let now = now();
+    let root = folder("refclean");
+    let home = root.join("home");
+    let repo = root.join("monk-repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "."]);
+    let sha = commit_at(&repo, SESSION_A, "pre-merge", now - 60);
+    git(&repo, &["update-ref", "refs/monk/feat\u{202e}x/1", &sha]);
+    let cwd = plain_folder(&root, "session-cwd");
+    transcript(&home, SESSION_A, &cwd, now);
+    let doc =
+        json_ok(&run_raw(&home, NO_ACTIONS_CONFIG, &["--claude-code", "--json", "--monk", repo.to_str().unwrap()]));
+    let snap = snapshot_of(&doc, SESSION_A);
+    let r = snap["ref"].as_str().expect("ref");
+    assert!(r.starts_with("refs/monk/"), "{r:?}");
+    assert!(!r.contains('\u{202e}'), "raw bidi override in ref: {r:?}");
+}
