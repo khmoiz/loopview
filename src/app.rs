@@ -204,8 +204,8 @@ pub struct App {
     /// Where action runs are logged (actions::log_path by default).
     pub actions_log: PathBuf,
     sel: [usize; PAGES],
-    /// Each entry: the page left, its selected row, and the jump state on that page. Backspace and Esc restore all three.
-    history: Vec<(Page, usize, Option<Page>)>,
+    /// Each entry: the page left, its selected row, the jump state on that page, and the Cards filter. Backspace and Esc restore all four.
+    history: Vec<(Page, usize, Option<Page>, usize)>,
     /// The page the last jump opened. Esc goes back only while the user is still on it. A Tab, a page key or Backspace ends it.
     jump: Option<Page>,
     /// The session whose requests the Sessions page shows; None shows the session list.
@@ -715,7 +715,7 @@ impl App {
     }
 
     fn go(&mut self, page: Page) {
-        self.history.push((self.page, self.selected(), self.jump));
+        self.history.push((self.page, self.selected(), self.jump, self.filter_idx));
         self.jump = Some(page);
         self.session = None;
         self.page = page;
@@ -723,12 +723,13 @@ impl App {
     }
 
     fn open_card(&mut self, id: &str) {
+        // Go first: the history keeps the filter of the page left, so Esc brings it back.
+        self.go(Page::Cards);
         self.filter_idx = 0;
         // The text filter must not hide the card the user asked for.
         if !self.visible_cards().iter().any(|c| c.id == id) {
             self.text.clear();
         }
-        self.go(Page::Cards);
         // No fallback row: a card that is still absent must not select another one.
         if let Some(pos) = self.visible_cards().iter().position(|c| c.id == id) {
             self.sel[Page::Cards.index()] = pos;
@@ -827,6 +828,13 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') => self.step(-1),
             KeyCode::Down | KeyCode::Char('j') => self.step(1),
             KeyCode::Enter => match self.selectable().get(self.selected()).cloned() {
+                // Cards already shows the selected card. Enter opens its session, if one is linked; else it does nothing.
+                Some(Target::Card(id)) if self.page == Page::Cards => {
+                    if let Some(sid) = self.card_session(&id) {
+                        self.go(Page::Sessions);
+                        self.session = Some(sid);
+                    }
+                }
                 Some(Target::Card(id)) => self.open_card(&id),
                 Some(Target::Actor(name)) => self.open_actor(&name),
                 Some(Target::Job(_)) => self.go(Page::Resumes),
@@ -842,6 +850,30 @@ impl App {
         }
     }
 
+    /// Sets the selected row of the current page (tests only).
+    #[cfg(test)]
+    pub fn sel_for_test(&mut self, i: usize) {
+        self.sel[self.page.index()] = i;
+    }
+
+    /// The id of the newest session linked to a card (its folder or branch names the card id), if any.
+    pub fn card_session(&self, card: &str) -> Option<String> {
+        let ids = crate::cardlink::known_ids(self);
+        self.metrics
+            .sessions
+            .iter()
+            .find(|s| crate::cardlink::card_of(s, &ids).as_deref() == Some(card))
+            .map(|s| s.id.clone())
+    }
+
+    /// The Cards row Enter can open: the selected card has a linked session.
+    pub fn card_opens(&self) -> bool {
+        match self.selectable().get(self.selected()) {
+            Some(Target::Card(id)) => self.card_session(id).is_some(),
+            _ => false,
+        }
+    }
+
     /// True when Esc goes back: a session detail is open, or the user is still on the page the last jump opened.
     /// Esc quits otherwise.
     pub fn esc_goes_back(&self) -> bool {
@@ -853,10 +885,11 @@ impl App {
     fn go_back(&mut self) {
         self.session = None;
         self.jump = None;
-        if let Some((page, sel, jump)) = self.history.pop() {
+        if let Some((page, sel, jump, filter_idx)) = self.history.pop() {
             self.page = page;
             self.sel[page.index()] = sel;
             self.jump = jump;
+            self.filter_idx = filter_idx;
         }
     }
 
