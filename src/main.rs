@@ -15,7 +15,7 @@ use loopview::rules;
 use loopview::theme::Theme;
 use loopview::usage_check;
 use loopview::{claude, codex, gitinfo, hermes, ratelimit, worktree_disk};
-use loopview::{data, disk, mcp, plain, scope, session_source, tier, ui, watch};
+use loopview::{data, disk, mcp, monk, plain, scope, session_source, tier, ui, watch};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
 
@@ -414,6 +414,7 @@ fn finish_sessions(
 ) -> (Vec<claude::Session>, Rates) {
     gitinfo::fill(&mut sessions);
     let now = now_epoch();
+    monk::fill(&mut sessions, now);
     set_health(&mut sessions, loopview::ratelimit::codex_hold(&rates, now), now, events.as_deref());
     join_statusline(statusline, events.as_deref(), &mut sessions, &mut rates);
     (sessions, rates)

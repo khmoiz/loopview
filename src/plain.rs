@@ -134,7 +134,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
             })
             .collect::<Vec<Value>>()
     });
-    json!({
+    let mut out = json!({
         "id": s.id,
         "source": source,
         "model": s.model,
@@ -164,8 +164,19 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
         "context_percent": s.context_pct,
         "context_time": s.context_time,
         "window_share": s.window_share,
+        "last_snapshot": s.last_snapshot.as_ref().map(|snap| json!({
+            "ref": crate::monk::cap_ref(&snap.ref_name),
+            "branch": snap.branch,
+            "age_secs": snap.age_secs,
+            "event": snap.event,
+        })),
         "requests": requests,
-    })
+    });
+    // Only when a monk snapshot names the session: the key is absent otherwise. Branch and event are cleaned text.
+    if s.last_snapshot.is_none() {
+        out.as_object_mut().map(|o| o.remove("last_snapshot"));
+    }
+    out
 }
 
 pub fn summary(m: &Metrics, now: i64) -> String {
