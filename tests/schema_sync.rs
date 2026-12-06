@@ -65,9 +65,20 @@ fn keys(v: &Value) -> BTreeSet<String> {
     v.as_object().expect("an object").keys().cloned().collect()
 }
 
-/// The `properties` names of one $defs entry of the sessions schema.
+/// Session keys written only when present (absent, not null, otherwise). They are in the schema but not required, and
+/// the no-data sample does not write them. `last_snapshot` is written only when a monk snapshot names the session.
+const OPTIONAL_SESSION_FIELDS: [&str; 1] = ["last_snapshot"];
+
+/// The `properties` names of one $defs entry of the sessions schema. Optional session keys are left out, so the
+/// no-data sample is compared with the keys it always writes.
 fn def_props(schema: &Value, name: &str) -> BTreeSet<String> {
-    keys(&schema["$defs"][name]["properties"])
+    let mut props = keys(&schema["$defs"][name]["properties"]);
+    if name == "session" {
+        for f in OPTIONAL_SESSION_FIELDS {
+            props.remove(f);
+        }
+    }
+    props
 }
 
 /// One line per way the code output and the schema disagree about field names. Empty when they match.
@@ -88,6 +99,19 @@ fn session_json_fields_match_the_sessions_schema() {
     let req = Request { tools: vec![std::sync::Arc::from("Read")], ..Default::default() };
     let v = loopview::plain::session_json(&s, None, Some(std::slice::from_ref(&req)));
     assert_eq!(fields_drift("session", &keys(&v), &def_props(&schema, "session")), Vec::<String>::new());
+    // With a snapshot, the optional key is written and its fields match the schema.
+    let mut with = s.clone();
+    with.last_snapshot = Some(loopview::monk::Snapshot {
+        ref_name: "refs/monk/x/1".into(),
+        branch: "x".into(),
+        age_secs: 1,
+        event: "stop".into(),
+    });
+    let w = loopview::plain::session_json(&with, None, None);
+    assert!(w.get("last_snapshot").is_some(), "the optional key is written when present");
+    assert!(v.get("last_snapshot").is_none(), "the optional key is absent without a snapshot");
+    let snap_schema: BTreeSet<String> = keys(&schema["$defs"]["session"]["properties"]["last_snapshot"]["properties"]);
+    assert_eq!(fields_drift("last_snapshot", &keys(&w["last_snapshot"]), &snap_schema), Vec::<String>::new());
     let row = &v["requests"][0];
     assert_eq!(fields_drift("request", &keys(row), &def_props(&schema, "request")), Vec::<String>::new());
     // Every field is required: unknown values are null, never missing.
