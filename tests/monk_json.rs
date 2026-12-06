@@ -12,7 +12,9 @@ const SESSION_A: &str = "aa000381-0000-4000-8000-000000000001";
 const SESSION_B: &str = "bb000381-0000-4000-8000-000000000002";
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output().expect("git runs");
+    // core.longpaths: a loose ref under a long Windows temp path is over MAX_PATH without it.
+    let out =
+        Command::new("git").args(["-c", "core.longpaths=true", "-C"]).arg(dir).args(args).output().expect("git runs");
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
@@ -60,9 +62,13 @@ fn transcript(home: &Path, id: &str, cwd: &Path, now: i64) {
     let dir = home.join(".claude/projects/-demo-api");
     std::fs::create_dir_all(&dir).unwrap();
     let ts = chrono_free_iso(now - 120);
+    // Built with serde_json: a Windows cwd has backslashes, and a raw format! string makes them invalid JSON escapes.
     let line = format!(
-        "{{\"type\":\"user\",\"sessionId\":\"{id}\",\"timestamp\":\"{ts}\",\"cwd\":\"{}\",\"message\":{{\"role\":\"user\",\"content\":\"hi\"}}}}\n",
-        cwd.display()
+        "{}\n",
+        serde_json::json!({
+            "type": "user", "sessionId": id, "timestamp": ts, "cwd": cwd.display().to_string(),
+            "message": {"role": "user", "content": "hi"}
+        })
     );
     std::fs::write(dir.join(format!("{id}.jsonl")), line).unwrap();
 }
