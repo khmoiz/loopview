@@ -119,8 +119,34 @@ fn bad_limit_exits_2_with_an_example() {
 }
 
 #[test]
+fn bad_since_zero_exits_2_with_an_example() {
+    for zero in ["0s", "0m", "0h", "0d", "00m"] {
+        let out = run(&["--json", "--demo", "--since", zero]);
+        assert_eq!(out.status.code(), Some(2), "--since {zero} exits 2");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("for example"), "--since {zero} shows an example");
+    }
+}
+
+#[test]
+fn session_lookup_ignores_since_and_limit() {
+    // 3b5f82e6 is the oldest demo session: --limit 1 and --since 1s would both drop it.
+    let id = "3b5f82e6";
+    for flag in [["--limit", "1"], ["--since", "1s"]] {
+        let plain_bare = run(&["--plain", "--demo", "--session", id]);
+        let plain_flag = run(&["--plain", "--demo", "--session", id, flag[0], flag[1]]);
+        assert_eq!(plain_flag.status.code(), Some(0), "--plain --session {id} {flag:?} finds the session");
+        assert_eq!(plain_flag.stdout, plain_bare.stdout, "--plain --session {id} {flag:?} prints what it prints alone");
+
+        let doc = json(&["--json", "--demo", "--session", id, flag[0], flag[1]]);
+        let ids: Vec<String> = rows(&doc).into_iter().map(|(i, _)| i).collect();
+        assert!(ids.iter().any(|i| i.starts_with(id)), "--json --session {id} {flag:?} keeps the session, got {ids:?}");
+        assert!(doc.get("truncated").is_none(), "--session sets no truncated count");
+    }
+}
+
+#[test]
 fn since_units_s_m_h_d_all_parse() {
-    for ok in ["30s", "5m", "2h", "1d", "0s"] {
+    for ok in ["30s", "5m", "2h", "1d"] {
         let out = run(&["--json", "--demo", "--since", ok]);
         assert_eq!(out.status.code(), Some(0), "--since {ok} is valid");
     }

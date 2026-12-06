@@ -142,6 +142,9 @@ fn parse_since(text: &str) -> Result<u64, String> {
         return Err(bad());
     }
     let n: u64 = digits.parse().map_err(|_| bad())?;
+    if n == 0 {
+        return Err(bad());
+    }
     n.checked_mul(unit).ok_or_else(bad)
 }
 
@@ -548,7 +551,12 @@ fn view(cli: &Cli) -> ExitCode {
         return ExitCode::from(2);
     }
     // --since and --limit narrow what --json and --plain print. The TUI keeps every session.
-    let left_out = if text_out { window_sessions(&mut metrics.sessions, cli.since, cli.limit, now) } else { 0 };
+    // --session looks up the full set: an id is already a precise filter, so the window does not apply to it.
+    let left_out = if text_out && cli.session.is_none() {
+        window_sessions(&mut metrics.sessions, cli.since, cli.limit, now)
+    } else {
+        0
+    };
     if cli.json {
         let mut app = App::new(metrics, file, cli.board.clone(), now);
         if let Some(flow) = cli.flow.clone() {

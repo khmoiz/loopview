@@ -89,7 +89,7 @@ $ loopview --json --claude-code tests/fixtures/claude_code | python3 -c 'import 
 ['rate_limits', 'schema_version', 'sessions'] 1 4
 ```
 
-Narrow the list with `--since <DURATION>` and `--limit <N>`. Both work with `--json` and `--plain`, and with every source. `--since` keeps the sessions with activity in the last DURATION: a whole number then `s`, `m`, `h` or `d`, for example `30m`, `2h` or `1d`. `--limit` keeps the N sessions with the newest activity, newest first. Activity is `last_record`. A session with no `last_record` is older than any `--since` and sorts last. When a filter removes sessions, `--json` gets `"truncated": <count left out>` at the top level. The key is absent when nothing was left out. A bad value exits 2 with an example.
+Narrow the list with `--since <DURATION>` and `--limit <N>`. Both work with `--json` and `--plain`, and with every source. `--since` keeps the sessions with activity in the last DURATION: a whole number then `s`, `m`, `h` or `d`, for example `30m`, `2h` or `1d`. `--limit` keeps the N sessions with the newest activity, newest first. Activity is `last_record`. A session with no `last_record` is older than any `--since` and sorts last. When a filter removes sessions, `--json` gets `"truncated": <count left out>` at the top level. The key is absent when nothing was left out. A bad value exits 2 with an example. `--since` and `--limit` are rejected with `--watch`, `--mcp`, `--check`, `--hook`, `--statusline`, `--dry-clean` and `--clean` (exit 2). `--session` ignores them and looks up the full session set.
 
 ```
 $ loopview --hermes --json --since 1h --limit 20
