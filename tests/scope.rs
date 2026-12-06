@@ -58,14 +58,22 @@ fn usage_errors_exit_2_and_name_the_fix() {
     for args in cases {
         let out = run(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
-        assert!(!out.stderr.is_empty(), "{args:?} says why on stderr");
+        our_message(&out, args);
     }
+}
+
+/// Exit 2 from loopview's own check, not from clap rejecting an unknown flag (an old binary says that).
+fn our_message(out: &Output, args: &[&str]) {
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.starts_with("loopview: "), "{args:?} says why on stderr: {err}");
+    assert!(!err.contains("unexpected argument"), "{args:?} is a clap rejection, not a scope check");
 }
 
 #[test]
 fn scope_needs_json_or_mcp() {
     let out = run(&["--plain", "--demo", "--scope", "all"]);
     assert_eq!(out.status.code(), Some(2));
+    our_message(&out, &["--plain", "--demo", "--scope", "all"]);
 }
 
 /// One MCP session: sends each request line, returns each reply line as JSON.
@@ -131,4 +139,5 @@ fn mcp_out_of_scope_id_replies_like_an_unknown_id() {
 fn mcp_unknown_as_exits_2_at_start() {
     let out = run(&["--mcp", "--demo", "--scope", "children", "--as", "no-such-id"]);
     assert_eq!(out.status.code(), Some(2));
+    our_message(&out, &["--mcp", "--demo", "--scope", "children", "--as", "no-such-id"]);
 }
