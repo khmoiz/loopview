@@ -155,3 +155,59 @@ fn missing_source_folder_gives_a_clear_line() {
     assert!(!err.contains("No path was found"), "{err}");
     assert!(!home.join(".claude/projects").exists(), "the folder must not be created");
 }
+
+/// The ready line goes to stderr once the baseline is armed. It counts the baseline sessions and stdout stays silent.
+#[test]
+fn ready_line_counts_the_baseline_and_stdout_stays_silent() {
+    let d = dir("ready");
+    add(&d, "s0");
+    add(&d, "s1");
+    let mut child = Command::new(BIN)
+        .args(["--watch", "--json", "--claude-code"])
+        .arg(&d)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (tx, rx) = mpsc::channel();
+    let err = child.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        for l in BufReader::new(err).lines().map_while(Result::ok) {
+            if tx.send(l).is_err() {
+                break;
+            }
+        }
+    });
+    let line = rx.recv_timeout(Duration::from_secs(10)).expect("a ready line on stderr");
+    assert_eq!(line, "loopview: ready: 2 sessions in the baseline");
+    let out = child.stdout.take().unwrap();
+    let (otx, orx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for l in BufReader::new(out).lines().map_while(Result::ok) {
+            let _ = otx.send(l);
+        }
+    });
+    sleep(Duration::from_secs(1));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(orx.try_iter().collect::<Vec<_>>(), Vec::<String>::new());
+}
+
+/// `--watch --demo --json` prints the demo board's events once, exits 0, and reads no user data: a fake home with
+/// a real-looking Claude transcript holding a marker must not show in the output.
+#[test]
+fn demo_watch_prints_demo_events_and_reads_no_user_data() {
+    const MARKER: &str = "/fake-user-marker-4d19";
+    let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("watch-demo-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let proj = home.join(".claude/projects/p");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join("u.jsonl"), transcript("user-1").replace("/work/demo", MARKER)).unwrap();
+    let out = Command::new(BIN).args(["--watch", "--json", "--demo"]).env("HOME", &home).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(!text.contains(MARKER) && !text.contains("user-1"), "{text}");
+    let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).expect("NDJSON line")).collect();
+    assert!(lines.iter().any(|e| e["event"] == "session_started"), "{text}");
+    assert!(lines.iter().all(|e| e["schema_version"] == 1), "{text}");
+}

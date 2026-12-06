@@ -463,6 +463,8 @@ pub fn run(
     let mut future_since = BTreeMap::new();
     clamp_future(&mut sessions, &mut future_since, now());
     let mut last = state(&sessions);
+    // Stderr, not the NDJSON stream: the baseline is armed, so a change from now on gets a line.
+    eprintln!("loopview: ready: {} sessions in the baseline", sessions.len());
     let mut last_reached = reached(&rates, now());
     let mut last_usage = usage_crossings(&Usage::new(), &rates, &sessions, now()).1;
     let mut last_denials = denials(&sessions);
@@ -541,9 +543,42 @@ pub fn run(
     }
 }
 
+/// `--watch --demo --json`: the events of the demo board, as if every demo session and limit were new. Pure: it reads
+/// no file, runs no notify watch and no alert, so a demo run touches no user data. It prints once and returns (no
+/// timer); the lines have the same shape as a real watch.
+pub fn demo_stream(sessions: &[Session], rates: &BTreeMap<String, RateLimits>, time: i64, out: &mut impl Write) {
+    let mut events = diff(&State::new(), &state(sessions), time);
+    events.extend(diff_reached(&Reached::new(), &reached(rates, time), sessions, time));
+    events.extend(usage_crossings(&Usage::new(), rates, sessions, time).0);
+    events.extend(diff_denials(&Denials::new(), sessions, time).0);
+    for e in events {
+        if writeln!(out, "{e}").is_err() {
+            return;
+        }
+    }
+    let _ = out.flush();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demo_stream_names_each_demo_session_from_an_empty_baseline() {
+        let (a, b) = (claude_one("a"), claude_one("b"));
+        let mut out = Vec::new();
+        demo_stream(&[a, b], &BTreeMap::new(), 9, &mut out);
+        let lines: Vec<Value> =
+            String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let ids: Vec<&str> =
+            lines.iter().filter(|e| e["event"] == "session_started").filter_map(|e| e["session"].as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert!(lines.iter().all(|e| e["schema_version"] == 1 && e["time"] == 9));
+    }
+
+    fn claude_one(id: &str) -> Session {
+        Session { id: id.into(), source: Source::Claude, ..Default::default() }
+    }
 
     fn denied(id: &str, times: &[i64]) -> Session {
         Session {
