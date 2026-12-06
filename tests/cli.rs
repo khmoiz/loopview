@@ -193,9 +193,20 @@ fn demo_plain_output_equals_the_dev_golden_file() {
         bin().env("TZ", "UTC").env("LOOPVIEW_DEMO_NOW", "1764849570").args(["--demo", "--plain"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8(out.stdout).unwrap();
+    // The zone word comes from `date +%Z`, which differs by OS (Git for Windows prints GMT for UTC). Mask it like Data age.
     let masked: Vec<String> = text
         .lines()
-        .map(|l| if l.starts_with("Data age: ") { "Data age: <masked>".to_string() } else { l.to_string() })
+        .map(|l| {
+            if l.starts_with("Data age: ") {
+                "Data age: <masked>".to_string()
+            } else if let Some(i) = l.find("times in ") {
+                let rest = &l[i + "times in ".len()..];
+                let end = rest.find(':').unwrap();
+                format!("{}times in <zone>{}", &l[..i], &rest[end..])
+            } else {
+                l.to_string()
+            }
+        })
         .collect();
     assert_eq!(masked.join("\n"), DEMO_PLAIN_DEV.trim_end_matches('\n'));
 }
