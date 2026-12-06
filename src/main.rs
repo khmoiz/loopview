@@ -46,6 +46,24 @@ struct Cli {
     /// One JSON object: Flow data, and `sessions` with --claude-code or --codex. Has `schema_version`.
     #[arg(long)]
     json: bool,
+    /// With --json or --plain: keep sessions with activity in the last DURATION (for example 30m, 2h, 1d).
+    #[arg(
+        long,
+        value_name = "DURATION",
+        value_parser = parse_since,
+        allow_hyphen_values = true,
+        conflicts_with_all = ["check", "mcp", "watch", "hook", "statusline", "dry_clean", "clean"]
+    )]
+    since: Option<u64>,
+    /// With --json or --plain: keep the N sessions with the newest activity, newest first.
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = parse_limit,
+        allow_hyphen_values = true,
+        conflicts_with_all = ["check", "mcp", "watch", "hook", "statusline", "dry_clean", "clean"]
+    )]
+    limit: Option<usize>,
     /// TUI only, not --plain: narrow Cards and Flow rows to these terms (any term matches; Esc clears).
     #[arg(long, value_name = "TEXT")]
     filter: Option<String>,
@@ -108,6 +126,50 @@ struct Cli {
     /// The clock of `--demo`, set once at start (not a flag).
     #[arg(skip)]
     demo_now: i64,
+}
+
+/// `--since`: a whole number then `s`, `m`, `h` or `d`. Returns seconds.
+fn parse_since(text: &str) -> Result<u64, String> {
+    let bad = || format!("invalid --since '{text}': use a whole number and s, m, h or d, for example --since 30m");
+    let (digits, unit) = match text.as_bytes().last() {
+        Some(b's') => (&text[..text.len() - 1], 1),
+        Some(b'm') => (&text[..text.len() - 1], 60),
+        Some(b'h') => (&text[..text.len() - 1], 3600),
+        Some(b'd') => (&text[..text.len() - 1], 86_400),
+        _ => return Err(bad()),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    let n: u64 = digits.parse().map_err(|_| bad())?;
+    n.checked_mul(unit).ok_or_else(bad)
+}
+
+/// `--limit`: a whole number of 1 or more.
+fn parse_limit(text: &str) -> Result<usize, String> {
+    let bad = || format!("invalid --limit '{text}': use a whole number of 1 or more, for example --limit 20");
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    match text.parse::<usize>() {
+        Ok(n) if n >= 1 => Ok(n),
+        _ => Err(bad()),
+    }
+}
+
+/// Keeps the sessions active in the last `since` seconds, then the newest `limit` (by `last_record`, newest first).
+/// A session with no activity time fails `since` and sorts last. Returns how many sessions were left out.
+fn window_sessions(sessions: &mut Vec<claude::Session>, since: Option<u64>, limit: Option<usize>, now: i64) -> usize {
+    let before = sessions.len();
+    if let Some(secs) = since {
+        let cutoff = now.saturating_sub(i64::try_from(secs).unwrap_or(i64::MAX));
+        sessions.retain(|s| s.last_record.is_some_and(|t| t >= cutoff));
+    }
+    if let Some(n) = limit {
+        sessions.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+        sessions.truncate(n);
+    }
+    before - sessions.len()
 }
 
 /// The clock of `--demo`: the wall clock at start. `LOOPVIEW_DEMO_NOW` (epoch seconds) pins it, for the tests.
@@ -478,6 +540,15 @@ fn view(cli: &Cli) -> ExitCode {
         metrics.rate_limits = rates;
         metrics.sessions = sessions;
     }
+    let text_out = cli.json || cli.plain || !std::io::stdout().is_terminal();
+    if (cli.since.is_some() || cli.limit.is_some()) && !text_out {
+        eprintln!(
+            "loopview: --since and --limit need --json or --plain, e.g. loopview --hermes --json --since 1h --limit 20"
+        );
+        return ExitCode::from(2);
+    }
+    // --since and --limit narrow what --json and --plain print. The TUI keeps every session.
+    let left_out = if text_out { window_sessions(&mut metrics.sessions, cli.since, cli.limit, now) } else { 0 };
     if cli.json {
         let mut app = App::new(metrics, file, cli.board.clone(), now);
         if let Some(flow) = cli.flow.clone() {
@@ -486,7 +557,12 @@ fn view(cli: &Cli) -> ExitCode {
         app.reload_flow();
         let sessions = sessions_on.then_some(app.metrics.sessions.as_slice());
         return match plain::json(&app, sessions, cli.session.as_deref()) {
-            Ok(Some(value)) => {
+            Ok(Some(mut value)) => {
+                if sessions_on && left_out > 0 {
+                    if let serde_json::Value::Object(map) = &mut value {
+                        map.insert("truncated".into(), serde_json::Value::from(left_out));
+                    }
+                }
                 println!("{value}");
                 ExitCode::SUCCESS
             }

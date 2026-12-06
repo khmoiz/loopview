@@ -16,6 +16,11 @@
         "$ref": "#/$defs/session"
       }
     },
+    "truncated": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Present only with --since or --limit when the filter left out sessions: the count left out. Absent when nothing was left out."
+    },
     "generated_at": {
       "type": "integer",
       "description": "Epoch seconds of the view. rate_limits are read at this time: a window age is generated_at minus observed_at (a negative age counts as 0)."
