@@ -203,6 +203,44 @@ fn running_ended_and_stalled_subagents_get_alive_gone_and_stalled() {
 }
 
 #[test]
+fn an_ended_session_is_gone_on_its_end_time_inside_the_since_window() {
+    // Last activity 7250 s old, ended 7100 s old: the window time is the end (7100 s), inside 2 h. Health must be gone.
+    let now = epoch_now();
+    let rows = format!(
+        "INSERT INTO sessions (id, source, started_at, ended_at, last_activity_at, end_reason, model, billing_provider, message_count, tool_call_count)
+        VALUES ('w-end', 'cli', {s}, {e}, {a}, 'agent_close', 'claude-test-1', 'acme', 2, 0);
+        INSERT INTO session_model_usage (session_id, model, billing_provider, input_tokens, output_tokens)
+        VALUES ('w-end', 'claude-test-1', 'acme', 1, 1);",
+        s = now - 9000,
+        e = now - 7100,
+        a = now - 7250,
+    );
+    let db = build_db("window-end", &rows);
+    let out = Command::new(BIN)
+        .args(["--hermes"])
+        .arg(&db)
+        .args(["--json", "--since", "2h"])
+        .output()
+        .expect("loopview runs");
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    let rows = v["sessions"].as_array().expect("sessions");
+    let row = rows.iter().find(|r| r["id"] == "w-end").expect("the window keeps the ended session");
+    assert_eq!(row["health"], "gone");
+}
+
+#[test]
+fn a_session_with_no_time_is_no_data_not_null() {
+    let mut s = loopview::claude::Session {
+        id: "t-none".into(),
+        source: loopview::claude::Source::Hermes,
+        ..Default::default()
+    };
+    loopview::hermes::set_health(&mut s, epoch_now());
+    assert_eq!(s.health, Some("no data"));
+}
+
+#[test]
 fn an_ended_session_reports_reaped_in_the_json() {
     let db = build_db("reaped", &health_rows(epoch_now()));
     let out = Command::new(BIN).args(["--hermes"]).arg(&db).arg("--json").output().expect("loopview runs");

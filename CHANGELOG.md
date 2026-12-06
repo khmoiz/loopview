@@ -41,6 +41,7 @@ One line per change. Issue and PR numbers are in brackets.
 - Fixed: `[rules]` follow-ups from #357: a test sends custom `usage_thresholds` through `watch::run`, a duplicate key prints one line at `--watch` start, and a `[rules]` read error prints one line. Issue #358.
 - Fixed: the TUI measures Indic, Thai and Arabic titles by display width and cuts them only at grapheme-cluster boundaries. Issue #363.
 - Added: a key with no action (for example `x`, `z` or `/`) shows a short footer hint, `x: no action here; ? lists keys`, until the next key press. Issue #309.
+- Fixed: a Hermes session in the default `--since` window always has a health value, never null. Health uses the window time (newest of activity, end and start). An ended session is `gone` at any age. A session with no time is `no data`. A session with no end older than 2 hours shows `-`, as Claude sessions do. Issue #390.
 
 ## v0.15.1
 
