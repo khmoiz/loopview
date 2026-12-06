@@ -645,7 +645,7 @@ fn system_of(v: &Value) -> System {
 
 /// Reads a flow file. Errors name the path and the fix.
 pub fn load_flow(path: &Path) -> Result<Flow, String> {
-    const FIX: &str = "Fix: write this file (see demo/flow.json).";
+    const FIX: &str = "Fix: write this file, or try loopview --demo. Schema: https://github.com/khmoiz/loopview/blob/main/docs/schema/flow.schema.json";
     let shown = path.display();
     let body = std::fs::read_to_string(path).map_err(|e| {
         let reason = match e.kind() {
@@ -969,7 +969,7 @@ pub fn default_file() -> PathBuf {
 
 /// Reads and parses a metrics file. Errors are one line that names the path and the fix.
 pub fn load(path: &Path) -> Result<Metrics, String> {
-    const FIX: &str = "Fix: write this file (see demo/metrics.json).";
+    const FIX: &str = "Fix: write this file, or try loopview --demo. Schema: https://github.com/khmoiz/loopview/blob/main/docs/schema/metrics.schema.json";
     let shown = path.display();
     let body = std::fs::read_to_string(path).map_err(|e| {
         let reason = match e.kind() {

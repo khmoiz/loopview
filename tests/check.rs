@@ -111,7 +111,19 @@ fn a_missing_metrics_file_is_an_error() {
     assert_eq!(code, Some(1), "{out}");
     assert!(finding(&out, "error", "file-missing"), "{out}");
     assert!(finding(&out, "warn", "file-missing"), "a missing flow or queue file is a warning:\n{out}");
-    assert!(out.contains("Fix: copy the shape of demo/metrics.json"), "{out}");
+    assert!(
+        out.contains(
+            "Fix: copy the shape in https://github.com/khmoiz/loopview/blob/main/docs/schema/metrics.schema.json"
+        ),
+        "{out}"
+    );
+    assert!(!has_repo_path(&out), "repo-relative path in --check output:\n{out}");
+}
+
+/// True when a word in `text` is a repo-relative `demo/` or `docs/` path (a URL is not one).
+fn has_repo_path(text: &str) -> bool {
+    text.split(|c: char| c.is_whitespace() || "()<>\"'".contains(c))
+        .any(|w| w.starts_with("demo/") || w.starts_with("docs/"))
 }
 
 #[test]
@@ -407,5 +419,11 @@ fn check_with_missing_actions_config_equals_clean_home_with_no_env_override() {
 fn check_names_the_schema_once_for_a_file_with_findings() {
     let (_, out) = planted();
     assert!(out.lines().any(|l| l.starts_with("error metrics ")), "{out}");
-    assert_eq!(out.matches("schema for metrics: docs/schema/metrics.schema.json").count(), 1, "{out}");
+    assert_eq!(
+        out.matches("schema for metrics: https://github.com/khmoiz/loopview/blob/main/docs/schema/metrics.schema.json")
+            .count(),
+        1,
+        "{out}"
+    );
+    assert!(!has_repo_path(&out), "repo-relative path in --check output:\n{out}");
 }

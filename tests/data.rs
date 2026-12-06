@@ -38,7 +38,7 @@ fn truncated_json_is_one_clear_error() {
 fn load_names_the_path_and_the_fix() {
     let e = data::load(Path::new("tests/fixtures/no_such_file.json")).unwrap_err();
     assert!(e.contains("no_such_file.json"), "{e}");
-    assert!(e.contains("demo/metrics.json"), "{e}");
+    assert!(e.contains("--demo") && e.contains("docs/schema/metrics.schema.json"), "{e}");
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn flow_file_errors_name_the_problem_on_one_line() {
     let e = data::parse_flow(r#"{"generated": "x", "cards": []}"#).unwrap_err();
     assert!(e.contains("board is missing"), "{e}");
     let e = data::load_flow(Path::new("tests/fixtures/no_flow.json")).unwrap_err();
-    assert!(e.contains("no_flow.json") && e.contains("demo/flow.json"), "{e}");
+    assert!(e.contains("no_flow.json") && e.contains("--demo") && e.contains("docs/schema/flow.schema.json"), "{e}");
 }
 
 #[test]

@@ -1073,7 +1073,7 @@ fn missing_flow_file_says_what_to_run() {
     app.reload_flow();
     let text = screen_text(&app, 130, 40);
     assert!(text.contains("no_such_flow.json"), "{text}");
-    assert!(text.contains("demo/flow.json"), "{text}");
+    assert!(text.contains("--demo"), "{text}");
 }
 
 #[test]
@@ -2246,7 +2246,7 @@ fn plain_request_times_and_the_header_show_one_clock_and_zone() {
         let stamp = data::local_stamp(t, offset);
         assert!(row.contains(&format!("metrics {stamp} {zone}")), "header lacks metrics {stamp} {zone}: {row}");
         assert!(
-            row.contains(&format!("read {}", &clock[..5])),
+            row.contains(&format!("checked {}", &clock[..5])),
             "header read time is not {} at {zone}: {row}",
             &clock[..5]
         );
