@@ -17,7 +17,7 @@ fn old_format_counts_turns_tools_errors_and_peak() {
     assert_eq!(s.model.as_deref(), Some("model-a"));
     assert_eq!((s.turns, s.tool_calls, s.tool_errors), (2, 2, 1));
     // max(10+100+20, 5+200+10)
-    assert_eq!(s.peak_prompt_tokens, 215);
+    assert_eq!(s.peak_prompt_tokens, Some(215));
     assert_eq!((s.tokens_in, s.tokens_out), (345, 12));
     assert_eq!(s.tools.get("Read"), Some(&1));
     assert_eq!(s.tools.get("Bash"), Some(&1));
@@ -33,7 +33,7 @@ fn new_format_counts_a_split_response_once_and_skips_synthetic() {
     assert_eq!((s.tool_calls, s.tool_errors), (2, 1));
     assert_eq!(s.tokens_in, (3 + 1000 + 50) + (4 + 1100));
     assert_eq!(s.tokens_out, 9 + 3);
-    assert_eq!(s.peak_prompt_tokens, 1104);
+    assert_eq!(s.peak_prompt_tokens, Some(1104));
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn malformed_lines_are_skipped_and_counted() {
     let i = claude::read_dir(Path::new(DIR));
     assert_eq!((i.files, i.sessions.len(), i.malformed), (4, 4, 2));
     let s = session(&i.sessions, "0000000000ba");
-    assert_eq!((s.turns, s.peak_prompt_tokens), (3, 9));
+    assert_eq!((s.turns, s.peak_prompt_tokens), (3, Some(9)));
 }
 
 #[test]

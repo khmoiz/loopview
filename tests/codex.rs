@@ -31,15 +31,15 @@ fn prompt_is_input_tokens_only() {
     let s = session(&i.sessions, "0001");
     // Cached input is already inside input_tokens; it is not added again.
     assert_eq!(s.requests.iter().map(|r| r.prompt).collect::<Vec<_>>(), [1000, 1500]);
-    assert_eq!((s.peak_prompt_tokens, s.tokens_in, s.tokens_out), (1500, 2500, 50));
+    assert_eq!((s.peak_prompt_tokens, s.tokens_in, s.tokens_out), (Some(1500), 2500, 50));
 }
 
 #[test]
 fn subagent_file_keeps_its_own_id_and_no_git_file_reads() {
     let i = codex::read_dir(Path::new(DIR));
     let sub = session(&i.sessions, "0002");
-    assert_eq!((sub.model.as_deref(), sub.turns, sub.peak_prompt_tokens), (Some("model-y"), 1, 400));
-    assert_eq!(session(&i.sessions, "0003").peak_prompt_tokens, 50);
+    assert_eq!((sub.model.as_deref(), sub.turns, sub.peak_prompt_tokens), (Some("model-y"), 1, Some(400)));
+    assert_eq!(session(&i.sessions, "0003").peak_prompt_tokens, Some(50));
 }
 
 #[test]

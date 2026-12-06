@@ -324,7 +324,7 @@ fn plain_session_lines_show_health_after_peak() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(plain_line(&text, "h-alive").contains(" peak 0 health alive"), "{text}");
+    assert!(plain_line(&text, "h-alive").contains(" peak - health alive"), "{text}");
     assert!(plain_line(&text, "h-stalled").contains(" health stalled"), "{text}");
     assert!(plain_line(&text, "h-gone").contains(" health gone"), "{text}");
     assert!(plain_line(&text, "h-old").contains(" health -"), "{text}");
@@ -362,4 +362,29 @@ fn plain_with_missing_queue_flag_file_still_reports_it() {
         .unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains(&format!("queue data missing: {}", missing.display())), "{text}");
+}
+
+/// Hermes stores no per-call prompt size: the peak is unknown, never 0. `--plain` prints `peak -`.
+#[test]
+fn hermes_plain_peak_is_unknown_not_zero() {
+    let db = build_db("peak-plain", ROWS);
+    let out = Command::new(BIN).args(["--hermes"]).arg(&db).arg("--plain").output().expect("loopview runs");
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    for id in ["s-a", "s-b", "s-c", "s-d"] {
+        assert!(plain_line(&text, id).contains(" peak - health"), "{text}");
+        assert!(!plain_line(&text, id).contains(" peak 0 "), "{text}");
+    }
+}
+
+/// `--json` gives null for an unknown Hermes peak, not 0.
+#[test]
+fn hermes_json_peak_is_null() {
+    let db = build_db("peak-json", ROWS);
+    let out = Command::new(BIN).args(["--hermes"]).arg(&db).arg("--json").output().expect("loopview runs");
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    let rows = v["sessions"].as_array().expect("sessions");
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|r| r["peak_prompt_tokens"] == serde_json::Value::Null), "{v}");
 }

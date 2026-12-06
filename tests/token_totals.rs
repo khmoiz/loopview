@@ -36,7 +36,7 @@ fn split_response_with_one_request_id_counts_once_with_max_per_field() {
     assert_eq!(s.tokens_in, 2157);
     assert_eq!(input_sum(s), s.tokens_in);
     assert_eq!(s.tokens_out, 9 + 3);
-    assert_eq!(s.peak_prompt_tokens, 1104, "peak is the largest request: req_b (req_a is 1053)");
+    assert_eq!(s.peak_prompt_tokens, Some(1104), "peak is the largest request: req_b (req_a is 1053)");
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn compacted_transcript_sums_every_request_across_the_boundary() {
     assert_eq!(s.tokens_in, 2183);
     assert_eq!(input_sum(s), s.tokens_in);
     assert_eq!(s.tokens_out, 20 + 30 + 40);
-    assert_eq!(s.peak_prompt_tokens, 982);
+    assert_eq!(s.peak_prompt_tokens, Some(982));
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn codex_cached_input_is_inside_input_and_a_repeated_response_counts_once() {
     assert_eq!(s.tokens_in, 1000 + 1500, "cached input is inside input_tokens, so the total is unchanged");
     assert_eq!(input_sum(s), s.tokens_in);
     assert_eq!(s.tokens_out, 50 + 30);
-    assert_eq!(s.peak_prompt_tokens, 1500);
+    assert_eq!(s.peak_prompt_tokens, Some(1500));
 }
 
 /// Codex's own running total (`info.total_token_usage`, last record) is the thread total. The per-response

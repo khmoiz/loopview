@@ -141,9 +141,9 @@
           "description": "Tool results that were errors."
         },
         "peak_prompt_tokens": {
-          "type": "integer",
+          "type": ["integer", "null"],
           "minimum": 0,
-          "description": "Largest prompt of one model call: uncached input plus cache read plus cache write. Output tokens do not count."
+          "description": "Largest prompt of one model call: uncached input plus cache read plus cache write. Output tokens do not count. null when the source has no per-call prompt size (Hermes)."
         },
         "input_tokens": {
           "type": [

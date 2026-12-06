@@ -160,6 +160,8 @@ fn read_db_kind(db: &Path) -> Result<Ingest, (&'static str, String)> {
                 cwd: r.cwd.filter(|c| !c.trim().is_empty()),
                 branch: r.branch.filter(|b| !b.trim().is_empty()),
                 repo: r.repo_root.as_deref().and_then(repo_name),
+                // Hermes stores no per-call prompt size, so its peak is unknown (never 0).
+                peak_prompt_tokens: None,
                 tokens_in: r.prompt,
                 tokens_out: r.output,
                 input_tokens: r.fresh,

@@ -30,8 +30,8 @@ pub struct Session {
     pub tool_errors: u64,
     /// Tool name to call count.
     pub tools: BTreeMap<String, u64>,
-    /// Max over requests of input plus cache read plus cache write.
-    pub peak_prompt_tokens: u64,
+    /// Max over requests of input plus cache read plus cache write. None when the source has no per-call size (Hermes).
+    pub peak_prompt_tokens: Option<u64>,
     /// Codex: responses at a compaction. They add on top of the running total. 0 for other sources.
     pub compaction_calls: u64,
     /// Sum of `tokens_in` (fresh input, cache read, cache write). Kept for schema v1 callers.
@@ -1011,7 +1011,7 @@ pub fn demo_sessions(text: &str, now: i64) -> Vec<Session> {
                 tools: o.get("tools").and_then(Value::as_object).map_or_else(BTreeMap::new, |m| {
                     m.iter().map(|(k, c)| (k.clone(), c.as_u64().unwrap_or(0))).collect()
                 }),
-                peak_prompt_tokens: n(o, "peak_prompt_tokens"),
+                peak_prompt_tokens: Some(n(o, "peak_prompt_tokens")),
                 tokens_in: n(o, "tokens_in"),
                 tokens_out: n(o, "tokens_out"),
                 // The demo file holds only the totals: the four kinds are unknown there, so they are null.
@@ -1850,6 +1850,8 @@ fn skip_rest_of_line(r: &mut impl BufRead) -> std::io::Result<()> {
 
 fn finish(a: Acc) -> Session {
     let mut s = a.s;
+    // Claude always has a peak (0 when no request has a prompt), so it is never unknown.
+    s.peak_prompt_tokens.get_or_insert(0);
     // The model-prefix table gives the provider. A non-Claude model (or none) stays None.
     s.provider = crate::hermes::provider_for(None, s.model.as_deref());
     a.streak.apply(&mut s);
@@ -1865,7 +1867,7 @@ fn finish(a: Acc) -> Session {
             (r.prompt, r.output) = (prompt, o);
             (r.input_tokens, r.cache_read_tokens, r.cache_write_tokens) = (i_req, cr_req, cw_req);
         }
-        s.peak_prompt_tokens = s.peak_prompt_tokens.max(prompt);
+        s.peak_prompt_tokens = Some(s.peak_prompt_tokens.unwrap_or(0).max(prompt));
         s.tokens_in = s.tokens_in.saturating_add(prompt);
         s.tokens_out = s.tokens_out.saturating_add(o);
     }
