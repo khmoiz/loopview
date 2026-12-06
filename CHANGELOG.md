@@ -42,6 +42,8 @@ One line per change. Issue and PR numbers are in brackets.
 - Fixed: the TUI measures Indic, Thai and Arabic titles by display width and cuts them only at grapheme-cluster boundaries. Issue #363.
 - Added: a key with no action (for example `x`, `z` or `/`) shows a short footer hint, `x: no action here; ? lists keys`, until the next key press. Issue #309.
 
+- Fixed: a Hermes session in the `--since` window always has a health value, never null. Health uses the window time (newest of activity, end and start). An ended session is `gone` at any age; a session with no time is `no data`. Issue #390.
+
 ## v0.15.1
 
 - Fixed: Cards gives the title column the free width at 120 columns too: the list is wider, so titles are not cut to one word. Issue #340.
