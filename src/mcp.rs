@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use crate::claude::{Session, Source};
 use crate::plain::{session_json, SCHEMA_VERSION};
+use crate::tier::{self, Tier};
 
 /// Protocol versions this server speaks, newest first. An initialize request for one of these gets it back.
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -66,19 +67,21 @@ fn read_capped<R: BufRead>(input: &mut R, max: usize) -> std::io::Result<Line> {
 }
 
 /// Reads requests from `input` and writes replies to `output` until input ends. `load` reads the sessions and the
-/// known card ids on each tools/call (no cache). `now` gives epoch seconds for the time-window tools.
+/// known card ids on each tools/call (no cache). `now` gives epoch seconds for the time-window tools. `tier` is fixed
+/// for the whole server run.
 pub fn serve<R: BufRead, W: Write>(
     mut input: R,
     mut output: W,
     mut load: impl FnMut() -> Loaded,
     now: impl Fn() -> i64,
+    tier: Tier,
 ) -> std::io::Result<()> {
     loop {
         let reply = match read_capped(&mut input, MAX_LINE)? {
             Line::Eof => break,
             Line::TooLong => Some(error_reply(Value::Null, INVALID_REQUEST, "Line over 1 MiB")),
             Line::Text(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => None,
-            Line::Text(bytes) => handle_line(&bytes, &mut load, &now),
+            Line::Text(bytes) => handle_line(&bytes, &mut load, &now, tier),
         };
         if let Some(reply) = reply {
             writeln!(output, "{reply}")?;
@@ -89,7 +92,7 @@ pub fn serve<R: BufRead, W: Write>(
 }
 
 /// One reply for one input line. None for a notification (no id) and for a client reply (`result`/`error`).
-fn handle_line(line: &[u8], load: &mut impl FnMut() -> Loaded, now: &impl Fn() -> i64) -> Option<Value> {
+fn handle_line(line: &[u8], load: &mut impl FnMut() -> Loaded, now: &impl Fn() -> i64, tier: Tier) -> Option<Value> {
     let msg: Value = match serde_json::from_slice(line) {
         Ok(v) => v,
         Err(_) => return Some(error_reply(Value::Null, PARSE_ERROR, "Parse error")),
@@ -126,7 +129,7 @@ fn handle_line(line: &[u8], load: &mut impl FnMut() -> Loaded, now: &impl Fn() -
         "initialize" => Ok(initialize(&params)),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": tools()})),
-        "tools/call" => tools_call(&params, load, now),
+        "tools/call" => tools_call(&params, load, now, tier),
         _ => return Some(error_reply(id, METHOD_NOT_FOUND, "Method not found")),
     };
     Some(match result {
@@ -160,7 +163,7 @@ fn limit_schema() -> Value {
 }
 
 fn tools() -> Value {
-    let read_only = json!({"readOnlyHint": true});
+    let read_only = json!({"readOnlyHint": true, "openWorldHint": false});
     json!([
         {
             "name": "list_sessions",
@@ -214,6 +217,7 @@ fn tools_call(
     params: &Value,
     load: &mut impl FnMut() -> Loaded,
     now: &impl Fn() -> i64,
+    tier: Tier,
 ) -> Result<Value, (i64, String)> {
     let name = params
         .get("name")
@@ -232,18 +236,16 @@ fn tools_call(
     if !unreadable.is_empty() {
         return Ok(tool_result(&json!(unreadable.join("; ")), true));
     }
+    let at = now();
     let outcome = match name {
-        "list_sessions" => {
-            let at = now();
-            list_sessions(args, &sessions, &ids, &pins).map(|mut v| {
-                v["rate_limits"] = crate::plain::rates_json(&rates, at);
-                v["generated_at"] = json!(at);
-                v
-            })
-        }
-        "get_session" => get_session(args, &sessions, &ids),
+        "list_sessions" => list_sessions(args, &sessions, &ids, &pins, tier, at).map(|mut v| {
+            v["rate_limits"] = crate::plain::rates_json(&rates, at);
+            v["generated_at"] = json!(at);
+            v
+        }),
+        "get_session" => get_session(args, &sessions, &ids, tier, at),
         "health" => Ok(health(&sessions)),
-        _ => recent_errors(args, &sessions, now(), &ids),
+        _ => recent_errors(args, &sessions, at, &ids, tier),
     };
     Ok(match outcome {
         Ok(value) => tool_result(&value, false),
@@ -309,24 +311,38 @@ fn newest_first<'a>(mut sessions: Vec<&'a Session>, pins: &BTreeSet<String>) -> 
 pub type Loaded =
     (Vec<Session>, Vec<String>, BTreeMap<String, crate::ratelimit::RateLimits>, Vec<String>, BTreeSet<String>);
 
-/// `total` = matches, `returned` = rows in the reply, `sessions` = the newest rows.
+/// `total` = matches, `returned` = rows in the reply, `sessions` = the newest rows. Each row is in `tier`'s shape.
 fn bounded_reply(
     matches: Vec<&Session>,
     limit: usize,
     requests: bool,
     ids: &[String],
     pins: &BTreeSet<String>,
+    tier: Tier,
+    now: i64,
 ) -> Value {
     let total = matches.len();
     let rows: Vec<Value> = newest_first(matches, pins)
         .into_iter()
         .take(limit)
-        .map(|s| session_json(s, crate::cardlink::card_of(s, ids), requests.then_some(s.requests.as_slice())))
+        .map(|s| match tier {
+            Tier::Summary => tier::summary(s, pins.contains(&s.id), now),
+            Tier::Detail => {
+                session_json(s, crate::cardlink::card_of(s, ids), requests.then_some(s.requests.as_slice()))
+            }
+        })
         .collect();
     json!({"schema_version": SCHEMA_VERSION, "total": total, "returned": rows.len(), "sessions": rows})
 }
 
-fn list_sessions(args: &Value, sessions: &[Session], ids: &[String], pins: &BTreeSet<String>) -> Result<Value, String> {
+fn list_sessions(
+    args: &Value,
+    sessions: &[Session],
+    ids: &[String],
+    pins: &BTreeSet<String>,
+    tier: Tier,
+    now: i64,
+) -> Result<Value, String> {
     let source = match args.get("source") {
         None | Some(Value::Null) => None,
         Some(v) => match v.as_str() {
@@ -344,18 +360,21 @@ fn list_sessions(args: &Value, sessions: &[Session], ids: &[String], pins: &BTre
             Some(_) => s.source == Source::Codex,
         })
         .collect();
-    let mut reply = bounded_reply(matches, limit, false, ids, pins);
-    // Every row says whether it is pinned. The field is always a bool: the pins file fills it.
-    if let Some(rows) = reply["sessions"].as_array_mut() {
-        for row in rows {
-            let pinned = row["id"].as_str().is_some_and(|id| pins.contains(id));
-            row["pinned"] = json!(pinned);
+    let mut reply = bounded_reply(matches, limit, false, ids, pins, tier, now);
+    // Every detail row says whether it is pinned. The field is always a bool: the pins file fills it.
+    // A summary row sets `pinned` only when the session is pinned (tier::summary).
+    if tier == Tier::Detail {
+        if let Some(rows) = reply["sessions"].as_array_mut() {
+            for row in rows {
+                let pinned = row["id"].as_str().is_some_and(|id| pins.contains(id));
+                row["pinned"] = json!(pinned);
+            }
         }
     }
     Ok(reply)
 }
 
-fn get_session(args: &Value, sessions: &[Session], ids: &[String]) -> Result<Value, String> {
+fn get_session(args: &Value, sessions: &[Session], ids: &[String], tier: Tier, now: i64) -> Result<Value, String> {
     let prefix = args.get("id").and_then(Value::as_str).ok_or("get_session needs an id string")?;
     // An empty prefix would match every session and dump every request: same rule as --session.
     if prefix.is_empty() {
@@ -365,7 +384,7 @@ fn get_session(args: &Value, sessions: &[Session], ids: &[String]) -> Result<Val
     if matches.is_empty() {
         return Err(format!("No session id starts with {prefix}"));
     }
-    Ok(bounded_reply(matches, MAX_GET, true, ids, &BTreeSet::new()))
+    Ok(bounded_reply(matches, MAX_GET, true, ids, &BTreeSet::new(), tier, now))
 }
 
 fn health(sessions: &[Session]) -> Value {
@@ -384,7 +403,7 @@ fn health(sessions: &[Session]) -> Value {
     })
 }
 
-fn recent_errors(args: &Value, sessions: &[Session], now: i64, ids: &[String]) -> Result<Value, String> {
+fn recent_errors(args: &Value, sessions: &[Session], now: i64, ids: &[String], tier: Tier) -> Result<Value, String> {
     let hours = match args.get("hours") {
         None | Some(Value::Null) => DEFAULT_HOURS,
         Some(v) => v.as_f64().filter(|h| *h > 0.0).ok_or("hours must be a number above 0")?,
@@ -394,7 +413,7 @@ fn recent_errors(args: &Value, sessions: &[Session], now: i64, ids: &[String]) -
     let since = now - window.min(i64::MAX / 2);
     let matches: Vec<&Session> =
         sessions.iter().filter(|s| s.tool_errors > 0 && s.last_record.is_some_and(|t| t >= since)).collect();
-    let mut reply = bounded_reply(matches, limit, false, ids, &BTreeSet::new());
+    let mut reply = bounded_reply(matches, limit, false, ids, &BTreeSet::new(), tier, now);
     reply["hours"] = json!(hours);
     reply["window_s"] = json!(window);
     Ok(reply)
@@ -416,6 +435,7 @@ mod tests {
             &mut out,
             || (sessions.clone(), Vec::new(), BTreeMap::new(), Vec::new(), BTreeSet::new()),
             || 1_000_000,
+            Tier::Detail,
         )
         .unwrap();
         serde_json::from_slice(out.split(|b| *b == b'\n').next().unwrap()).unwrap()
@@ -424,9 +444,15 @@ mod tests {
     #[test]
     fn list_sessions_names_the_card_of_each_session() {
         let linked = Session { cwd: Some("/w/t_api12".into()), ..sess("s1", 1000, 0) };
-        let reply =
-            list_sessions(&json!({}), &[linked, sess("s2", 900, 0)], &["t_api12".to_string()], &BTreeSet::new())
-                .unwrap();
+        let reply = list_sessions(
+            &json!({}),
+            &[linked, sess("s2", 900, 0)],
+            &["t_api12".to_string()],
+            &BTreeSet::new(),
+            Tier::Detail,
+            0,
+        )
+        .unwrap();
         assert_eq!(reply["sessions"][0]["card"], json!("t_api12"));
         assert!(reply["sessions"][1]["card"].is_null());
     }

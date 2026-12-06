@@ -15,7 +15,7 @@ use loopview::rules;
 use loopview::theme::Theme;
 use loopview::usage_check;
 use loopview::{claude, codex, gitinfo, hermes, ratelimit, worktree_disk};
-use loopview::{data, disk, mcp, plain, scope, session_source, ui, watch};
+use loopview::{data, disk, mcp, plain, scope, session_source, tier, ui, watch};
 use ratatui::crossterm::event::{self, DisableFocusChange, EnableFocusChange, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
 
@@ -70,6 +70,9 @@ struct Cli {
     /// With --scope self or children: the caller's session id (exact). Not --session (request rows).
     #[arg(long = "as", value_name = "ID")]
     as_id: Option<String>,
+    /// With --json or --mcp: `summary` (short rows) or `detail` (default). Fixed at start.
+    #[arg(long, value_name = "TIER", value_parser = tier::parse)]
+    tier: Option<tier::Tier>,
     /// TUI only, not --plain: narrow Cards and Flow rows to these terms (any term matches; Esc clears).
     #[arg(long, value_name = "TEXT")]
     filter: Option<String>,
@@ -169,6 +172,11 @@ fn parse_limit(text: &str) -> Result<usize, String> {
 /// The scope the flags name. Checked before this runs, so an absent flag means all.
 fn scope_of(cli: &Cli) -> scope::Scope {
     cli.scope.unwrap_or(scope::Scope::All)
+}
+
+/// The tier the flags name. An absent `--tier` means detail.
+fn tier_of(cli: &Cli) -> tier::Tier {
+    cli.tier.unwrap_or_default()
 }
 
 /// Keeps the sessions active in the last `since` seconds, then the newest `limit` (by `last_record`, newest first).
@@ -434,6 +442,14 @@ fn view(cli: &Cli) -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    if cli.tier.is_some() && (!(cli.json || cli.mcp) || cli.watch) {
+        eprintln!("loopview: --tier needs --json or --mcp (not --watch), e.g. loopview --hermes --json --tier summary");
+        return ExitCode::from(2);
+    }
+    if cli.session.is_some() && tier_of(cli) == tier::Tier::Summary {
+        eprintln!("loopview: --session needs --tier detail: summary rows have no requests");
+        return ExitCode::from(2);
+    }
     if cli.mcp {
         return serve_mcp(cli);
     }
@@ -592,6 +608,13 @@ fn view(cli: &Cli) -> ExitCode {
         let sessions = sessions_on.then_some(app.metrics.sessions.as_slice());
         return match plain::json(&app, sessions, cli.session.as_deref()) {
             Ok(Some(mut value)) => {
+                if sessions_on && tier_of(cli) == tier::Tier::Summary {
+                    // Summary rows replace the detail rows. Pins are read here, as --mcp reads them per call.
+                    let pins: std::collections::BTreeSet<String> =
+                        if cli.demo { Default::default() } else { loopview::pins::load(&loopview::pins::path()).ids };
+                    let rows = app.metrics.sessions.iter().map(|s| tier::summary(s, pins.contains(&s.id), now));
+                    value["sessions"] = serde_json::Value::Array(rows.collect());
+                }
                 if sessions_on && left_out > 0 {
                     if let serde_json::Value::Object(map) = &mut value {
                         map.insert("truncated".into(), serde_json::Value::from(left_out));
@@ -703,7 +726,7 @@ fn serve_mcp(cli: &Cli) -> ExitCode {
         (sessions, mcp_card_ids(cli), rates, unreadable, pins)
     };
     let stdin = std::io::stdin().lock();
-    match mcp::serve(stdin, std::io::stdout().lock(), load, now_epoch) {
+    match mcp::serve(stdin, std::io::stdout().lock(), load, now_epoch, tier_of(cli)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("loopview: {e}");
