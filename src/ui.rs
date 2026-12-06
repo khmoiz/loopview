@@ -1165,7 +1165,9 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let ids = crate::cardlink::known_ids(app);
     let visible = app.visible_cards();
     let nat = cards_natural(app, &visible);
-    let (list, detail) = if cards_is_side_by_side(app, area.width) {
+    let (list, detail) = if !app.cards_detail {
+        (area, area)
+    } else if cards_is_side_by_side(app, area.width) {
         let [l, d] = Layout::horizontal([Constraint::Length(cards_list_width(app, area.width)), Constraint::Min(0)])
             .spacing(CARDS_GAP)
             .areas(area);
@@ -1263,6 +1265,10 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         )),
         legend_area,
     );
+    // Hidden with i: the list takes the whole body and no Detail pane is drawn.
+    if !app.cards_detail {
+        return;
+    }
     let detail_body = section(f, detail, "Selected card", t);
     match visible.get(app.selected()) {
         None => no_data(f, detail_body, "No card matches the filter. Press f to change it.", t),
@@ -3554,7 +3560,8 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
     }
     match app.page {
         Page::Flow => keys.extend([("g", "lane"), ("d", "done list")]),
-        Page::Cards => keys.extend([("s", "sort"), ("f", "filter")]),
+        // i goes first: the footer drops keys from the right, so the lowest-value hint (f filter) goes first at 80 columns.
+        Page::Cards => keys.extend([("i", "detail"), ("s", "sort"), ("f", "filter")]),
         Page::Sessions if app.session.is_none() => keys.push(("s", "sort")),
         _ => {}
     }
@@ -4157,6 +4164,7 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
         "s (Cards)          sort: worst state or card id",
         "s (Sessions)       sort: newest, peak prompt, errors, turns",
         "f (Cards)          cycle the filter",
+        "i (Cards)          show or hide the Selected card pane",
         "g (Flow)           cycle the lane",
         "d (Flow)           toggle the done list",
         "r                  reload the metrics and session sources",
@@ -4172,7 +4180,9 @@ fn help(f: &mut Frame, area: Rect, t: &Theme, actions: &[String]) {
     let h = (lines.len() as u16 + 2).min(area.height);
     let rect =
         Rect::new(area.x + (area.width.saturating_sub(w)) / 2, area.y + (area.height.saturating_sub(h)) / 2, w, h);
-    f.render_widget(Clear, rect);
+    // Clear one column past the right border too: a list cell that ends there would show beside the box.
+    let clear = Rect::new(rect.x, rect.y, (rect.width + 1).min(area.right().saturating_sub(rect.x)), rect.height);
+    f.render_widget(Clear, clear);
     let body: Vec<Line> = lines.iter().map(|l| Line::styled(l.clone(), t.text())).collect();
     let block = Block::default()
         .borders(Borders::ALL)
@@ -4951,7 +4961,7 @@ mod render_tests {
     /// Everything a footer key can change. `r` and Backspace are global, so they are not sent here.
     fn footer_state(app: &App) -> String {
         format!(
-            "{:?} {:?} {} {} {} {} {:?} {:?} {:?} {} {:?} {}",
+            "{:?} {:?} {} {} {} {} {:?} {:?} {:?} {} {:?} {} {}",
             app.page,
             app.session,
             app.selected(),
@@ -4963,7 +4973,8 @@ mod render_tests {
             app.filter(),
             app.show_help,
             app.text,
-            app.esc_goes_back()
+            app.esc_goes_back(),
+            app.cards_detail
         )
     }
 
@@ -4984,7 +4995,7 @@ mod render_tests {
                 let code = match key {
                     "↑↓" => KeyCode::Down,
                     "Enter" => KeyCode::Enter,
-                    "g" | "d" | "s" | "f" => KeyCode::Char(key.chars().next().expect("one char")),
+                    "g" | "d" | "s" | "f" | "i" => KeyCode::Char(key.chars().next().expect("one char")),
                     "Bksp" | "Esc/Bksp" | "r" => continue,
                     other => panic!("no key for footer entry {other} {label}"),
                 };
