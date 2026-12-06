@@ -102,7 +102,7 @@ fn missing_areas_show_the_fix_line() {
     let mut app = app_from(NO_AREAS);
     app.handle_key(key('8'));
     let (text, _) = screen(&app, &Theme::new(true, false), 100, 30);
-    assert!(text.contains("No data. Write runs/loop/metrics/latest.json (see demo/metrics.json)."), "{text}");
+    assert!(text.contains("No data. Write runs/loop/metrics/latest.json (or try loopview --demo)."), "{text}");
 }
 
 #[test]
