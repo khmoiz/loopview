@@ -3560,7 +3560,8 @@ fn page_keys(app: &App) -> Vec<(&'static str, &'static str)> {
     }
     match app.page {
         Page::Flow => keys.extend([("g", "lane"), ("d", "done list")]),
-        Page::Cards => keys.extend([("s", "sort"), ("f", "filter"), ("i", "detail")]),
+        // i goes first: the footer drops keys from the right, so the lowest-value hint (f filter) goes first at 80 columns.
+        Page::Cards => keys.extend([("i", "detail"), ("s", "sort"), ("f", "filter")]),
         Page::Sessions if app.session.is_none() => keys.push(("s", "sort")),
         _ => {}
     }

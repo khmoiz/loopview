@@ -2730,14 +2730,14 @@ fn i_hides_and_shows_the_cards_detail_pane_and_the_list_takes_the_body() {
     app.handle_key(key('3'));
     for (w, h) in [(80, 24), (160, 40)] {
         let shown = rows_of(&rows(&app, &Theme::new(true, false), w, h));
-        assert!(shown.iter().any(|r| r.contains("Selected card")), "{w}x{h}: detail pane missing before p");
+        assert!(shown.iter().any(|r| r.contains("Selected card")), "{w}x{h}: detail pane missing before i");
         let shown_cards = card_rows(&shown);
         let mut hidden_app = demo_board();
         hidden_app.handle_key(key('3'));
         hidden_app.handle_key(key('i'));
         assert!(!hidden_app.cards_detail);
         let hidden = rows_of(&rows(&hidden_app, &Theme::new(true, false), w, h));
-        assert!(!hidden.iter().any(|r| r.contains("Selected card")), "{w}x{h}: detail pane shown after p");
+        assert!(!hidden.iter().any(|r| r.contains("Selected card")), "{w}x{h}: detail pane shown after i");
         let hidden_cards = card_rows(&hidden);
         assert!(hidden_cards >= shown_cards, "{w}x{h}: list lost rows ({shown_cards} -> {hidden_cards})");
         if h == 24 {
@@ -2773,4 +2773,24 @@ fn card_rows(rows: &[String]) -> usize {
 
 fn rows_of(text: &str) -> Vec<String> {
     text.lines().map(str::to_string).collect()
+}
+
+#[test]
+fn cards_footer_at_80x24_holds_the_i_detail_key() {
+    let mut app = demo_board();
+    app.handle_key(key('3'));
+    let foot = rows_of(&rows(&app, &Theme::new(true, false), 80, 24)).pop().expect("footer row");
+    assert!(foot.contains("i detail"), "80x24 Cards footer lacks i detail: {foot:?}");
+}
+
+#[test]
+fn agent_guide_says_the_watch_ready_line_is_on_stderr_and_the_code_prints_it_there() {
+    // The guide and the code must agree: the ready line goes to stderr, stdout stays NDJSON (#354).
+    let guide = std::fs::read_to_string("docs/AGENT-GUIDE.md").unwrap();
+    assert!(
+        guide.lines().any(|l| l.contains("ready line") && l.contains("stderr") && l.contains("NDJSON")),
+        "AGENT-GUIDE lacks the stderr ready-line note"
+    );
+    let watch = std::fs::read_to_string("src/watch.rs").unwrap();
+    assert!(watch.contains("eprintln!(\"loopview: ready:"), "src/watch.rs does not print the ready line with eprintln");
 }
