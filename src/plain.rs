@@ -353,6 +353,19 @@ mod tests {
         assert!(out.contains("loopview --demo") && !out.contains("demo/"), "{out}");
     }
 
+    /// `--plain` sessions print no raw control byte when cwd and branch carry ESC, OSC 52, BEL and newline.
+    #[test]
+    fn plain_sessions_have_no_raw_control_byte_from_cwd_or_branch() {
+        let tainted = Session {
+            id: "s\x1b]52;c;SGk=\x07".into(),
+            cwd: Some("/w/\x1b]52;c;SGk=\x07\n".into()),
+            branch: Some("feat/\x1b[2J\x07\n".into()),
+            ..Default::default()
+        };
+        let out = sessions(&[tainted]);
+        assert!(!out.bytes().any(|b| b < 0x20 && b != b'\n'), "raw control byte in --plain: {out:?}");
+    }
+
     fn session(id: &str, model: &str, tool: &str) -> Session {
         let req = Request { model: Some(Arc::from(model)), tools: vec![Arc::from(tool)], ..Default::default() };
         Session { id: id.into(), model: Some(model.into()), requests: vec![req], ..Default::default() }

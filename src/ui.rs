@@ -2340,7 +2340,9 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             v[SCol::Session as usize] = cell;
             // The newest title the tool wrote; a missing one is `no data`, never a guess.
             v[SCol::Title as usize] = s.title.clone().unwrap_or_else(|| "no data".to_string());
-            v[SCol::Branch as usize] = s.branch.clone().unwrap_or_else(|| "-".to_string());
+            // The branch comes from the tool's data (untrusted): cleaned like a title, so no escape reaches the screen.
+            v[SCol::Branch as usize] =
+                s.branch.as_deref().and_then(crate::claude::title_text).unwrap_or_else(|| "-".to_string());
             v[SCol::Card as usize] = crate::cardlink::card_of(s, &ids).unwrap_or_else(|| "-".to_string());
             v[SCol::Model as usize] = short_claude(s.model.as_deref()).to_string();
             v[SCol::Provider as usize] = s.provider.clone().unwrap_or_else(|| "no data".to_string());
@@ -4749,6 +4751,19 @@ mod render_tests {
         let row = rows.iter().find(|r| r.contains("7f3a9c21")).expect("demo row");
         assert!(row.contains("Invented red title"), "{row:?}");
         assert!(!row.contains('\x1b') && !row.contains("[31m") && !row.contains("52;c"), "{row:?}");
+    }
+
+    /// A branch with ESC, OSC 52, BEL and a newline shows as clean text in the Branch column: no control byte on screen.
+    #[test]
+    fn sessions_branch_is_clean_on_screen() {
+        let mut app = demo_with_limits(false);
+        for s in app.metrics.sessions.iter_mut().filter(|s| s.id.starts_with("7f3a9c21")) {
+            s.branch = Some("feat/\x1b]52;c;SGk=\x07x\nrm\x1b[31m".into());
+        }
+        let (rows, _) = rows_of(app, Page::Sessions, 160, 40, false);
+        let row = rows.iter().find(|r| r.contains("7f3a9c21")).expect("demo row");
+        assert!(row.contains("feat/x rm"), "{row:?}");
+        assert!(!row.chars().any(|c| c.is_control()), "control char on screen: {row:?}");
     }
 
     /// The Title column shows at 100 and 120 columns too, with the demo titles and `no data`.
