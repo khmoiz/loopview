@@ -184,21 +184,38 @@ fn esc_after_a_jump_and_tab_back_to_origin_quits() {
     assert!(app.quit, "no forward move: Esc quits on the origin page after a Tab");
 }
 
+/// The demo app with its invented sessions loaded, so a demo card has a linked session to open.
+fn demo_app_with_sessions() -> App {
+    let mut metrics = data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+    metrics.sessions =
+        loopview::claude::demo_sessions(include_str!("../demo/sessions.json"), loopview::claude::DEMO_NOW);
+    App::new(metrics, PathBuf::from("demo.json"), "demo".into(), 0)
+}
+
 #[test]
 fn esc_after_nested_jumps_walks_back_to_fails() {
-    let mut app = demo_app();
+    let mut app = demo_app_with_sessions();
     app.page = Page::Failures;
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.page, Page::Cards, "first jump: Fails to Cards");
-    // Enter on Cards opens the card's session, or does nothing when no session is linked (#338).
-    key(&mut app, KeyCode::Enter);
-    if app.page == Page::Sessions {
-        esc(&mut app);
-        assert_eq!(app.page, Page::Cards, "first Esc closes the session and shows Cards again");
-        assert!(!app.quit);
-    } else {
-        assert_eq!(app.page, Page::Cards, "Enter without a linked session stays on Cards");
+    // Go to the top, then move down to a card with a linked session, so Enter opens its session (#338, #341).
+    let n = app.selectable().len();
+    for _ in 0..n {
+        key(&mut app, KeyCode::Up);
     }
+    for _ in 0..n {
+        if app.card_opens() {
+            break;
+        }
+        key(&mut app, KeyCode::Down);
+    }
+    assert!(app.card_opens(), "a demo card with a linked session");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.page, Page::Sessions, "Enter on a card with a session opens it");
+    assert!(app.session.is_some(), "the session view runs");
+    esc(&mut app);
+    assert_eq!(app.page, Page::Cards, "first Esc closes the session and shows Cards again");
+    assert!(!app.quit);
     esc(&mut app);
     assert_eq!(app.page, Page::Failures, "second Esc goes back to Fails, as Bksp does");
     assert!(!app.quit, "the app keeps running");

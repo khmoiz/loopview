@@ -105,7 +105,11 @@ fn json_without_a_flow_file_exits_one_and_names_the_fix() {
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains("--demo") && err.contains("docs/schema/flow.schema.json"), "{err}");
+    assert!(
+        err.contains("--demo")
+            && err.contains("https://github.com/khmoiz/loopview/blob/main/docs/schema/flow.schema.json"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -117,7 +121,7 @@ fn missing_file_is_one_stderr_line_with_the_fix() {
     assert!(
         err.contains("tests/fixtures/none.json")
             && err.contains("--demo")
-            && err.contains("docs/schema/metrics.schema.json"),
+            && err.contains("https://github.com/khmoiz/loopview/blob/main/docs/schema/metrics.schema.json"),
         "{err}"
     );
 }

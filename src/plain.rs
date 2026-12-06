@@ -323,7 +323,7 @@ pub fn requests(list: &[Session], offset: i64, zone: &str, session: Option<&str>
 pub fn queue(q: Result<&Queue, &String>) -> String {
     match q {
         Ok(q) => queue_lines(q).join("\n") + "\n",
-        Err(e) => format!("{e}. Write the queue file (see demo/queue.json).\n"),
+        Err(e) => format!("{e}. Write the queue file (or try loopview --demo).\n"),
     }
 }
 
@@ -332,6 +332,13 @@ mod tests {
     use super::*;
     use crate::claude::Request;
     use std::sync::Arc;
+
+    #[test]
+    fn queue_error_names_the_demo_command_not_a_repo_path() {
+        let e = "queue.json is missing".to_string();
+        let out = queue(Err(&e));
+        assert!(out.contains("loopview --demo") && !out.contains("demo/"), "{out}");
+    }
 
     fn session(id: &str, model: &str, tool: &str) -> Session {
         let req = Request { model: Some(Arc::from(model)), tools: vec![Arc::from(tool)], ..Default::default() };
