@@ -232,10 +232,15 @@ fn window_text(r: &crate::ratelimit::RateLimits, offset: i64, primary: bool) -> 
         w.age_s = None;
     }
     let (text, reached) = crate::ratelimit::segments_with_rate(&one, offset, true, true).into_iter().next()?;
-    let mut words = text.splitn(3, ' ');
-    let short = format!("{} {}", words.next()?, words.next()?);
-    let rest = words.next().unwrap_or("").to_string();
+    let (short, rest) = split_unit(&text)?;
     Some((short, rest, reached))
+}
+
+/// Splits a window text at its percent: the label, a space, and the percent form one unit, so a label with a space
+/// (`5 h 42%`) stays whole. The rest is what follows, without its leading space.
+fn split_unit(text: &str) -> Option<(String, String)> {
+    let end = text.find('%')? + 1;
+    Some((text[..end].to_string(), text[end..].trim_start().to_string()))
 }
 
 /// The rate-limit parts per source, Codex then Claude: `· codex (12m ago) 5h 42% rate 6.5%/h resets 10:50 · wk 13%`.
@@ -1157,8 +1162,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let ids = crate::cardlink::known_ids(app);
     let visible = app.visible_cards();
     let (list, detail) = if area.width >= 120 {
-        let [l, d] =
-            Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).spacing(1).areas(area);
+        let [l, d] = Layout::horizontal([Constraint::Min(0), Constraint::Length(51)]).spacing(1).areas(area);
         (l, d)
     } else {
         let [l, d] = Layout::vertical([Constraint::Min(4), Constraint::Length(13)]).areas(area);
@@ -1179,7 +1183,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         .unwrap_or(10)
         .min(23);
     let tries_w = visible.iter().map(|c| c.tries.to_string().chars().count()).chain(["Tries".len()]).max().unwrap_or(5);
-    // The name column takes what the others leave, at least 12. Final action fills the last of the row (16 at least).
+    // The name column takes what the others leave, at least 24 (a title shows its words). Final action fills the last of the row (16 at least).
     // Too narrow for that: drop Final action, then First pass, then Tries.
     let name_for = |pass: bool, fin: bool, tries: bool| {
         let n = 2 + usize::from(pass) + usize::from(fin) + usize::from(tries);
@@ -1187,7 +1191,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         avail.saturating_sub(fixed + n - 1)
     };
     let (mut show_pass, mut show_final, mut show_tries) = (true, true, true);
-    while name_for(show_pass, show_final, show_tries) < 12 {
+    while name_for(show_pass, show_final, show_tries) < 24 {
         if show_final {
             show_final = false;
         } else if show_pass {
@@ -1630,6 +1634,8 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     ];
     let note_w = audit_body.width as usize;
     let mut audit: Vec<Line> = Vec::new();
+    // The `+N more` mark takes the place of the first hidden fact, so it reads in order with the facts.
+    let mut mark_at: Option<usize> = None;
     let mut hidden = 0;
     for (long, short_label, short_value) in facts {
         let has_num = long.chars().any(|c| c.is_ascii_digit());
@@ -1643,13 +1649,17 @@ fn failures(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         } else if fits(&plain) {
             audit.push(Line::from(plain));
         } else {
+            if mark_at.is_none() {
+                mark_at = Some(audit.len());
+                audit.push(Line::default());
+            }
             hidden += 1;
         }
     }
-    if hidden > 0 {
+    if let (true, Some(at)) = (hidden > 0, mark_at) {
         let full = format!("+{hidden} more (widen)");
         let mark = if full.chars().count() <= note_w { full } else { format!("+{hidden} more") };
-        audit.push(Line::styled(clip(&mark, note_w), t.dim()));
+        audit[at] = Line::styled(clip(&mark, note_w), t.dim());
     }
     let mut lines: Vec<Line> = audit;
     // A note wider than the panel ends in `…` after a whole word, not cut mid-word.
@@ -4268,6 +4278,30 @@ mod render_tests {
         assert!(head.chars().count() <= 120, "header wider than 120: {head:?}");
     }
 
+    /// At 120 columns the Cards title takes the free width: a title is not cut to one word (#340).
+    #[test]
+    fn cards_title_takes_the_free_width_at_120_columns() {
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 120, 30, false);
+        let row = rows.iter().find(|r| r.contains("API-12 [dev]")).expect("API-12 row");
+        assert!(row.contains("API-12 [dev] rate limit"), "title cut to one word at 120 columns: {row:?}");
+    }
+
+    /// The fails audit at 30 columns: a hidden fact leaves its `+N more` mark where it was, not at the bottom.
+    #[test]
+    fn fails_audit_mark_sits_where_the_hidden_fact_was_at_30_columns() {
+        let rows = screen(Page::Failures, 30, 40);
+        let mark = rows.iter().position(|r| r.contains("more (widen)")).expect("a +N more mark at 30 columns");
+        let first_visible = rows.iter().position(|r| r.contains("Runtime")).expect("a visible fact after the mark");
+        assert!(mark < first_visible, "the mark sits below the facts it counts, not in place: {rows:?}");
+    }
+
+    #[test]
+    fn limit_unit_keeps_a_label_with_a_space_and_its_percent() {
+        assert_eq!(split_unit("5 h 42% rate 1.0%/h"), Some(("5 h 42%".into(), "rate 1.0%/h".into())));
+        assert_eq!(split_unit("wk 13%"), Some(("wk 13%".into(), String::new())));
+        assert_eq!(split_unit("no percent"), None);
+    }
+
     /// Over 40 to 200 columns, a header segment that drops stays dropped at every narrower width, and the header
     /// fits the width. The markers are the segments of the drop order (#339).
     #[test]
@@ -4812,13 +4846,15 @@ mod render_tests {
         assert_ne!(role, crate::app::Filter::All, "the jump sets a role filter");
         // Select a card with a linked session, so the second Enter opens a view.
         let rows = app.selectable().len();
-        if let Some(i) = (0..rows).find(|&i| {
-            app.sel_for_test(i);
-            app.card_opens()
-        }) {
-            app.sel_for_test(i);
-        }
+        let i = (0..rows)
+            .find(|&i| {
+                app.sel_for_test(i);
+                app.card_opens()
+            })
+            .expect("a card under the role filter with a linked session");
+        app.sel_for_test(i);
         key(&mut app, KeyCode::Enter);
+        assert_eq!(app.page, Page::Sessions, "Enter opens the linked session");
         assert_eq!(app.filter(), role, "Enter changed the filter");
         key(&mut app, KeyCode::Esc);
         assert_eq!(app.page, Page::Cards);
