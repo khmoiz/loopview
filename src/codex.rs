@@ -290,7 +290,8 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
 
 /// As `read_file`, and every `rate_limits` snapshot in the transcript, in file order (empty when it has none).
 fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLimits>) {
-    let mut s = Session { id: stem.to_string(), source: Source::Codex, ..Default::default() };
+    let mut s =
+        Session { id: stem.to_string(), source: Source::Codex, peak_prompt_tokens: Some(0), ..Default::default() };
     let mut has_id = false;
     let mut seen: HashSet<String> = HashSet::new();
     // Tool calls and errors since the last usage record belong to the next request.
@@ -486,7 +487,7 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLi
                     cache_write_tokens: None,
                 });
                 s.turns += 1;
-                s.peak_prompt_tokens = s.peak_prompt_tokens.max(prompt);
+                s.peak_prompt_tokens = Some(s.peak_prompt_tokens.unwrap_or(0).max(prompt));
                 s.tokens_in = s.tokens_in.saturating_add(prompt);
                 s.tokens_out = s.tokens_out.saturating_add(output_n);
                 s.input_tokens = sum_known(s.input_tokens, fresh);

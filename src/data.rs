@@ -1087,7 +1087,11 @@ impl Metrics {
             .filter_map(|c| c.peak_prompt_tokens)
             .max()
             .or_else(|| {
-                self.sessions.iter().filter(|s| s.model.as_deref() == Some(model)).map(|s| s.peak_prompt_tokens).max()
+                self.sessions
+                    .iter()
+                    .filter(|s| s.model.as_deref() == Some(model))
+                    .filter_map(|s| s.peak_prompt_tokens)
+                    .max()
             })
     }
 
