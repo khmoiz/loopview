@@ -11,6 +11,7 @@ One line per change. Issue and PR numbers are in brackets.
 - Added: `--watch` prints one `loopview: ready: N sessions in the baseline` line on stderr once armed. stdout stays NDJSON. Issue #311.
 - Added: `--watch --demo --json` prints the demo board's events once and exits 0. It reads no user data. Issue #311.
 - Added: the Sessions list has a Title column (from 100 columns) and the session detail names the session by its newest title. The title comes from Claude Code `customTitle`, `agentName` or `aiTitle` (the newest line wins), the Codex thread name in `session_index.jsonl`, or Hermes `display_name`. `no data` when none. Issue #234.
+- Fixed: session titles drop escape sequences and control or format characters, and cap at 200 characters. Issue #234.
 - Added: `--json` and `--mcp` sessions have `title` (string or null). Schema version stays 1. Issue #234.
 
 ## v0.15.1

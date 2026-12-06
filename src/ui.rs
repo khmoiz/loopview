@@ -4636,6 +4636,19 @@ mod render_tests {
         assert!(narrow.iter().any(|r| r.contains("7f3a9c21")), "sessions still listed at 80: {narrow:#?}");
     }
 
+    /// A title with escape sequences and control chars shows as clean text: no escape byte reaches the screen.
+    #[test]
+    fn sessions_title_is_clean_on_screen() {
+        let mut app = demo_with_limits(false);
+        for s in app.metrics.sessions.iter_mut().filter(|s| s.id.starts_with("7f3a9c21")) {
+            s.title = crate::claude::title_text("\x1b[31mInvented red\x1b[2J\x1b]52;c;SGk=\x07 title\r\u{202E}");
+        }
+        let (rows, _) = rows_of(app, Page::Sessions, 160, 40, false);
+        let row = rows.iter().find(|r| r.contains("7f3a9c21")).expect("demo row");
+        assert!(row.contains("Invented red title"), "{row:?}");
+        assert!(!row.contains('\x1b') && !row.contains("[31m") && !row.contains("52;c"), "{row:?}");
+    }
+
     /// The Title column shows at 100 and 120 columns too, with the demo titles and `no data`.
     #[test]
     fn sessions_title_column_at_100_and_120() {

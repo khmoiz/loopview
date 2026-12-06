@@ -96,10 +96,85 @@ pub struct Session {
     pub title: Option<String>,
 }
 
-/// A title from a tool's own field: trimmed, and None when blank (a blank line does not name the session).
+/// Most characters a title keeps. A longer one ends in `…`.
+pub const TITLE_CAP: usize = 200;
+
+/// A title from a tool's own field, cleaned for display. The text is untrusted agent data, so this:
+/// removes whole terminal escape sequences (CSI `ESC [ … final`, OSC `ESC ] … BEL` or `ESC \`, other `ESC x` pairs),
+/// turns tab, CR and LF into spaces, removes every other control char (Cc) and format char (Cf: bidi marks and
+/// embeddings, zero-width chars, BOM, tags), collapses whitespace runs to one space, trims, and caps at `TITLE_CAP`.
+/// None when nothing is left (a blank or control-only value does not name the session).
 pub(crate) fn title_text(raw: &str) -> Option<String> {
-    let t = raw.trim();
-    (!t.is_empty()).then(|| t.to_string())
+    let stripped = strip_escapes(raw);
+    let mut clean = String::with_capacity(stripped.len());
+    let mut space = false;
+    for c in stripped.chars() {
+        if c.is_whitespace() || c == '\t' || c == '\r' || c == '\n' {
+            space = true;
+            continue;
+        }
+        if c.is_control() || is_format(c) {
+            continue;
+        }
+        if space && !clean.is_empty() {
+            clean.push(' ');
+        }
+        space = false;
+        clean.push(c);
+    }
+    if clean.is_empty() {
+        return None;
+    }
+    if clean.chars().count() > TITLE_CAP {
+        let head: String = clean.chars().take(TITLE_CAP - 1).collect();
+        return Some(format!("{head}…"));
+    }
+    Some(clean)
+}
+
+/// Unicode format characters (Cf) that hide or reorder text: bidi marks and embeddings, zero-width characters,
+/// the BOM, and the tag characters. A list of the common ones, not a full Cf table.
+fn is_format(c: char) -> bool {
+    matches!(c as u32,
+        0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E
+        | 0x2060..=0x2064 | 0x2066..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB | 0xE0001 | 0xE0020..=0xE007F)
+}
+
+/// Removes terminal escape sequences whole. A sequence cut off by the end of the text ends the text.
+fn strip_escapes(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut it = raw.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match it.next() {
+            // CSI: parameter and intermediate bytes, then a final byte in 0x40..=0x7E.
+            Some('[') => {
+                for x in it.by_ref() {
+                    if ('@'..='~').contains(&x) {
+                        break;
+                    }
+                }
+            }
+            // OSC: up to BEL, or up to ESC \ (the ST terminator).
+            Some(']') => {
+                while let Some(x) = it.next() {
+                    if x == '\u{7}' {
+                        break;
+                    }
+                    if x == '\u{1b}' {
+                        it.next();
+                        break;
+                    }
+                }
+            }
+            // Any other ESC pair (ESC x): the one char after ESC goes too.
+            Some(_) | None => {}
+        }
+    }
+    out
 }
 
 /// The agent that wrote a transcript.
@@ -1199,5 +1274,81 @@ mod tests {
             (s.input_tokens, s.cache_read_tokens, s.cache_write_tokens, s.output_tokens),
         );
         assert_eq!(s.output_tokens, Some(12));
+    }
+}
+
+#[cfg(test)]
+mod title_clean_tests {
+    use super::{title_text, TITLE_CAP};
+
+    #[test]
+    fn csi_colour_is_removed_whole() {
+        let t = title_text("\x1b[31mInvented red\x1b[0m title").unwrap();
+        assert_eq!(t, "Invented red title");
+        assert!(!t.contains("[31m") && !t.contains('\x1b'));
+    }
+
+    #[test]
+    fn csi_clear_screen_is_removed_whole() {
+        let t = title_text("Invented\x1b[2J clear").unwrap();
+        assert_eq!(t, "Invented clear");
+    }
+
+    #[test]
+    fn osc_52_clipboard_write_is_removed_whole() {
+        // OSC 52 with a BEL terminator, and with an ESC \ terminator.
+        assert_eq!(title_text("Invented\x1b]52;c;SGVsbG8=\x07 text").unwrap(), "Invented text");
+        assert_eq!(title_text("Invented\x1b]52;c;SGVsbG8=\x1b\\ text").unwrap(), "Invented text");
+    }
+
+    #[test]
+    fn osc_8_hyperlink_keeps_only_its_text() {
+        let raw = "\x1b]8;;https://example.invalid/x\x1b\\Invented link\x1b]8;;\x1b\\ end";
+        assert_eq!(title_text(raw).unwrap(), "Invented link end");
+    }
+
+    #[test]
+    fn carriage_return_and_line_feed_become_spaces() {
+        assert_eq!(title_text("Invented\rover\nwrite").unwrap(), "Invented over write");
+    }
+
+    #[test]
+    fn bell_is_removed() {
+        assert_eq!(title_text("Invented\x07 bell").unwrap(), "Invented bell");
+    }
+
+    #[test]
+    fn bidi_override_is_removed() {
+        assert_eq!(title_text("Invented \u{202E}txet").unwrap(), "Invented txet");
+    }
+
+    #[test]
+    fn zero_width_space_is_removed() {
+        assert_eq!(title_text("Invented\u{200B}title").unwrap(), "Inventedtitle");
+    }
+
+    #[test]
+    fn bom_is_removed() {
+        assert_eq!(title_text("\u{FEFF}Invented title").unwrap(), "Invented title");
+    }
+
+    #[test]
+    fn long_title_is_capped_with_an_ellipsis() {
+        let long = "a".repeat(10_000);
+        let t = title_text(&long).unwrap();
+        assert_eq!(t.chars().count(), TITLE_CAP);
+        assert!(t.ends_with('…'));
+    }
+
+    #[test]
+    fn control_only_title_is_null() {
+        assert_eq!(title_text("\x07\x1b[2J\r\n\u{200B}\t"), None);
+        assert_eq!(title_text("   "), None);
+        assert_eq!(title_text(""), None);
+    }
+
+    #[test]
+    fn whitespace_runs_collapse_and_trim() {
+        assert_eq!(title_text("  Invented \t  title  ").unwrap(), "Invented title");
     }
 }
