@@ -134,7 +134,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
             })
             .collect::<Vec<Value>>()
     });
-    json!({
+    let mut out = json!({
         "id": s.id,
         "source": source,
         "model": s.model,
@@ -165,7 +165,17 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
         "context_time": s.context_time,
         "window_share": s.window_share,
         "requests": requests,
-    })
+    });
+    // Only when a monk snapshot names the session: the key is absent otherwise. Branch and event are cleaned text.
+    if let Some(snap) = &s.last_snapshot {
+        out["last_snapshot"] = json!({
+            "ref": snap.ref_name,
+            "branch": snap.branch,
+            "age_secs": snap.age_secs,
+            "event": snap.event,
+        });
+    }
+    out
 }
 
 pub fn summary(m: &Metrics, now: i64) -> String {

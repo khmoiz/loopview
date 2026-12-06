@@ -431,6 +431,11 @@ schema/sessions sessions[].health=waiting
 schema/sessions sessions[].id
 schema/sessions sessions[].input_tokens
 schema/sessions sessions[].last_record
+schema/sessions sessions[].last_snapshot
+schema/sessions sessions[].last_snapshot.age_secs
+schema/sessions sessions[].last_snapshot.branch
+schema/sessions sessions[].last_snapshot.event
+schema/sessions sessions[].last_snapshot.ref
 schema/sessions sessions[].limit_reason
 schema/sessions sessions[].limit_reason=null
 schema/sessions sessions[].limit_reason=rate_limit

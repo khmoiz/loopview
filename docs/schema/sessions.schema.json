@@ -318,6 +318,16 @@
           ],
           "description": "This session's share (0 to 1) of its tool's tokens in the primary limit window: its prompt plus output tokens with request time in (resets_at minus window length, resets_at], over the same sum for all sessions of the same tool. Null without a window, when the total is 0, or for a tool with no limit windows (hermes). Null is shown as no data."
         },
+        "last_snapshot": {
+          "type": "object",
+          "description": "The newest monk snapshot whose Monk-Session trailer names this session, read from the repo's refs/monk (read only). The key is absent when no snapshot names the session. ref is the full ref name, branch is the task decoded from it, age_secs is seconds since the snapshot commit (never negative), event is the Monk-Event trailer. branch and event are untrusted text: cleaned of escape and control characters, capped. Not in --tier summary.",
+          "properties": {
+            "ref": {"type": "string"},
+            "branch": {"type": "string"},
+            "age_secs": {"type": "integer"},
+            "event": {"type": "string"}
+          }
+        },
         "requests": {
           "type": [
             "array",

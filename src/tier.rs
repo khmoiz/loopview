@@ -98,7 +98,20 @@ mod tests {
 
     #[test]
     fn summary_has_the_pinned_key_list_and_no_text() {
-        let s = Session { id: "a".into(), last_record: Some(90), tool_errors: 2, ..Default::default() };
+        // A session with a monk snapshot: its branch and event are text, so they stay out of summary rows.
+        let snap = crate::monk::Snapshot {
+            ref_name: "refs/monk/x/1".into(),
+            branch: "x".into(),
+            age_secs: 5,
+            event: "stop".into(),
+        };
+        let s = Session {
+            id: "a".into(),
+            last_record: Some(90),
+            tool_errors: 2,
+            last_snapshot: Some(snap),
+            ..Default::default()
+        };
         let row = summary(&s, false, 100);
         let mut keys: Vec<&str> = row.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
