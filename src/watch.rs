@@ -152,7 +152,7 @@ pub fn disk_poll(
     disk_step(low, (disk.free)(), disk.threshold, disk.source, time)
 }
 
-/// Usage percents that fire `usage_threshold`, ascending. shortcut: fixed thresholds, no rules config yet; upgrade to config when #236 lands.
+/// Default usage percents that fire `usage_threshold`, ascending. `[rules] usage_thresholds` replaces them.
 pub const THRESHOLDS: [u32; 2] = [80, 95];
 
 /// What a watch remembers per window (`source/slot`): its reset time and the thresholds already reported in it.
@@ -192,12 +192,23 @@ pub fn diff_reached(old: &Reached, new: &Reached, sessions: &[Session], time: i6
 /// `RESET_JITTER_S`. A drop below the threshold in the same window does not re-arm it. A stale window fires nothing
 /// and keeps its state. Each poll compares the reset time with the previous poll's, so drift cannot add up.
 /// A window of a source with no session is skipped, so the first session of that source gets
-/// its event. Lower thresholds come first.
+/// its event. Lower thresholds come first. Uses the default `THRESHOLDS`.
 pub fn usage_crossings(
     old: &Usage,
     rates: &BTreeMap<String, RateLimits>,
     sessions: &[Session],
     now: i64,
+) -> (Vec<Value>, Usage) {
+    usage_crossings_with(old, rates, sessions, now, &THRESHOLDS)
+}
+
+/// `usage_crossings` for the given percents (from `[rules]`), ascending.
+pub fn usage_crossings_with(
+    old: &Usage,
+    rates: &BTreeMap<String, RateLimits>,
+    sessions: &[Session],
+    now: i64,
+    thresholds: &[u32],
 ) -> (Vec<Value>, Usage) {
     let (mut events, mut new) = (Vec::new(), old.clone());
     for (src, r) in rates {
@@ -215,7 +226,7 @@ pub fn usage_crossings(
                 fired = Vec::new();
             }
             reset = w.resets_at;
-            for t in THRESHOLDS {
+            for t in thresholds.iter().copied() {
                 if !fired.contains(&t) && w.used_percent >= f64::from(t) {
                     fired.push(t);
                     events.push(usage_event(now, s, &w, t));
@@ -419,6 +430,7 @@ pub fn run(
     now: impl Fn() -> i64,
     mut disk: Disk<impl FnMut() -> Option<u64>>,
     deadline_s: i64,
+    thresholds: &[u32],
     out: &mut impl Write,
 ) -> Result<(), String> {
     for (agent, d) in sources {
@@ -466,7 +478,7 @@ pub fn run(
     // Stderr, not the NDJSON stream: the baseline is armed, so a change from now on gets a line.
     eprintln!("loopview: ready: {} sessions in the baseline", sessions.len());
     let mut last_reached = reached(&rates, now());
-    let mut last_usage = usage_crossings(&Usage::new(), &rates, &sessions, now()).1;
+    let mut last_usage = usage_crossings_with(&Usage::new(), &rates, &sessions, now(), thresholds).1;
     let mut last_denials = denials(&sessions);
     // No baseline for waits: the start pass (see `start`) reports a wait already past the deadline.
     let mut last_waiting = Waiting::new();
@@ -508,7 +520,7 @@ pub fn run(
         }
         // A limit hit while its source has no session is not marked seen, so the first session that appears gets it.
         last_reached = remember(&last_reached, next_reached, &sessions);
-        let (usage_events, next_usage) = usage_crossings(&last_usage, &rates, &sessions, t);
+        let (usage_events, next_usage) = usage_crossings_with(&last_usage, &rates, &sessions, t, thresholds);
         events.extend(usage_events);
         last_usage = next_usage;
         let (waiting_events, next_waiting) = diff_waiting(&last_waiting, &sessions, t, deadline_s);
@@ -1044,6 +1056,7 @@ mod tests {
                 move || clock.load(Ordering::SeqCst),
                 Disk { threshold: 0, source: Source::Claude, free: || None },
                 deadline_s,
+                &THRESHOLDS,
                 &mut { pipe },
             );
             let _ = tx.send(r);
@@ -1164,6 +1177,7 @@ mod tests {
                 || 0,
                 Disk { threshold: 0, source: Source::Claude, free: || None },
                 600,
+                &THRESHOLDS,
                 &mut std::io::sink(),
             )
         });

@@ -382,6 +382,28 @@ usage_threshold = ["/usr/local/bin/notify-ops", "--channel", "loop"]
 - Alerts for events already printed still run after the reader closes stdout (for example `| head -1`). Only events that were not printed get no alert.
 - No `[alerts]` table means no alert runs. An unknown event name or a placeholder makes the config invalid: one `loopview:` line on stderr, and no alert. Events still print.
 
+## Rules (thresholds)
+
+The same config file can have a `[rules]` table. It sets the thresholds that `--watch` uses. With no `[rules]` table, the defaults below apply, as before. Which events alert is set by `[alerts]`, not here.
+
+```toml
+[rules]
+waiting_minutes = 10
+disk_low_gb = 10
+usage_thresholds = [80, 95]
+```
+
+| Key | Default | Unit | Range | Used for |
+|-----|---------|------|-------|----------|
+| `waiting_minutes` | 10 | minutes | whole number, 1 to 1440 | `waiting_on_human` deadline. `LOOPVIEW_WAITING_MINUTES` wins when set. |
+| `disk_low_gb` | 10 | GiB (2^30 bytes) | whole number, 1 to 100000 | `disk_low` threshold. `LOOPVIEW_DISK_LOW_GB` wins when set. |
+| `usage_thresholds` | `[80, 95]` | percent of a window | list of whole numbers, 1 to 100, strictly ascending, not empty | `usage_threshold` percents. |
+
+- A bad key keeps its default. The other keys still apply. `--watch` prints one `loopview:` line on stderr for each bad key.
+- `loopview --check` prints one line per bad key, as `<file>: [rules] <key>: <reason>`, and exits 1. A good file gives no `[rules]` line. A demo (`--demo`) never reads the file.
+- Unknown keys are rejected the same way.
+- The internal accuracy and back-test numbers are not rules.
+
 ## Check the files
 
 `loopview --check` checks the three exporter files and an existing actions config. It prints findings, schema references and a summary:

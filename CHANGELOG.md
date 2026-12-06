@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.0)
 
+- Added: `[rules]` in the actions config sets `waiting_minutes`, `disk_low_gb` and `usage_thresholds`. `--check` reports each bad rule on its own line and exits 1. Issue #236.
 - Fixed: the Cards Final action column ends two columns before the Detail pane when the two sit side by side. Issue #349.
 - Fixed: the help overlay's source-flag line starts under the Sessions description column. Issue #349.
 - Changed: the Cards Worker and Review tests check the model and reviewer on their own rows. Issue #349.
