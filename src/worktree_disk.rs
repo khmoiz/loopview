@@ -30,7 +30,42 @@ pub struct Entry {
     pub branch: Option<String>,
     /// Size of the build folder in bytes. None when it cannot be read fully (no data).
     pub bytes: Option<u64>,
+    /// The merge rule that matched.
+    pub merged_by: Merge,
 }
+
+/// The rule that shows a branch as merged. Checked in this order: the first match wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Merge {
+    /// The branch tip is an ancestor of the default branch (merge or fast-forward).
+    Ancestor,
+    /// The branch change has the same patch id as one commit on the default branch (squash merge).
+    Squash,
+    /// The upstream is gone and the branch tip tree equals a tree on the default branch (rebase merge).
+    SameTree,
+}
+
+impl Merge {
+    pub fn name(self) -> &'static str {
+        match self {
+            Merge::Ancestor => "ancestor",
+            Merge::Squash => "squash",
+            Merge::SameTree => "same_tree",
+        }
+    }
+}
+
+/// Result of the merge check for one branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    Merged(Merge),
+    NotMerged,
+    /// The walk hit the commit cap and no rule matched, so loopview cannot tell.
+    NoData,
+}
+
+/// The most default-branch commits that the squash and tree checks read.
+pub const WALK_CAP: usize = 500;
 
 /// The result of one dry run.
 #[derive(Debug, Default, PartialEq)]
@@ -38,8 +73,10 @@ pub struct Report {
     /// Default branch name used for the merge test (None when it cannot be found).
     pub default_branch: Option<String>,
     pub safe: Vec<Entry>,
-    /// Worktrees with a build folder that failed a check (not merged, dirty, in use, or no data).
+    /// Worktrees with a build folder that failed a check (not merged, dirty, or in use).
     pub skipped: usize,
+    /// Worktrees with a build folder where the merge check had no data (walk past the cap).
+    pub no_data: usize,
 }
 
 /// Parses `git worktree list --porcelain`: blocks separated by blank lines, one `worktree <path>` line each.
@@ -132,6 +169,103 @@ pub fn is_merged(repo: &Path, branch: &str, default: &str) -> Option<bool> {
     }
 }
 
+/// Runs git in `dir` with `input` on stdin. Returns stdout when git exits 0. The input is written from a thread,
+/// so a large input cannot block on a full pipe.
+fn git_in(dir: &Path, args: &[&str], input: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Write;
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    let data = input.to_vec();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&data);
+    });
+    let out = child.wait_with_output().ok()?;
+    let _ = writer.join();
+    out.status.success().then_some(out.stdout)
+}
+
+/// Patch ids from `git patch-id --stable` output: the first field of each line, with its commit id (may be empty).
+fn patch_ids(out: &[u8]) -> Vec<(String, String)> {
+    String::from_utf8_lossy(out)
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            Some((f.next()?.to_string(), f.next().unwrap_or("").to_string()))
+        })
+        .collect()
+}
+
+/// Commit ids on `range` (`base..default`). None when there are more than WALK_CAP, or git fails.
+fn capped_commits(repo: &Path, range: &str) -> Option<Vec<String>> {
+    let out = git(repo, &["log", "--format=%H", &format!("--max-count={}", WALK_CAP + 1), range])?;
+    let ids: Vec<String> = out.lines().map(str::to_string).collect();
+    (ids.len() <= WALK_CAP).then_some(ids)
+}
+
+/// The upstream of `branch` is gone (its remote branch was deleted or pruned).
+pub fn upstream_gone(repo: &Path, branch: &str) -> bool {
+    git(repo, &["for-each-ref", "--format=%(upstream:track)", &format!("refs/heads/{branch}")])
+        .is_some_and(|t| t.contains("[gone]"))
+}
+
+/// Merge check for `branch` against `default`, in the order: ancestor, squash (patch id), same tree (only when
+/// the upstream is gone). `upstream_gone` is passed in so the caller decides it once.
+pub fn check_merged(repo: &Path, branch: &str, default: &str, upstream_gone: bool) -> Check {
+    if is_merged(repo, branch, default) == Some(true) {
+        return Check::Merged(Merge::Ancestor);
+    }
+    let branch_ref = format!("refs/heads/{branch}");
+    let Some(base) = git(repo, &["merge-base", default, &branch_ref]).map(|s| s.trim().to_string()) else {
+        return Check::NotMerged;
+    };
+    let range = format!("{base}..{default}");
+    let capped = capped_commits(repo, &range).is_none();
+    if !capped {
+        // Squash: the branch change since base has the same patch id as one default-branch commit since base.
+        if let Some(diff) =
+            git(repo, &["diff", "--no-color", &base, &branch_ref, "--", ".", &format!(":(exclude){BUILD_DIR}")])
+                .filter(|d| !d.is_empty())
+        {
+            if let Some(branch_pid) = git_in(repo, &["patch-id", "--stable"], diff.as_bytes())
+                .and_then(|o| patch_ids(&o).into_iter().next())
+                .map(|(pid, _)| pid)
+            {
+                let exclude = format!(":(exclude){BUILD_DIR}");
+                let log = git(
+                    repo,
+                    &["log", "-p", "--no-color", &format!("--max-count={WALK_CAP}"), &range, "--", ".", &exclude],
+                );
+                let commits = log.and_then(|l| git_in(repo, &["patch-id", "--stable"], l.as_bytes()));
+                let found = commits.is_some_and(|o| patch_ids(&o).iter().any(|(pid, _)| *pid == branch_pid));
+                if found {
+                    return Check::Merged(Merge::Squash);
+                }
+            }
+        }
+        // Same tree: upstream gone and the tip tree equals a tree on the default branch since base.
+        if upstream_gone {
+            if let Some(tree) =
+                git(repo, &["rev-parse", &format!("{branch_ref}^{{tree}}")]).map(|t| t.trim().to_string())
+            {
+                let trees = git(repo, &["log", "--format=%T", &format!("--max-count={WALK_CAP}"), &range]);
+                if trees.is_some_and(|t| t.lines().any(|x| x == tree)) {
+                    return Check::Merged(Merge::SameTree);
+                }
+            }
+        }
+        return Check::NotMerged;
+    }
+    Check::NoData
+}
+
 /// True when the worktree has no change. The build folder is left out of the check.
 /// None when git status fails.
 pub fn is_clean(worktree: &Path) -> Option<bool> {
@@ -171,16 +305,23 @@ pub fn scan(repo: &Path) -> Result<Report, String> {
         if wt.bare || wt.prunable || !meta.is_dir() {
             continue;
         }
-        let merged = match (&wt.branch, &default) {
-            (Some(b), Some(d)) => is_merged(repo, b, d),
-            _ => None,
+        let merge = match (&wt.branch, &default) {
+            (Some(b), Some(d)) => check_merged(repo, b, d, upstream_gone(repo, b)),
+            _ => Check::NotMerged,
         };
         let clean = is_clean(&wt.path);
         let live = cwds.as_ref().map(|c| in_use(&wt.path, c));
-        if merged == Some(true) && clean == Some(true) && live == Some(false) {
-            report.safe.push(Entry { path: wt.path.clone(), branch: wt.branch.clone(), bytes: dir_bytes(&build) });
-        } else {
-            report.skipped += 1;
+        match merge {
+            Check::NoData => report.no_data += 1,
+            Check::Merged(by) if clean == Some(true) && live == Some(false) => {
+                report.safe.push(Entry {
+                    path: wt.path.clone(),
+                    branch: wt.branch.clone(),
+                    bytes: dir_bytes(&build),
+                    merged_by: by,
+                });
+            }
+            _ => report.skipped += 1,
         }
     }
     report.safe.sort_by(|a, b| a.path.cmp(&b.path));
@@ -193,7 +334,7 @@ pub fn to_json(report: &Report, repo: &Path) -> Value {
     let safe: Vec<Value> = report
         .safe
         .iter()
-        .map(|e| json!({ "path": e.path.display().to_string(), "branch": e.branch, "bytes": e.bytes }))
+        .map(|e| json!({ "path": e.path.display().to_string(), "branch": e.branch, "bytes": e.bytes, "merged_by": e.merged_by.name() }))
         .collect();
     json!({
         "schema_version": 1,
@@ -203,6 +344,7 @@ pub fn to_json(report: &Report, repo: &Path) -> Value {
         "safe": safe,
         "bytes_total": if report.safe.is_empty() { json!(0) } else { json!(total) },
         "skipped": report.skipped,
+        "no_data": report.no_data,
     })
 }
 
@@ -222,7 +364,10 @@ pub fn to_plain(report: &Report) -> String {
         let branch = e.branch.as_deref().unwrap_or("no data");
         out.push_str(&format!("{}  {branch}  {size}\n", e.path.display()));
     }
-    out.push_str(&format!("Skipped: {} (not merged, not clean, in use, or no data).\n", report.skipped));
+    out.push_str(&format!(
+        "Skipped: {} (not merged, not clean, or in use). No data: {}.\n",
+        report.skipped, report.no_data
+    ));
     out
 }
 
@@ -270,11 +415,13 @@ mod tests {
     fn json_and_plain_null_for_unknown_size() {
         let r = Report {
             default_branch: Some("main".into()),
-            safe: vec![Entry { path: "/a".into(), branch: Some("f".into()), bytes: None }],
+            safe: vec![Entry { path: "/a".into(), branch: Some("f".into()), bytes: None, merged_by: Merge::Squash }],
             skipped: 2,
+            no_data: 0,
         };
         let j = to_json(&r, Path::new("/r"));
         assert_eq!(j["safe"][0]["bytes"], Value::Null);
+        assert_eq!(j["safe"][0]["merged_by"], "squash");
         assert_eq!(j["bytes_total"], Value::Null);
         assert_eq!(j["skipped"], 2);
         assert!(to_plain(&r).contains("no data"));

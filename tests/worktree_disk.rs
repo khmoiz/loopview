@@ -118,3 +118,99 @@ fn a_folder_that_is_not_a_repo_exits_1_with_one_line() {
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).starts_with("loopview: not a git repo"));
 }
+
+/// A repo on `main` with x=0, z=0, and one worktree for `branch` (no target folder yet). Returns (root, repo).
+#[cfg(not(windows))]
+fn merge_repo(name: &str, branch: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("wtdisk-merge-{name}"));
+    let _ = std::fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+    std::fs::write(repo.join("x.txt"), "0\n").unwrap();
+    std::fs::write(repo.join("z.txt"), "0\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    let wt = root.join("wt");
+    git(&repo, &["worktree", "add", "-q", "-b", branch, wt.to_str().unwrap()]);
+    write(&wt.join("target/debug/app.bin"), 500);
+    (root, repo, wt)
+}
+
+/// Paths and `merged_by` of the safe entries in a `--dry-clean --json` result.
+#[cfg(not(windows))]
+fn safe_list(v: &serde_json::Value) -> Vec<(String, String)> {
+    v["safe"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["path"].as_str().unwrap().to_string(), e["merged_by"].as_str().unwrap().to_string()))
+        .collect()
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_squash_merged_worktree_is_listed_as_squash() {
+    let (_root, repo, wt) = merge_repo("squash", "feat/squash");
+    std::fs::write(wt.join("sq.txt"), "one\n").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-q", "-m", "feature"]);
+    // The squash merge: the same change as one new commit on main.
+    std::fs::write(repo.join("sq.txt"), "one\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "squash feature"]);
+
+    let v = run_json(&repo);
+    let safe = safe_list(&v);
+    assert_eq!(safe.len(), 1, "{v}");
+    assert!(safe[0].0.ends_with("wt"), "{v}");
+    assert_eq!(safe[0].1, "squash", "{v}");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_branch_with_one_commit_after_the_squash_is_not_listed() {
+    let (_root, repo, wt) = merge_repo("extra", "feat/extra");
+    std::fs::write(wt.join("sq.txt"), "one\n").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-q", "-m", "feature"]);
+    std::fs::write(repo.join("sq.txt"), "one\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "squash feature"]);
+    // One more commit on the branch after the squash: its change is not on main.
+    std::fs::write(wt.join("extra.txt"), "more\n").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-q", "-m", "more work"]);
+
+    let v = run_json(&repo);
+    assert_eq!(safe_list(&v).len(), 0, "{v}");
+    assert_eq!(v["skipped"], 1, "{v}");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_rebase_merged_worktree_with_gone_upstream_is_listed_as_same_tree() {
+    let (_root, repo, wt) = merge_repo("rebase", "feat/rebase");
+    // Branch: x 0 -> a. Main reaches the same tree (x a, z 0) through two commits, so no patch id matches.
+    std::fs::write(wt.join("x.txt"), "a\n").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-q", "-m", "feature"]);
+    std::fs::write(repo.join("x.txt"), "a\n").unwrap();
+    std::fs::write(repo.join("z.txt"), "1\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "rebased part one"]);
+    std::fs::write(repo.join("z.txt"), "0\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "rebased part two"]);
+    // Upstream gone: the branch tracked origin/feat/rebase, and that remote ref was then deleted.
+    git(&repo, &["remote", "add", "origin", repo.to_str().unwrap()]);
+    git(&repo, &["update-ref", "refs/remotes/origin/feat/rebase", "feat/rebase"]);
+    git(&repo, &["branch", "-q", "--set-upstream-to=origin/feat/rebase", "feat/rebase"]);
+    git(&repo, &["update-ref", "-d", "refs/remotes/origin/feat/rebase"]);
+
+    let v = run_json(&repo);
+    let safe = safe_list(&v);
+    assert_eq!(safe.len(), 1, "{v}");
+    assert_eq!(safe[0].1, "same_tree", "{v}");
+}
