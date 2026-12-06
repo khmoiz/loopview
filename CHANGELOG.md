@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.0)
 
+- Added: `--scope self` hides the MCP `health` tool, and `tools/list` shows only the tools the scope can use. A hidden call gets the unknown-tool reply. AGENT-GUIDE has the role table. Issue #374 (part 3).
 - Added: `--tier summary|detail` on `--json` and `--mcp`. Summary rows keep id, source, health, age and token totals, with no text. The four MCP tools say `openWorldHint: false`. Issue #374 (part 2).
 
 - Added: MCP `list_sessions` lists pinned sessions first and adds `pinned` (bool) to each row. A pin never brings an out-of-scope session into view. Issue #235 (part B).

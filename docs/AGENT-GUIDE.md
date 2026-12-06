@@ -17,6 +17,19 @@ Every output example below comes from a real run of the built binary. The flow e
 
 Pick `--json` for scripts. Pick `--mcp` when your agent host calls tools.
 
+## Roles
+
+Set the scope and tier in the host's MCP server command. The agent cannot change them.
+
+| Role | Command | Why |
+|---|---|---|
+| worker | `loopview --mcp --claude-code --scope self --as <ID> --tier summary` | Sees only its own session. Summary rows carry no text. |
+| orchestrator | `loopview --mcp --claude-code --scope children --as <ID> --tier detail` | Sees its workers and their children. Full rows for decisions. |
+| reviewer | `loopview --mcp --claude-code --scope all --tier summary` (or later, a repo scope) | Sees every session. Summary keeps the reply small. |
+| human | `loopview` (TUI) and `loopview --json` | No scope flag: sees all. |
+
+The host sets `--scope`, `--as` and `--tier`. The host is the process that starts the agent or the MCP server. No tool argument can widen the scope or change the tier. The host must pass the caller's true session id as `--as`. loopview does not check it.
+
 ## Commands
 
 ```sh
@@ -201,7 +214,7 @@ The ready line (`loopview: ready: N sessions in the baseline`) goes to stderr. S
 
 ## MCP tools
 
-Start the server with `loopview --mcp --claude-code` (or `--codex`, or `--demo`). The server answers `initialize`, `tools/list` and `tools/call`. All four tools are read only.
+Start the server with `loopview --mcp --claude-code` (or `--codex`, or `--demo`). The server answers `initialize`, `tools/list` and `tools/call`. All four tools are read only. With `--scope self`, `health` is hidden: `tools/list` omits it, and a call to it gets the same reply as an unknown tool. `self` lists `list_sessions`, `get_session` and `recent_errors`. `children` and `all` list all four.
 
 | Tool | Arguments | Returns |
 |---|---|---|
