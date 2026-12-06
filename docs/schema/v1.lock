@@ -428,6 +428,7 @@ schema/sessions sessions[].top_tools[].calls
 schema/sessions sessions[].top_tools[].name
 schema/sessions sessions[].turns
 schema/sessions sessions[].window_share
+schema/sessions truncated
 watch deadline_s
 watch event
 watch free_bytes
