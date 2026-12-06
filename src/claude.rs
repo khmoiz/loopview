@@ -132,49 +132,87 @@ pub(crate) fn title_text(raw: &str) -> Option<String> {
     Some(clean)
 }
 
-/// Unicode format characters (Cf) that hide or reorder text: bidi marks and embeddings, zero-width characters,
-/// the BOM, and the tag characters. A list of the common ones, not a full Cf table.
+/// Unicode format characters (general category Cf) that hide or reorder text. Generated from
+/// UnicodeData.txt of Unicode 15.0.0 (https://www.unicode.org/Public/15.0.0/ucd/UnicodeData.txt):
+/// every code point whose third field is `Cf`, merged into inclusive ranges (170 code points, 21 ranges).
+/// No crate: the lock has no general-category table, and this list is fixed for Unicode 15.
+const CF_RANGES: &[(u32, u32)] = &[
+    (0x00AD, 0x00AD),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x180E, 0x180E),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x206F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+];
+
+/// True for a Unicode format character (Cf), per `CF_RANGES`.
 fn is_format(c: char) -> bool {
-    matches!(c as u32,
-        0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E
-        | 0x2060..=0x2064 | 0x2066..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB | 0xE0001 | 0xE0020..=0xE007F)
+    let u = c as u32;
+    CF_RANGES.iter().any(|&(lo, hi)| (lo..=hi).contains(&u))
 }
 
-/// Removes terminal escape sequences whole. A sequence cut off by the end of the text ends the text.
+/// Removes terminal escape sequences whole, in 7-bit form (`ESC x`) and C1 form (U+0080..U+009F).
+/// A sequence cut off by the end of the text ends the text.
 fn strip_escapes(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
-    let mut it = raw.chars().peekable();
+    let mut it = raw.chars();
     while let Some(c) = it.next() {
-        if c != '\u{1b}' {
-            out.push(c);
-            continue;
-        }
-        match it.next() {
-            // CSI: parameter and intermediate bytes, then a final byte in 0x40..=0x7E.
-            Some('[') => {
-                for x in it.by_ref() {
-                    if ('@'..='~').contains(&x) {
-                        break;
-                    }
-                }
-            }
-            // OSC: up to BEL, or up to ESC \ (the ST terminator).
-            Some(']') => {
-                while let Some(x) = it.next() {
-                    if x == '\u{7}' {
-                        break;
-                    }
-                    if x == '\u{1b}' {
-                        it.next();
-                        break;
-                    }
-                }
-            }
-            // Any other ESC pair (ESC x): the one char after ESC goes too.
-            Some(_) | None => {}
+        match c {
+            '\u{1b}' => match it.next() {
+                Some('[') => skip_csi(&mut it),
+                Some(']') => skip_string(&mut it, true),
+                // DCS, SOS, PM, APC: a string ended by ST only.
+                Some('P' | 'X' | '^' | '_') => skip_string(&mut it, false),
+                // Any other ESC pair (ESC x): the one char after ESC goes too.
+                Some(_) | None => {}
+            },
+            // C1 forms: CSI, OSC, DCS, SOS, PM, APC.
+            '\u{9b}' => skip_csi(&mut it),
+            '\u{9d}' => skip_string(&mut it, true),
+            '\u{90}' | '\u{98}' | '\u{9e}' | '\u{9f}' => skip_string(&mut it, false),
+            _ => out.push(c),
         }
     }
     out
+}
+
+/// Skips a CSI body: parameter and intermediate chars, then the final char in 0x40..=0x7E.
+fn skip_csi(it: &mut std::str::Chars) {
+    for x in it.by_ref() {
+        if ('@'..='~').contains(&x) {
+            break;
+        }
+    }
+}
+
+/// Skips a string body up to ST (U+009C or ESC \), or up to BEL when `bel` is set (OSC only).
+fn skip_string(it: &mut std::str::Chars, bel: bool) {
+    while let Some(x) = it.next() {
+        match x {
+            '\u{9c}' => break,
+            '\u{7}' if bel => break,
+            '\u{1b}' => {
+                it.next();
+                break;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The agent that wrote a transcript.
@@ -1330,6 +1368,29 @@ mod title_clean_tests {
     #[test]
     fn bom_is_removed() {
         assert_eq!(title_text("\u{FEFF}Invented title").unwrap(), "Invented title");
+    }
+
+    #[test]
+    fn c1_csi_is_removed_with_its_parameters() {
+        // U+009B is the 8-bit CSI: its parameters and final byte go too, not just the introducer.
+        let t = title_text("\u{9b}31mInvented red\u{9b}0m title").unwrap();
+        assert_eq!(t, "Invented red title");
+        assert!(!t.contains("31m"));
+    }
+
+    #[test]
+    fn c1_osc_is_removed_whole() {
+        // U+009D is the 8-bit OSC: it ends at BEL, or at U+009C (ST).
+        assert_eq!(title_text("Invented\u{9d}52;c;SGk=\u{7} text").unwrap(), "Invented text");
+        assert_eq!(title_text("Invented\u{9d}52;c;SGk=\u{9c} text").unwrap(), "Invented text");
+    }
+
+    #[test]
+    fn format_chars_off_the_old_list_are_removed() {
+        // U+08E2 ARABIC DISPUTED END OF AYAH (Cf) and U+1D173 MUSICAL SYMBOL BEGIN BEAM (Cf).
+        // Neither was on the old short list, so both failed before the Cf table.
+        assert_eq!(title_text("Invented\u{8E2} title").unwrap(), "Invented title");
+        assert_eq!(title_text("Invented\u{1D173} title").unwrap(), "Invented title");
     }
 
     #[test]
