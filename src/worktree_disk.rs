@@ -8,6 +8,8 @@ use std::process::{Command, ExitCode};
 
 use serde_json::{json, Value};
 
+use crate::check::visible;
+
 /// The build folder name in each worktree (Cargo's default).
 pub const BUILD_DIR: &str = "target";
 
@@ -89,7 +91,7 @@ pub struct NoData {
 pub fn parse_worktrees(text: &str) -> Vec<Worktree> {
     let mut out = Vec::new();
     let mut cur: Option<Worktree> = None;
-    for line in text.lines().chain(std::iter::once("")) {
+    for line in text.split('\0').chain(std::iter::once("")) {
         if line.is_empty() {
             if let Some(w) = cur.take() {
                 out.push(w);
@@ -313,7 +315,7 @@ pub fn in_use(worktree: &Path, cwds: &[PathBuf]) -> bool {
 
 /// Runs the dry run for the repo at `repo`. Errors when `repo` is not a git repo.
 pub fn scan(repo: &Path) -> Result<Report, String> {
-    let list = git(repo, &["worktree", "list", "--porcelain"]).ok_or_else(|| {
+    let list = git(repo, &["worktree", "list", "--porcelain", "-z"]).ok_or_else(|| {
         format!(
             "not a git repo: {}. pass a repo, not a folder of worktrees: loopview --dry-clean <repo>",
             repo.display()
@@ -406,12 +408,16 @@ pub fn to_plain(report: &Report) -> String {
     out.push_str(&format!("Dry clean: {n} safe build folder(s), {total_text}. Nothing was deleted.\n"));
     for e in &report.safe {
         let size = e.bytes.map(human_bytes).unwrap_or_else(|| "no data".to_string());
-        let branch = e.branch.as_deref().unwrap_or("no data");
-        out.push_str(&format!("{}  {branch}  {size}\n", e.path.display()));
+        let branch = visible(e.branch.as_deref().unwrap_or("no data"));
+        out.push_str(&format!("{}  {branch}  {size}\n", visible(&e.path.display().to_string())));
     }
     for d in &report.no_data {
-        let branch = d.branch.as_deref().unwrap_or("no data");
-        out.push_str(&format!("no data: {}  {branch}  {}\n", d.path.display(), d.reason));
+        let branch = visible(d.branch.as_deref().unwrap_or("no data"));
+        out.push_str(&format!(
+            "no data: {}  {branch}  {}\n",
+            visible(&d.path.display().to_string()),
+            visible(&d.reason)
+        ));
     }
     out.push_str(&format!(
         "Skipped: {} (not merged, not clean, or in use). No data: {}.\n",
@@ -433,7 +439,7 @@ pub fn run(repo: &Path, json_out: bool) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("loopview: {e}: {}", repo.display());
+            eprintln!("loopview: {}", visible(&e));
             ExitCode::from(1)
         }
     }
@@ -445,7 +451,8 @@ mod tests {
 
     #[test]
     fn parses_worktree_blocks() {
-        let text = "worktree /r\nHEAD aaa\nbranch refs/heads/main\n\nworktree /r-wt\nHEAD bbb\ndetached\nprunable gitdir gone\n\nworktree /bare\nbare\n";
+        // `-z` output: fields end with NUL, and a record ends with an extra NUL.
+        let text = "worktree /r\0HEAD aaa\0branch refs/heads/main\0\0worktree /r-wt\0HEAD bbb\0detached\0prunable gitdir gone\0\0worktree /bare\0bare\0";
         let w = parse_worktrees(text);
         assert_eq!(w.len(), 3);
         assert_eq!(w[0].branch.as_deref(), Some("main"));

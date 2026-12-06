@@ -250,3 +250,32 @@ fn a_failing_process_check_lists_nothing_and_says_why() {
         assert_eq!(n["reason"], "process check failed", "{v}");
     }
 }
+
+/// A worktree folder name with ESC and a newline: --plain escapes both, --json keeps the path as it is.
+#[cfg(not(windows))]
+#[test]
+fn plain_output_escapes_control_characters_in_paths() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("wtdisk-esc");
+    let _ = std::fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    let wt = root.join("wt\u{1b}[31mred\nname");
+    git(&repo, &["worktree", "add", "-q", "-b", "feat/esc", wt.to_str().unwrap()]);
+    write(&wt.join("target/debug/app.bin"), 300);
+
+    let plain = Command::new(BIN).args(["--dry-clean"]).arg(&repo).arg("--plain").output().unwrap();
+    assert_eq!(plain.status.code(), Some(0));
+    let text = String::from_utf8(plain.stdout).unwrap();
+    assert!(!text.contains('\u{1b}'), "raw ESC in plain output: {text:?}");
+    assert!(text.contains("wt\\u{1b}[31mred\\u{a}name"), "path not escaped: {text:?}");
+    // Header, one folder line, and the skipped line: a raw newline in the path would add one.
+    assert_eq!(text.lines().count(), 3, "{text:?}");
+
+    let json = run_json(&repo);
+    assert_eq!(json["safe"][0]["path"], wt.display().to_string().as_str());
+}
