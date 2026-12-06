@@ -2,7 +2,7 @@
 
 One line per change. Issue and PR numbers are in brackets.
 
-## Unreleased (v0.15.1)
+## v0.15.1
 
 - Fixed: Cards gives the title column the free width at 120 columns too: the list is wider, so titles are not cut to one word. Issue #340.
 - Fixed: Cards list takes the width its columns need, and detail values wrap instead of being cut. Issue #340.
