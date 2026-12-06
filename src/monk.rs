@@ -10,10 +10,34 @@ use crate::claude::{title_text, Session};
 /// Newest refs read per repo. Older snapshots are not looked at.
 pub const REF_LIMIT: usize = 200;
 
-/// One record per ref: refname, creator time, the trailer block, then `\x01` as the record end.
+/// One record per ref: refname, object type, creator time, the trailer block, then `\x01` as the record end.
 /// Two `key=` trailer atoms in one format print every trailer in git 2.37 (both fields), so the whole block is read
 /// and the two keys are picked in Rust. Trailer text can hold several lines, so records end with `\x01`, not a newline.
-const FORMAT: &str = "%(refname)%00%(creatordate:unix)%00%(contents:trailers)%01";
+const FORMAT: &str = "%(refname)%00%(objecttype)%00%(creatordate:unix)%00%(contents:trailers)%01";
+
+/// Git variables that point git at another repo or index. A caller's values are removed, so the cwd's repo is read.
+const ISOLATED_ENV: [&str; 7] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+];
+
+/// Most characters a JSON `ref` keeps. A longer one ends in `…`.
+pub const REF_CAP: usize = 200;
+
+/// `s` capped at `REF_CAP` chars. A cut value ends in `…`.
+pub fn cap_ref(s: &str) -> String {
+    if s.chars().count() <= REF_CAP {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(REF_CAP - 1).collect();
+    out.push('…');
+    out
+}
 
 /// The newest snapshot of one session. Every text field is cleaned with the title escaper.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -67,18 +91,18 @@ pub fn fill(sessions: &mut [Session], now: i64) {
 /// Runs `git -C <dir> for-each-ref` on the newest `REF_LIMIT` monk refs. A folder that is not a repo, or a repo with
 /// no `refs/monk`, gives an empty list. No error is shown for either.
 fn read_refs(dir: &Path) -> Vec<Found> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "for-each-ref",
-            "--sort=-creatordate",
-            &format!("--count={REF_LIMIT}"),
-            &format!("--format={FORMAT}"),
-            "refs/monk",
-        ])
-        .stderr(Stdio::null())
-        .output();
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir).args([
+        "for-each-ref",
+        "--sort=-creatordate",
+        &format!("--count={REF_LIMIT}"),
+        &format!("--format={FORMAT}"),
+        "refs/monk",
+    ]);
+    for var in ISOLATED_ENV {
+        cmd.env_remove(var);
+    }
+    let out = cmd.stderr(Stdio::null()).output();
     match out {
         Ok(o) if o.status.success() => parse(&String::from_utf8_lossy(&o.stdout)),
         _ => Vec::new(),
@@ -92,11 +116,12 @@ fn parse(text: &str) -> Vec<Found> {
             // The newline git prints after the previous record is not part of this one.
             let rec = rec.trim_start_matches('\n');
             let f: Vec<&str> = rec.split('\0').collect();
-            if f.len() != 3 || f[0].is_empty() {
+            // Only commits are snapshots. An annotated tag under refs/monk is skipped, whatever its trailers say.
+            if f.len() != 4 || f[0].is_empty() || f[1] != "commit" {
                 return None;
             }
-            let (sessions, event) = monk_trailers(f[2]);
-            Some(Found { ref_name: f[0].to_string(), time: f[1].trim().parse().ok()?, sessions, event })
+            let (sessions, event) = monk_trailers(f[3]);
+            Some(Found { ref_name: f[0].to_string(), time: f[2].trim().parse().ok()?, sessions, event })
         })
         .collect()
 }
@@ -258,12 +283,21 @@ mod tests {
 
     #[test]
     fn parse_skips_short_records_and_keeps_multi_value_trailers() {
-        let text = "refs/monk/a/1\u{0}100\u{0}Monk-Session: s1\nMonk-Session: s2\nMonk-Event: stop\n\u{1}\nrefs/monk/bad\u{0}1\u{1}\nrefs/monk/b/2\u{0}200\u{0}Monk-Session: s3\nMonk-Event: pre-merge\n\u{1}";
+        let text = "refs/monk/a/1\u{0}commit\u{0}100\u{0}Monk-Session: s1\nMonk-Session: s2\nMonk-Event: stop\n\u{1}\nrefs/monk/bad\u{0}commit\u{0}1\u{1}\nrefs/monk/t/1\u{0}tag\u{0}300\u{0}Monk-Session: s3\nMonk-Event: forged\n\u{1}\nrefs/monk/b/2\u{0}commit\u{0}200\u{0}Monk-Session: s3\nMonk-Event: pre-merge\n\u{1}";
         let got = parse(text);
         assert_eq!(got.len(), 2, "{got:?}");
         assert_eq!(got[0].sessions, vec!["s1", "s2"]);
         assert_eq!(got[0].event, "stop");
-        assert_eq!(got[1].ref_name, "refs/monk/b/2");
+        assert_eq!(got[1].ref_name, "refs/monk/b/2", "the annotated tag is not a snapshot");
+    }
+
+    #[test]
+    fn cap_ref_keeps_200_chars_and_ends_a_cut_with_an_ellipsis() {
+        assert_eq!(cap_ref("refs/monk/a/1"), "refs/monk/a/1");
+        let long: String = "x".repeat(300);
+        let capped = cap_ref(&long);
+        assert_eq!(capped.chars().count(), REF_CAP);
+        assert!(capped.ends_with('…'));
     }
 
     #[test]

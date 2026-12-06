@@ -138,3 +138,123 @@ fn summary_tier_never_carries_last_snapshot() {
     let a = session(&doc, SESSION_A);
     assert!(a.get("last_snapshot").is_none(), "summary row carries last_snapshot: {a}");
 }
+
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/// Makes a commit at `t` with the given trailers and returns its sha. No ref is set.
+fn commit_at(repo: &Path, session: &str, event: &str, t: i64) -> String {
+    let msg = format!("snap\n\nMonk-Session: {session}\nMonk-Event: {event}\n");
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", EMPTY_TREE, "-m", &msg])
+        .env("GIT_AUTHOR_DATE", format!("@{t} +0000"))
+        .env("GIT_COMMITTER_DATE", format!("@{t} +0000"))
+        .output()
+        .expect("commit-tree runs");
+    assert!(out.status.success(), "commit-tree: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A repo whose `refs/monk` holds a real snapshot for session A (60 s old, event `pre-merge`).
+fn repo_with_real_snapshot(root: &Path, name: &str, now: i64) -> PathBuf {
+    let repo = root.join(name);
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "."]);
+    let sha = commit_at(&repo, SESSION_A, "pre-merge", now - 60);
+    git(&repo, &["update-ref", "refs/monk/feat%2Fx/1", &sha]);
+    repo
+}
+
+/// Sends `args` to the binary with `HOME` set and extra env vars. Parses stdout as JSON.
+fn run_env(home: &Path, args: &[&str], envs: &[(&str, &Path)]) -> Value {
+    let mut cmd = Command::new(BIN);
+    cmd.env("HOME", home)
+        .env("LOOPVIEW_ACTIONS_CONFIG", NO_ACTIONS_CONFIG)
+        .env("LOOPVIEW_ACTIONS_LOG", home.join("actions.log"))
+        .env("TZ", "UTC")
+        .args(args);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("loopview runs");
+    assert!(out.status.success(), "loopview failed: {}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).expect("json output")
+}
+
+/// An annotated tag under `refs/monk` with forged trailers, newer than the real snapshot. Git must skip it.
+#[test]
+fn annotated_tag_under_refs_monk_is_not_a_snapshot() {
+    let now = now();
+    let root = folder("tag");
+    let home = root.join("home");
+    let repo = repo_with_real_snapshot(&root, "demo-api", now);
+    let target = commit_at(&repo, SESSION_A, "stop", now - 10);
+    let msg = format!("forged\n\nMonk-Session: {SESSION_A}\nMonk-Event: forged\n");
+    let date = format!("@{} +0000", now - 10);
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "mktag"])
+        .env("GIT_COMMITTER_DATE", &date)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            use std::io::Write;
+            let body = format!("object {target}\ntype commit\ntag forged\ntagger t <t@t> {} +0000\n\n{msg}", now - 10);
+            c.stdin.take().unwrap().write_all(body.as_bytes())?;
+            c.wait_with_output()
+        })
+        .expect("mktag runs");
+    assert!(out.status.success(), "mktag failed");
+    let tag = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    git(&repo, &["update-ref", "refs/monk/feat%2Fx/9", &tag]);
+    transcript(&home, SESSION_A, &repo, now);
+    let doc = run(&home, &["--claude-code", "--json"]);
+    let snap = &session(&doc, SESSION_A)["last_snapshot"];
+    assert_eq!(snap["ref"], "refs/monk/feat%2Fx/1", "the tag was taken as a snapshot: {snap}");
+    assert_eq!(snap["event"], "pre-merge");
+}
+
+/// Caller git variables are ignored. GIT_DIR points at another repo that names the same session with a different event.
+#[test]
+fn caller_git_dir_does_not_redirect_the_session_repo() {
+    let now = now();
+    let root = folder("gitdir");
+    let home = root.join("home");
+    let repo = repo_with_real_snapshot(&root, "demo-api", now);
+    let other = root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q", "."]);
+    let sha = commit_at(&other, SESSION_A, "wrong-repo", now - 5);
+    git(&other, &["update-ref", "refs/monk/feat%2Fother/1", &sha]);
+    transcript(&home, SESSION_A, &repo, now);
+    let doc = run_env(
+        &home,
+        &["--claude-code", "--json"],
+        &[("GIT_DIR", other.join(".git").as_path()), ("GIT_WORK_TREE", other.as_path())],
+    );
+    let snap = &session(&doc, SESSION_A)["last_snapshot"];
+    assert_eq!(snap["ref"], "refs/monk/feat%2Fx/1", "GIT_DIR leaked into the read: {snap}");
+    assert_eq!(snap["event"], "pre-merge");
+}
+
+/// A ref longer than 200 chars: the JSON `ref` keeps 200 chars and ends in `…`.
+#[test]
+fn json_ref_is_capped_at_200_chars() {
+    let now = now();
+    let root = folder("longref");
+    let home = root.join("home");
+    let repo = root.join("demo-api");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "."]);
+    let sha = commit_at(&repo, SESSION_A, "pre-merge", now - 60);
+    let task = "a".repeat(230);
+    git(&repo, &["update-ref", &format!("refs/monk/{task}/1"), &sha]);
+    transcript(&home, SESSION_A, &repo, now);
+    let doc = run(&home, &["--claude-code", "--json"]);
+    let r = session(&doc, SESSION_A)["last_snapshot"]["ref"].as_str().expect("ref").to_string();
+    assert_eq!(r.chars().count(), 200, "ref is {} chars", r.chars().count());
+    assert!(r.ends_with('…'));
+}

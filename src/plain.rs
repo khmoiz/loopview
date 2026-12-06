@@ -165,7 +165,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
         "context_time": s.context_time,
         "window_share": s.window_share,
         "last_snapshot": s.last_snapshot.as_ref().map(|snap| json!({
-            "ref": snap.ref_name,
+            "ref": crate::monk::cap_ref(&snap.ref_name),
             "branch": snap.branch,
             "age_secs": snap.age_secs,
             "event": snap.event,

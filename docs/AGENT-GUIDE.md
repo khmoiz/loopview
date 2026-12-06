@@ -145,6 +145,21 @@ The host sets `--scope` and `--as`. It does so in the MCP server command or in t
 The host sets `--tier` in the MCP server command or in the orchestrator that starts the agent, like `--scope` and `--as`. No tool argument can change it.
 `--tier summary|detail` sets how much each session row carries on `--json` and `--mcp`. `detail` is the full row and the default. `summary` keeps `id`, `source`, `health`, `age` (seconds since the last record, or null), `input_tokens`, `output_tokens` and `errors`. It adds `end_reason` and `pinned` only when the session has them. Summary has no free text in any section: no `title`, `reason`, `cause` or `next_action`. Flow cards keep `code`, `id`, `state`, `wire_stage` and `minutes_in_stage`. `alarms` keeps counts and the health colour. `rate_limits` keeps numbers only. `board` is the board name. `--tier` needs `--json` or `--mcp`, and `--tier summary` cannot go with `--session`, because summary rows have no requests.
 
+`last_snapshot` is the newest monk snapshot that names the session.
+loopview reads it from the session repo's `refs/monk`, read only.
+The monk binary is not run.
+It is an object with `ref`, `branch`, `age_secs` and `event`.
+`ref` is the full ref name, capped at 200 chars.
+`branch` is the task, decoded from the ref.
+`age_secs` is the seconds since the snapshot commit, never negative.
+`event` is the `Monk-Event` trailer.
+Both text fields are cleaned of escape and control characters, and capped.
+The key appears only when a snapshot carries the session id.
+`monk hook` or `monk snap --session <id>` writes that id.
+Without a snapshot for the session, the key is absent.
+It is detail tier only: `--tier summary` never carries it.
+Reading other repos for snapshots is issue #384, so only the session's own repo is read today.
+
 ## Watch events
 
 `--watch` keeps the process open. It reads a baseline first, then prints one line on stdout for each change. It prints no event line at start. Once the baseline is armed, it prints one `loopview: ready: N sessions in the baseline` line on stderr, so a person sees that it works. stdout stays NDJSON only, and the ready line is not an event.
