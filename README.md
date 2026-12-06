@@ -426,6 +426,7 @@ It was built as the monitor for one system: my own agent loop.
 - `--watch` reacts to file changes. An agent that exits writes no file. Without the [agent hooks](#agent-hooks-opt-in), process changes wait for a file event or scheduled age check.
 - `--watch` caches the process list for 5 seconds between triggered reads. This is no polling deadline. A new session id forces a fresh read.
 - A run of failing test commands while you write tests can show `looping`. It clears on the next success.
+- Times use the `date` command for the local zone and offset. Without it (Windows without Git for Windows), times show in UTC.
 
 What it does not do:
 

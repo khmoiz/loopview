@@ -16,7 +16,7 @@ a58e0f3c-6d27-4b91-8c40-e2f7193b5d06 claude-haiku-4-5 turns 17 tools 39 errors 2
 e1b7c4a9-0f52-4e83-b6d1-9a2c75f08e3d gpt-5-codex turns 26 tools 61 errors 1 peak 88100
 98c06d2b-e4a1-47f5-9b38-3d6e0a1c7f29 claude-sonnet-4-5 turns 73 tools 205 errors 4 peak 163500
 3b5f82e6-a9d0-4c17-8e24-6f1b09d3a7c5 gpt-5-codex turns 12 tools 28 errors 1 peak 41700
-Requests of the newest 5 sessions, times in UTC: session time model prompt output error tools
+Requests of the newest 5 sessions, times in <zone>: session time model prompt output error tools
 7f3a9c21 11:54:51 sonnet-4-5 81425 1181 - Read,Grep
 7f3a9c21 11:56:27 sonnet-4-5 103595 1106 - Edit
 7f3a9c21 11:57:19 sonnet-4-5 125954 367 err Bash
