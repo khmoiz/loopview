@@ -734,7 +734,7 @@ fn serve_mcp(cli: &Cli) -> ExitCode {
         (sessions, mcp_card_ids(cli), rates, unreadable, pins)
     };
     let stdin = std::io::stdin().lock();
-    match mcp::serve(stdin, std::io::stdout().lock(), load, now_epoch, tier_of(cli)) {
+    match mcp::serve_scoped(stdin, std::io::stdout().lock(), load, now_epoch, tier_of(cli), scope_of(cli)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("loopview: {e}");

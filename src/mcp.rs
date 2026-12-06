@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use crate::claude::{Session, Source};
 use crate::plain::{session_json, SCHEMA_VERSION};
+use crate::scope::Scope;
 use crate::tier::{self, Tier};
 
 /// Protocol versions this server speaks, newest first. An initialize request for one of these gets it back.
@@ -68,20 +69,33 @@ fn read_capped<R: BufRead>(input: &mut R, max: usize) -> std::io::Result<Line> {
 
 /// Reads requests from `input` and writes replies to `output` until input ends. `load` reads the sessions and the
 /// known card ids on each tools/call (no cache). `now` gives epoch seconds for the time-window tools. `tier` is fixed
-/// for the whole server run.
+/// for the whole server run. No scope: every tool is listed (see `serve_scoped`).
 pub fn serve<R: BufRead, W: Write>(
+    input: R,
+    output: W,
+    load: impl FnMut() -> Loaded,
+    now: impl Fn() -> i64,
+    tier: Tier,
+) -> std::io::Result<()> {
+    serve_scoped(input, output, load, now, tier, Scope::All)
+}
+
+/// `serve` with the host's `--scope`: `tools/list` shows only the tools `scope` can use, and a call to any other
+/// tool gets the reply of an unknown tool. `scope` is fixed for the whole server run.
+pub fn serve_scoped<R: BufRead, W: Write>(
     mut input: R,
     mut output: W,
     mut load: impl FnMut() -> Loaded,
     now: impl Fn() -> i64,
     tier: Tier,
+    scope: Scope,
 ) -> std::io::Result<()> {
     loop {
         let reply = match read_capped(&mut input, MAX_LINE)? {
             Line::Eof => break,
             Line::TooLong => Some(error_reply(Value::Null, INVALID_REQUEST, "Line over 1 MiB")),
             Line::Text(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => None,
-            Line::Text(bytes) => handle_line(&bytes, &mut load, &now, tier),
+            Line::Text(bytes) => handle_line(&bytes, &mut load, &now, tier, scope),
         };
         if let Some(reply) = reply {
             writeln!(output, "{reply}")?;
@@ -92,7 +106,13 @@ pub fn serve<R: BufRead, W: Write>(
 }
 
 /// One reply for one input line. None for a notification (no id) and for a client reply (`result`/`error`).
-fn handle_line(line: &[u8], load: &mut impl FnMut() -> Loaded, now: &impl Fn() -> i64, tier: Tier) -> Option<Value> {
+fn handle_line(
+    line: &[u8],
+    load: &mut impl FnMut() -> Loaded,
+    now: &impl Fn() -> i64,
+    tier: Tier,
+    scope: Scope,
+) -> Option<Value> {
     let msg: Value = match serde_json::from_slice(line) {
         Ok(v) => v,
         Err(_) => return Some(error_reply(Value::Null, PARSE_ERROR, "Parse error")),
@@ -128,8 +148,8 @@ fn handle_line(line: &[u8], load: &mut impl FnMut() -> Loaded, now: &impl Fn() -
     let result = match method {
         "initialize" => Ok(initialize(&params)),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": tools()})),
-        "tools/call" => tools_call(&params, load, now, tier),
+        "tools/list" => Ok(json!({"tools": tools_for(scope)})),
+        "tools/call" => tools_call(&params, load, now, tier, scope),
         _ => return Some(error_reply(id, METHOD_NOT_FOUND, "Method not found")),
     };
     Some(match result {
@@ -160,6 +180,34 @@ fn limit_schema() -> Value {
         "default": DEFAULT_LIMIT,
         "description": "Most sessions returned, newest first. `total` still counts every match."
     })
+}
+
+/// The tools `scope` can use. A host-set scope decides this at start, and no tool argument changes it.
+///
+/// | tool            | self | children | all |
+/// |-----------------|------|----------|-----|
+/// | list_sessions   | yes  | yes      | yes |
+/// | get_session     | yes  | yes      | yes |
+/// | recent_errors   | yes  | yes      | yes |
+/// | health          | no   | yes      | yes |
+///
+/// `health` counts states and lists looping and stalled ids over the scope. With `self` that is one session, and
+/// `list_sessions` already shows it, so the tool is hidden. Hidden tools are missing from `tools/list` and get the
+/// unknown-tool reply on call.
+fn tools_for(scope: Scope) -> Value {
+    let hidden: &[&str] = match scope {
+        Scope::Own => &["health"],
+        Scope::Children | Scope::All => &[],
+    };
+    let all = tools();
+    let kept: Vec<Value> = all
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| !hidden.contains(&t["name"].as_str().unwrap_or("")))
+        .cloned()
+        .collect();
+    Value::Array(kept)
 }
 
 fn tools() -> Value {
@@ -218,12 +266,13 @@ fn tools_call(
     load: &mut impl FnMut() -> Loaded,
     now: &impl Fn() -> i64,
     tier: Tier,
+    scope: Scope,
 ) -> Result<Value, (i64, String)> {
     let name = params
         .get("name")
         .and_then(Value::as_str)
         .ok_or((INVALID_PARAMS, "tools/call needs a tool name".to_string()))?;
-    let schema = tools().as_array().and_then(|ts| ts.iter().find(|t| t["name"] == name)).cloned();
+    let schema = tools_for(scope).as_array().and_then(|ts| ts.iter().find(|t| t["name"] == name)).cloned();
     let Some(schema) = schema else {
         return Err((INVALID_PARAMS, format!("Unknown tool: {name}")));
     };
@@ -465,6 +514,65 @@ mod tests {
         let line =
             json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}});
         run(&line.to_string(), (0..30).map(|i| sess(&format!("s{i:02}"), 1000 + i, 0)).collect())
+    }
+
+    fn scoped(line: &str, scope: Scope) -> Value {
+        let mut input = std::io::Cursor::new(format!("{line}\n").into_bytes());
+        let mut out = Vec::new();
+        serve_scoped(
+            &mut input,
+            &mut out,
+            || (vec![sess("s1", 1000, 0)], Vec::new(), BTreeMap::new(), Vec::new(), BTreeSet::new()),
+            || 1_000_000,
+            Tier::Detail,
+            scope,
+        )
+        .unwrap();
+        serde_json::from_slice(out.split(|b| *b == b'\n').next().unwrap()).unwrap()
+    }
+
+    fn listed(scope: Scope) -> Vec<String> {
+        let reply = scoped(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, scope);
+        reply["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn self_scope_lists_no_health_tool() {
+        assert_eq!(listed(Scope::Own), ["list_sessions", "get_session", "recent_errors"]);
+    }
+
+    #[test]
+    fn children_and_all_scope_list_all_four_tools() {
+        let four = ["list_sessions", "get_session", "health", "recent_errors"];
+        assert_eq!(listed(Scope::Children), four);
+        assert_eq!(listed(Scope::All), four);
+    }
+
+    #[test]
+    fn hidden_tool_call_gets_the_unknown_tool_reply() {
+        let hidden = scoped(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"health","arguments":{}}}"#,
+            Scope::Own,
+        );
+        let unknown = scoped(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nope","arguments":{}}}"#,
+            Scope::Own,
+        );
+        // Whole error objects, with the tool name swapped out.
+        assert_eq!(
+            hidden["error"].to_string().replace("health", "X"),
+            unknown["error"].to_string().replace("nope", "X")
+        );
+        assert_eq!(hidden["error"]["message"], "Unknown tool: health");
+    }
+
+    #[test]
+    fn visible_tool_still_answers_in_self_scope() {
+        let reply = scoped(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_sessions","arguments":{}}}"#,
+            Scope::Own,
+        );
+        assert_eq!(reply["result"]["isError"], false);
     }
 
     #[test]
