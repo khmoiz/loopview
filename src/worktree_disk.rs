@@ -4,7 +4,6 @@
 //! Safe means all three hold: the branch is merged into the default branch, the worktree is clean (the build
 //! folder itself does not count), and no live process has the worktree folder (or a folder inside it) as cwd.
 //! Windows: no process check (no cwd lookup in std), so nothing is listed as safe there.
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -521,99 +520,50 @@ pub struct CleanResult {
     pub result_lost: Vec<PathBuf>,
 }
 
-/// Name of the clean lock. It sits next to the actions log.
+/// Name of the clean lock. It sits next to the actions log. It is never deleted.
 pub const LOCK_FILE: &str = "clean.lock";
 /// Printed (on stderr) when a second `--clean` finds the lock held.
 pub const LOCK_HELD_MSG: &str = "another clean is running";
-/// Windows has no pid check here: a lock older than this is stale.
-const LOCK_STALE_WINDOWS: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// The clean lock path: the actions log's folder, file `clean.lock`.
 pub fn lock_path() -> PathBuf {
     crate::actions::log_path().with_file_name(LOCK_FILE)
 }
 
-/// Exclusive lock for one `--clean` run. The file holds the pid. Removed on drop, on every exit path.
+/// OS advisory lock on `clean.lock`, held while this value lives. The OS frees it when the process exits,
+/// so a crashed run leaves no stale state. The file stays in place.
 #[derive(Debug)]
 pub struct CleanLock {
-    path: PathBuf,
-}
-
-impl Drop for CleanLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
+    _file: std::fs::File,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum LockError {
     Held,
+    /// `clean.lock` is a symlink. Carries its path.
+    Symlink(String),
     Io(String),
 }
 
-#[cfg(unix)]
-fn pid_alive(pid: u32) -> bool {
-    unsafe extern "C" {
-        fn kill(pid: i32, sig: i32) -> i32;
-    }
-    // Signal 0 sends nothing. 0 = alive; EPERM (1) = alive, owned by another user.
-    // SAFETY: kill with signal 0 has no effect on the target.
-    let r = unsafe { kill(pid as i32, 0) };
-    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(1)
-}
-
-#[cfg(not(unix))]
-fn pid_alive(pid: u32) -> bool {
-    let _ = pid;
-    true
-}
-
-fn lock_pid(path: &Path) -> Option<u32> {
-    std::fs::read_to_string(path).ok()?.trim().parse().ok()
-}
-
-/// Stale when the pid in the lock is not alive (Unix). A lock with no readable pid is held: it may be
-/// mid-write. On Windows: stale when older than one hour by mtime.
-fn lock_is_stale(path: &Path) -> bool {
-    if cfg!(unix) {
-        return lock_pid(path).is_some_and(|pid| !pid_alive(pid));
-    }
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .is_some_and(|age| age > LOCK_STALE_WINDOWS)
-}
-
-/// Takes the lock with create_new. A stale lock is taken over, with one log line. A live one gives `Held`.
-pub fn take_lock(path: &Path, log: &Path, now: i64) -> Result<CleanLock, LockError> {
+/// Takes the OS lock on `path` without blocking. A symlink at `path` is refused and never opened.
+pub fn take_lock(path: &Path) -> Result<CleanLock, LockError> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| LockError::Io(e.to_string()))?;
     }
-    for _ in 0..2 {
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
-            Ok(mut file) => {
-                if let Err(e) = writeln!(file, "{}", std::process::id()) {
-                    let _ = std::fs::remove_file(path);
-                    return Err(LockError::Io(e.to_string()));
-                }
-                return Ok(CleanLock { path: path.to_path_buf() });
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if !lock_is_stale(path) {
-                    return Err(LockError::Held);
-                }
-                let old = lock_pid(path).map_or_else(|| "unknown".to_string(), |p| p.to_string());
-                if std::fs::remove_file(path).is_err() {
-                    return Err(LockError::Held);
-                }
-                let at = crate::data::iso_utc(now);
-                let _ = crate::actions::append_log(log, &format!("{at}\tclean\tlock\ttaken over from pid {old}\t-\n"));
-            }
-            Err(e) => return Err(LockError::Io(e.to_string())),
-        }
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(LockError::Symlink(path.display().to_string()));
     }
-    Err(LockError::Held)
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|e| LockError::Io(e.to_string()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(CleanLock { _file: file }),
+        Err(std::fs::TryLockError::WouldBlock) => Err(LockError::Held),
+        Err(std::fs::TryLockError::Error(e)) => Err(LockError::Io(e.to_string())),
+    }
 }
 
 /// Test hook. `LOOPVIEW_CLEAN_TEST_PAUSE_MS` sleeps at two points of a run, so a test can act in between.
@@ -715,10 +665,17 @@ pub fn run_clean(repo: &Path, code: &str, json_out: bool) -> ExitCode {
     let log = crate::actions::log_path();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     // One clean at a time. The lock is held to the end of this function, on every path.
-    let _lock = match take_lock(&lock_path(), &log, now) {
+    let _lock = match take_lock(&lock_path()) {
         Ok(lock) => lock,
         Err(LockError::Held) => {
             eprintln!("loopview: {LOCK_HELD_MSG}. Nothing was deleted.");
+            return ExitCode::from(EXIT_CODE_MISMATCH);
+        }
+        Err(LockError::Symlink(path)) => {
+            eprintln!(
+                "loopview: {} is a symlink. Delete it, then run --clean again. Nothing was deleted.",
+                visible(&path)
+            );
             return ExitCode::from(EXIT_CODE_MISMATCH);
         }
         Err(LockError::Io(e)) => {

@@ -412,6 +412,8 @@ fn an_unwritable_log_skips_the_delete() {
     assert_eq!(exit, Some(0), "{v}");
     assert_eq!(v["freed"].as_array().unwrap().len(), 0, "{v}");
     assert_eq!(v["skipped"][0]["reason"], "cannot write the actions log", "{v}");
+    // The log takes no line for the folder: the removing line failed.
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
     assert!(root.join("wt-merged/target/debug/app.bin").exists());
 }
 
@@ -477,28 +479,69 @@ fn two_cleans_at_once_one_frees_and_the_other_exits_4_with_no_delete_and_no_log_
     let text = std::fs::read_to_string(&log).unwrap();
     assert_eq!(text.matches("\tclean\twt-merged\t").count(), 2, "{text}");
     assert!(!text.contains("another clean"), "{text}");
-    // The lock is gone after the run.
-    assert!(!lock.exists());
+    // The lock file stays in place after the run.
+    assert!(lock.exists());
+}
+
+/// Child side of `a_lock_held_by_an_exited_process_does_not_block`. Runs only when the env var is set:
+/// takes the OS lock, then returns, so the process exits while holding it.
+#[cfg(unix)]
+#[test]
+fn lock_child_takes_the_lock_and_exits() {
+    let Ok(path) = std::env::var("LOOPVIEW_TEST_LOCK_CHILD") else { return };
+    let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&path).unwrap();
+    file.lock().unwrap();
 }
 
 #[cfg(unix)]
 #[test]
-fn a_stale_lock_from_a_dead_pid_is_taken_over_with_a_log_line() {
-    let root = fixture("clean-stale");
+fn a_lock_held_by_an_exited_process_does_not_block() {
+    let root = fixture("clean-exited");
     let repo = root.join("repo");
     let log = root.join("actions.log");
-    // A pid that has exited: no live process has it.
-    let mut dead = Command::new("true").spawn().unwrap();
-    let pid = dead.id();
-    dead.wait().unwrap();
-    std::fs::write(root.join("clean.lock"), format!("{pid}\n")).unwrap();
+    let lock = root.join("clean.lock");
+    // A child process takes the lock and exits. The OS frees the lock at exit.
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["lock_child_takes_the_lock_and_exits", "--exact", "--nocapture"])
+        .env("LOOPVIEW_TEST_LOCK_CHILD", &lock)
+        .status()
+        .unwrap();
+    assert!(status.success());
     let code = dry_code(&repo);
     let (exit, v) = clean_json(&repo, &code, &log);
     assert_eq!(exit, Some(0), "{v}");
     assert_eq!(v["bytes_freed_total"], 3000, "{v}");
-    let text = std::fs::read_to_string(&log).unwrap();
-    assert!(text.contains(&format!("\tclean\tlock\ttaken over from pid {pid}\t")), "{text}");
-    assert!(!root.join("clean.lock").exists());
+    assert!(!root.join("wt-merged/target").exists());
+    // The lock file stays in place.
+    assert!(lock.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_at_the_lock_path_is_refused_and_its_target_is_not_touched() {
+    let root = fixture("clean-symlock");
+    let repo = root.join("repo");
+    let log = root.join("actions.log");
+    let target = root.join("elsewhere.txt");
+    write(&target, 4);
+    std::os::unix::fs::symlink(&target, root.join("clean.lock")).unwrap();
+    let code = dry_code(&repo);
+    let out = Command::new(BIN)
+        .arg("--clean")
+        .arg(&repo)
+        .args(["--confirm", &code, "--json"])
+        .env("LOOPVIEW_ACTIONS_LOG", &log)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", String::from_utf8_lossy(&out.stderr));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("clean.lock is a symlink"), "{err}");
+    assert!(err.contains("Delete it"), "{err}");
+    assert!(out.stdout.is_empty());
+    // Nothing is deleted, and the symlink target is not opened or changed.
+    assert!(root.join("wt-merged/target/debug/app.bin").exists());
+    assert_eq!(std::fs::read(&target).unwrap(), vec![b'x'; 4]);
+    assert!(!log.exists());
 }
 
 #[cfg(unix)]
