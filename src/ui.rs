@@ -90,7 +90,12 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme) {
         confirm(f, body, pending, t);
     }
     if app.show_help {
-        help(f, f.area(), t, &app.action_help());
+        let mut lines = app.action_help();
+        let hidden: Vec<&str> = Page::ALL.into_iter().filter(|p| !app.has_data(*p)).map(|p| p.title()).collect();
+        if !hidden.is_empty() {
+            lines.push(format!("hidden: no data ({})", hidden.join(", ")));
+        }
+        help(f, f.area(), t, &lines);
     }
 }
 
@@ -1858,7 +1863,9 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let text_num = [Kind::Text, Kind::Number, Kind::Number];
     let cards_body = section(f, cards_a, "Top 10 cards by tokens (Enter opens Cards)", t);
     table_fit(f, cards_body, &["Card", "In", "Out"], to_rows(&top_cards), &text_num, (sel < n).then_some(sel), t);
-    let jobs_body = section(f, jobs_a, "Top 10 jobs by tokens (Enter opens CVs)", t);
+    let jobs_title =
+        if app.has_data(Page::Resumes) { "Top 10 jobs by tokens (Enter opens CVs)" } else { "Top 10 jobs by tokens" };
+    let jobs_body = section(f, jobs_a, jobs_title, t);
     let [jobs_table, jobs_detail] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(jobs_body);
     table_fit(f, jobs_table, &["Job", "In", "Out"], to_rows(&top_jobs), &text_num, (sel >= n).then(|| sel - n), t);
     let detail = match sel.checked_sub(n).and_then(|i| top_jobs.get(i)) {
@@ -4247,7 +4254,13 @@ mod render_tests {
     use ratatui::Terminal;
 
     fn screen(page: Page, w: u16, h: u16) -> Vec<String> {
-        let metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        let mut metrics = crate::data::parse(include_str!("../demo/metrics.json")).expect("demo metrics parse");
+        // The demo has no CVs or Apps data (#310). These pages get their own invented fixture.
+        if matches!(page, Page::Applications | Page::Resumes) {
+            let job: serde_json::Value =
+                serde_json::from_str(include_str!("../tests/fixtures/job_areas.json")).expect("job fixture");
+            metrics.areas = job.get("areas").cloned();
+        }
         let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
         app.page = page;
         let mut term = Terminal::new(TestBackend::new(w, h)).expect("terminal");
@@ -5220,7 +5233,12 @@ mod render_tests {
 
     #[test]
     fn tokens_page_names_the_cvs_tab_and_labels_tries_in_k_and_m() {
-        let rows = screen_app(&footer_app(Page::Tokens, false), 120, 40);
+        let mut app = footer_app(Page::Tokens, false);
+        // CVs has data only through the job fixture now (#310): the title names it when CVs shows.
+        let job: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/job_areas.json")).expect("job fixture");
+        app.metrics.areas = job.get("areas").cloned();
+        let rows = screen_app(&app, 120, 40);
         assert!(rows.iter().any(|r| r.contains("Enter opens CVs")), "title names CVs");
         assert!(!rows.iter().any(|r| r.contains("Resumes")), "title still names Resumes");
         for r in &rows {

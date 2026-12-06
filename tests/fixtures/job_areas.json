@@ -1,0 +1,70 @@
+{
+  "areas": {
+    "resume": {
+      "claude-sonnet-5-5": {
+        "pass_rate": 0.857,
+        "records": 14,
+        "review_rounds_mean": 1.3
+      },
+      "claude-haiku-5-5": {
+        "pass_rate": 0.625,
+        "records": 8,
+        "review_rounds_mean": 1.9
+      }
+    },
+    "fill": {
+      "platform-x": {
+        "error_rate": 0.22,
+        "errors": 2,
+        "records": 9
+      },
+      "platform-y": {
+        "error_rate": 0.0,
+        "errors": 0,
+        "records": 6
+      }
+    },
+    "apply": {
+      "platform-x": {
+        "applied": 4,
+        "blocked": 1,
+        "pending": 2,
+        "step": 5
+      },
+      "platform-y": {
+        "applied": 3,
+        "blocked": 0,
+        "pending": 1,
+        "step": 4
+      }
+    },
+    "account": {
+      "by_status": {
+        "created": 3,
+        "verified": 2
+      },
+      "records": 5
+    },
+    "mail": {
+      "by_class": {
+        "account": 3,
+        "other": 2,
+        "receipt": 4,
+        "verification_code": 8
+      },
+      "records": 17
+    },
+    "captcha": {
+      "widget-a": {
+        "outcomes": 12,
+        "solve_rate": 0.75,
+        "solved": 9
+      },
+      "widget-b": {
+        "outcomes": 4,
+        "solve_rate": 1.0,
+        "solved": 4
+      }
+    }
+  }
+}

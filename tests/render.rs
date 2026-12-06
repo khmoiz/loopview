@@ -100,7 +100,8 @@ fn cards_sort_and_filter_keys_change_the_list() {
 #[test]
 fn missing_areas_show_the_fix_line() {
     let mut app = app_from(NO_AREAS);
-    app.handle_key(key('8'));
+    // Apps is hidden without data (#310), so the test opens its empty state directly.
+    app.page = Page::Applications;
     let (text, _) = screen(&app, &Theme::new(true, false), 100, 30);
     assert!(text.contains("No data. Write runs/loop/metrics/latest.json (or try loopview --demo)."), "{text}");
 }
@@ -2422,6 +2423,11 @@ fn cut_numbers(full: &[String], narrow: &[String]) -> Vec<String> {
 fn demo_app(page: Page, open: bool) -> App {
     let demo = std::fs::read_to_string("demo/metrics.json").unwrap().replace("__GENERATED__", "2026-12-02T10:00:00Z");
     let mut app = app_from(&demo);
+    // The demo has no CVs or Apps data (#310). These pages get their own invented fixture.
+    if matches!(page, Page::Applications | Page::Resumes) {
+        let job: serde_json::Value = serde_json::from_str(include_str!("fixtures/job_areas.json")).unwrap();
+        app.metrics.areas = job.get("areas").cloned();
+    }
     app.metrics.sessions =
         loopview::claude::demo_sessions(include_str!("../demo/sessions.json"), loopview::claude::DEMO_NOW);
     app.flow_path = PathBuf::from("demo/flow.json");
