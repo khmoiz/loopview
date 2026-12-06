@@ -1161,8 +1161,11 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     // The card ids of the loaded data, once per draw: the detail pane looks up each selected card's session.
     let ids = crate::cardlink::known_ids(app);
     let visible = app.visible_cards();
-    let (list, detail) = if area.width >= 120 {
-        let [l, d] = Layout::horizontal([Constraint::Min(0), Constraint::Length(51)]).spacing(1).areas(area);
+    let nat = cards_natural(app, &visible);
+    let (list, detail) = if cards_is_side_by_side(app, area.width) {
+        let [l, d] = Layout::horizontal([Constraint::Length(cards_list_width(app, area.width)), Constraint::Min(0)])
+            .spacing(1)
+            .areas(area);
         (l, d)
     } else {
         let [l, d] = Layout::vertical([Constraint::Min(4), Constraint::Length(13)]).areas(area);
@@ -1187,11 +1190,12 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     // Too narrow for that: drop Final action, then First pass, then Tries.
     let name_for = |pass: bool, fin: bool, tries: bool| {
         let n = 2 + usize::from(pass) + usize::from(fin) + usize::from(tries);
-        let fixed = 10 + if tries { tries_w } else { 0 } + if pass { pass_nat } else { 0 } + if fin { 16 } else { 0 };
+        let fixed =
+            nat.state + if tries { tries_w } else { 0 } + if pass { pass_nat } else { 0 } + if fin { 16 } else { 0 };
         avail.saturating_sub(fixed + n - 1)
     };
     let (mut show_pass, mut show_final, mut show_tries) = (true, true, true);
-    while name_for(show_pass, show_final, show_tries) < 24 {
+    while name_for(show_pass, show_final, show_tries) < 24.min(nat.name) {
         if show_final {
             show_final = false;
         } else if show_pass {
@@ -1202,9 +1206,10 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             break;
         }
     }
-    let name_w = name_for(show_pass, show_final, show_tries);
+    // The title takes the free width, up to its longest value (`nat.name`).
+    let name_w = name_for(show_pass, show_final, show_tries).min(nat.name);
     // Columns other than Final action, their widths, and the gaps between all columns (Final action included).
-    let others = 10 + name_w + if show_tries { tries_w } else { 0 } + if show_pass { pass_nat } else { 0 };
+    let others = nat.state + name_w + if show_tries { tries_w } else { 0 } + if show_pass { pass_nat } else { 0 };
     let gaps = 2 + usize::from(show_pass) + usize::from(show_tries);
     let final_w = avail.saturating_sub(others + gaps);
     let rows = visible
@@ -1225,11 +1230,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 cells.push(Cell::from(clip(&c.first_pass_text(), pass_nat)));
             }
             if show_final {
-                let text = match app.runs.get(&c.id) {
-                    Some(l) => format!("{} · last action: {l}", c.final_action()),
-                    None => c.final_action().to_string(),
-                };
-                cells.push(Cell::from(clip(&text, final_w)));
+                cells.push(Cell::from(clip(&card_final_text(app, c), final_w)));
             }
             Row::new(cells)
         })
@@ -1237,7 +1238,7 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let sel = if visible.is_empty() { None } else { Some(app.selected()) };
     let [table_area, legend_area] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(list_body);
     let mut names = vec!["State", "Card"];
-    let mut widths = vec![Constraint::Length(10), Constraint::Length(name_w as u16)];
+    let mut widths = vec![Constraint::Length(nat.state as u16), Constraint::Length(name_w as u16)];
     if show_tries {
         names.push("Tries");
         widths.push(Constraint::Length(tries_w as u16));
@@ -1262,7 +1263,8 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     match visible.get(app.selected()) {
         None => no_data(f, detail_body, "No card matches the filter. Press f to change it.", t),
         Some(c) => {
-            let label_w = (detail_body.width as usize).saturating_sub(8).max(12);
+            // Values are not clipped: the paragraph wraps them at whole words (no cut number).
+            let label_w = usize::MAX;
             let worker =
                 c.executor.as_deref().map_or("no data".to_string(), |n| profile_label(&app.metrics, n, label_w));
             let mut names = c.reviewers.clone();
@@ -1318,6 +1320,58 @@ fn cards(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), detail_body);
         }
     }
+}
+
+/// The Detail pane's least width. Below it, the pane moves under the list (the list keeps the full width).
+const DETAIL_MIN: usize = 36;
+
+/// The Final action cell text of a card: its last step, and the last run line when one is set.
+fn card_final_text(app: &App, c: &crate::data::Card) -> String {
+    match app.runs.get(&c.id) {
+        Some(l) => format!("{} · last action: {l}", c.final_action()),
+        None => c.final_action().to_string(),
+    }
+}
+
+/// The widths the Cards columns need in full: State, Card (marker and title), Tries, First pass, Final action.
+struct CardsNat {
+    state: usize,
+    name: usize,
+    tries: usize,
+    pass: usize,
+    last: usize,
+}
+
+fn cards_natural(app: &App, visible: &[&crate::data::Card]) -> CardsNat {
+    let state = visible.iter().map(|c| card_state_text(c.state()).chars().count()).chain([5]).max().unwrap_or(5);
+    // The title column: the marker (two columns) and the name, `CODE title`.
+    let name = visible.iter().map(|c| 2 + app.metrics.name(&c.id).chars().count()).chain([4]).max().unwrap_or(4);
+    let tries = visible.iter().map(|c| c.tries.to_string().chars().count()).chain([5]).max().unwrap_or(5);
+    let pass = visible.iter().map(|c| c.first_pass_text().chars().count()).chain([10]).max().unwrap_or(10).min(23);
+    let last = visible.iter().map(|c| card_final_text(app, c).chars().count()).chain([12]).max().unwrap_or(12);
+    CardsNat { state, name, tries, pass, last }
+}
+
+/// The width of the Cards list at a terminal `w` columns wide: its columns' full width when the Detail pane fits
+/// beside it, else the terminal width (or the columns' width when that is less). Never shrinks as `w` grows.
+fn cards_list_width(app: &App, w: u16) -> u16 {
+    let visible = app.visible_cards();
+    let n = cards_natural(app, &visible);
+    let full = n.state + n.name + n.tries + n.pass + n.last + 4;
+    let w = w as usize;
+    if cards_is_side_by_side(app, w as u16) {
+        full as u16
+    } else {
+        full.min(w) as u16
+    }
+}
+
+/// True when the Detail pane fits beside the list at `w` columns, with its least width.
+fn cards_is_side_by_side(app: &App, w: u16) -> bool {
+    let visible = app.visible_cards();
+    let n = cards_natural(app, &visible);
+    let full = n.state + n.name + n.tries + n.pass + n.last + 4;
+    w as usize >= full + 1 + DETAIL_MIN
 }
 
 fn card_state_text(s: CardState) -> String {
@@ -4278,7 +4332,55 @@ mod render_tests {
         assert!(head.chars().count() <= 120, "header wider than 120: {head:?}");
     }
 
-    /// At 120 columns the Cards title takes the free width: a title is not cut to one word (#340).
+    /// No Cards cut ends a word that holds a digit: a cut number reads as another value (no-cut-numbers, round 2).
+    #[test]
+    fn cards_never_cuts_a_word_that_holds_a_digit() {
+        for w in [80u16, 100, 120, 160, 200] {
+            let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, w, 40, false);
+            for row in &rows {
+                for (at, _) in row.match_indices('…') {
+                    let word = row[..at].rsplit(' ').next().unwrap_or("");
+                    assert!(!word.chars().any(|c| c.is_ascii_digit()), "cut number at {w} columns: {row:?}");
+                }
+            }
+        }
+    }
+
+    /// The Cards list never gets narrower as the terminal grows, from 80 to 200 columns (N5 round 2).
+    #[test]
+    fn cards_list_width_never_shrinks_as_the_terminal_grows() {
+        let app = demo_with_limits(false);
+        let mut prev = 0;
+        for w in 80u16..=200 {
+            let lw = cards_list_width(&app, w);
+            assert!(lw >= prev, "list narrower at {w} columns: {lw} after {prev}");
+            prev = lw;
+        }
+    }
+
+    /// The Review model value keeps its version at every width: a detail value wraps, it is never cut (#340 round 2).
+    #[test]
+    fn cards_detail_keeps_the_review_model_version_whole() {
+        for w in [80u16, 120, 160, 200] {
+            let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, w, 40, false);
+            let all = rows.join("\n");
+            assert!(all.contains("claude-sonnet-5-5"), "model version cut at {w} columns");
+            assert!(!all.contains("claude-sonnet-…"), "model version cut at {w} columns");
+        }
+    }
+
+    /// At 120 columns every visible card's title shows whole when it fits, on every row (not only the first).
+    #[test]
+    fn cards_titles_show_whole_on_every_row_at_120_columns() {
+        let app = demo_with_limits(false);
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 120, 40, false);
+        for c in app.visible_cards() {
+            let name = app.metrics.name(&c.id);
+            assert!(rows.iter().any(|r| r.contains(&name)), "title cut or missing at 120 columns: {name:?}");
+        }
+    }
+
+    /// The Cards title takes the free width: a title is not cut to one word (#340, a later round tests every row).
     #[test]
     fn cards_title_takes_the_free_width_at_120_columns() {
         let (rows, _) = rows_of(demo_with_limits(false), Page::Cards, 120, 30, false);
