@@ -4,6 +4,7 @@ One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.15.0)
 
+- Fixed: Fails audit lines use a short form (`Schema 3/38 (0.08)`) before they drop, and a hidden line shows `+N more (widen)`. Issue #336.
 - Fixed: the header drops its segments in one fixed order, keeps each limit's percent with its label, and `checked HH:MM` updates on every source check; part of #339.
 - Fixed: Enter on Cards opens the card's session, or does nothing; it keeps the jump filter, and Esc goes back one step; #338.
 - Fixed: numbers are no longer cut on Fails audit, Health and Resumes; part of #328.
