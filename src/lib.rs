@@ -13,6 +13,7 @@ pub mod hermes;
 pub mod hooks;
 mod lax;
 pub mod mcp;
+pub mod monk;
 mod par;
 pub mod pins;
 pub mod plain;

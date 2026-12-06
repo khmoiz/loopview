@@ -101,6 +101,9 @@ pub struct Session {
     pub ended_at: Option<i64>,
     /// Hermes `end_reason` as a short code: closed, reaped, reset or other. None when the db gives none.
     pub end_reason: Option<&'static str>,
+    /// The newest monk snapshot whose `Monk-Session` trailer names this session, read from the repo's `refs/monk`.
+    /// None when the cwd is not a repo, the repo has no monk refs, or no snapshot names the session. Set by `monk::fill`.
+    pub last_snapshot: Option<crate::monk::Snapshot>,
 }
 
 /// Most characters a title keeps. A longer one ends in `…`.
