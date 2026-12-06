@@ -1,5 +1,5 @@
 //! Reads Hermes sessions from its state DB (`~/.hermes/state.db`) through the sqlite3 command. Read only: the db
-//! opens with `mode=ro`, and the query selects ids, numbers, timestamps, the provider and the model. No text column.
+//! opens with `mode=ro`, and the query selects ids, numbers, timestamps, the provider, the model and the title (`display_name`). No other text column.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -14,8 +14,9 @@ pub fn default_db() -> PathBuf {
 /// One row per session. Tokens come from `session_model_usage` (summed per session), never from the session's
 /// own totals, so a subagent's counts are not added to its parent. Prompt is input plus cache read plus cache write;
 /// the four kinds are also selected on their own (`fresh`, `cache_read`, `cache_write`, `output_tokens`, NULL without usage rows).
+/// Hermes `display_name` is the one text column read: the session title, nothing else from the text.
 const QUERY: &str = "SELECT s.id AS id, s.parent_session_id AS parent, s.started_at AS started, s.ended_at AS ended, \
-s.model AS model, s.billing_provider AS provider, s.tool_call_count AS tools, \
+s.model AS model, s.billing_provider AS provider, s.tool_call_count AS tools, s.display_name AS title, \
 COALESCE(SUM(u.input_tokens + u.cache_read_tokens + u.cache_write_tokens), 0) AS prompt, \
 COALESCE(SUM(u.output_tokens), 0) AS output, \
 SUM(u.input_tokens) AS fresh, SUM(u.cache_read_tokens) AS cache_read, SUM(u.cache_write_tokens) AS cache_write, \
@@ -34,6 +35,7 @@ struct Row {
     model: Option<String>,
     provider: Option<String>,
     tools: Option<u64>,
+    title: Option<String>,
     prompt: u64,
     output: u64,
     fresh: Option<u64>,
@@ -66,15 +68,19 @@ fn read_db_kind(db: &Path) -> Result<Ingest, (&'static str, String)> {
     }
     // A file: URI: escape the characters that would end or change the path.
     let path = path.replace('%', "%25").replace('?', "%3F").replace('#', "%23").replace(' ', "%20");
-    let out =
-        Command::new("sqlite3").args(sqlite_args(&format!("file:{path}?mode=ro"))).output().map_err(|e| {
-            match e.kind() {
-                std::io::ErrorKind::NotFound => {
-                    ("sqlite3 not on PATH", "--hermes needs the sqlite3 command on PATH".to_string())
-                }
-                _ => ("cannot run sqlite3", format!("cannot run sqlite3: {e}")),
-            }
-        })?;
+    let uri = format!("file:{path}?mode=ro");
+    // An older Hermes db has no `display_name` column: its title is NULL, and its sessions still load.
+    let query = if has_display_name(&uri) {
+        QUERY.to_string()
+    } else {
+        QUERY.replace("s.display_name AS title", "NULL AS title")
+    };
+    let out = Command::new("sqlite3").args(query_args(&uri, &query)).output().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            ("sqlite3 not on PATH", "--hermes needs the sqlite3 command on PATH".to_string())
+        }
+        _ => ("cannot run sqlite3", format!("cannot run sqlite3: {e}")),
+    })?;
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
         let first = why.lines().next().unwrap_or("").trim();
@@ -102,6 +108,7 @@ fn read_db_kind(db: &Path) -> Result<Ingest, (&'static str, String)> {
             provider: provider_for(r.provider.as_deref(), r.model.as_deref()),
             model: r.model,
             tool_calls: r.tools.unwrap_or(0),
+            title: r.title.as_deref().and_then(crate::claude::title_text),
             tokens_in: r.prompt,
             tokens_out: r.output,
             input_tokens: r.fresh,
@@ -120,7 +127,32 @@ fn read_db_kind(db: &Path) -> Result<Ingest, (&'static str, String)> {
 /// The sqlite3 arguments for one read. A writer holds the db for a moment: wait up to 2 s (`.timeout`) before failing.
 /// Each argument is its own element, never a shell string.
 pub fn sqlite_args(uri: &str) -> Vec<String> {
-    ["-readonly", "-json", "-cmd", ".timeout 2000", uri, QUERY].map(String::from).to_vec()
+    query_args(uri, QUERY)
+}
+
+/// `sqlite_args` for any query (the read picks the title column by the db's schema).
+fn query_args(uri: &str, query: &str) -> Vec<String> {
+    ["-readonly", "-json", "-cmd", ".timeout 2000", uri]
+        .map(String::from)
+        .into_iter()
+        .chain([query.to_string()])
+        .collect()
+}
+
+/// True when the `sessions` table has a `display_name` column (PRAGMA table_info). A failed check counts as no column;
+/// the read then reports its own error.
+fn has_display_name(uri: &str) -> bool {
+    let args = [
+        "-readonly",
+        "-cmd",
+        ".timeout 2000",
+        uri,
+        "SELECT name FROM pragma_table_info('sessions') WHERE name = 'display_name';",
+    ];
+    match Command::new("sqlite3").args(args).output() {
+        Ok(o) => o.status.success() && !o.stdout.is_empty(),
+        Err(_) => false,
+    }
 }
 
 /// The provider of a Hermes session: `billing_provider` when set, else the model prefix. None when neither gives one.

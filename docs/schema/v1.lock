@@ -96,6 +96,7 @@ json sessions[].requests[].time
 json sessions[].requests[].tools
 json sessions[].source
 json sessions[].started
+json sessions[].title
 json sessions[].tool_calls
 json sessions[].top_tools
 json sessions[].top_tools[].calls
@@ -135,6 +136,7 @@ mcp/get_session sessions[].requests[].time
 mcp/get_session sessions[].requests[].tools
 mcp/get_session sessions[].source
 mcp/get_session sessions[].started
+mcp/get_session sessions[].title
 mcp/get_session sessions[].tool_calls
 mcp/get_session sessions[].top_tools
 mcp/get_session sessions[].top_tools[].calls
@@ -206,6 +208,7 @@ mcp/list_sessions sessions[].repo
 mcp/list_sessions sessions[].requests
 mcp/list_sessions sessions[].source
 mcp/list_sessions sessions[].started
+mcp/list_sessions sessions[].title
 mcp/list_sessions sessions[].tool_calls
 mcp/list_sessions sessions[].top_tools
 mcp/list_sessions sessions[].top_tools[].calls
@@ -241,6 +244,7 @@ mcp/recent_errors sessions[].repo
 mcp/recent_errors sessions[].requests
 mcp/recent_errors sessions[].source
 mcp/recent_errors sessions[].started
+mcp/recent_errors sessions[].title
 mcp/recent_errors sessions[].tool_calls
 mcp/recent_errors sessions[].top_tools
 mcp/recent_errors sessions[].top_tools[].calls
@@ -407,6 +411,7 @@ schema/sessions sessions[].source=claude_code
 schema/sessions sessions[].source=codex
 schema/sessions sessions[].source=hermes
 schema/sessions sessions[].started
+schema/sessions sessions[].title
 schema/sessions sessions[].tool_calls
 schema/sessions sessions[].top_tools
 schema/sessions sessions[].top_tools[].calls

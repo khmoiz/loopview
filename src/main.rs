@@ -11,6 +11,7 @@ use loopview::banner;
 use loopview::check;
 use loopview::hooks;
 use loopview::procs;
+use loopview::rules;
 use loopview::theme::Theme;
 use loopview::usage_check;
 use loopview::{claude, codex, gitinfo, hermes, ratelimit, worktree_disk};
@@ -342,6 +343,16 @@ fn view(cli: &Cli) -> ExitCode {
     let sessions_on = paths.any() || cli.demo;
     let ingest_only = paths.any() && cli.file.is_none();
     if cli.check {
+        // Bad `[rules]` lines stop the check with exit 1. A demo never reads the user's config.
+        if !cli.demo {
+            let bad = rules::check(&actions::config_path());
+            if !bad.is_empty() {
+                for line in &bad {
+                    println!("{line}");
+                }
+                return ExitCode::FAILURE;
+            }
+        }
         if cli.usage {
             // The usage check reads the real agent folders and events file, so --demo never runs it.
             if cli.demo {
@@ -738,8 +749,11 @@ fn watch(cli: &Cli) -> ExitCode {
         .first()
         .map(|s| s.1.clone())
         .or_else(|| watch_db.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf())));
+    let rules = rules::load(&actions::config_path(), cli.demo);
+    // The env var wins over `[rules]`, as before. Unset, the rules value (default 10 GiB, 10 minutes) gives the same result.
+    let disk_gb = std::env::var(disk::ENV_DISK_LOW_GB).ok().unwrap_or_else(|| rules.disk_low_gb.to_string());
     let disk = watch::Disk {
-        threshold: disk::threshold_bytes(std::env::var(disk::ENV_DISK_LOW_GB).ok().as_deref()),
+        threshold: disk::threshold_bytes(Some(&disk_gb)),
         source: disk_src,
         free: move || disk_path.as_deref().and_then(disk::free_bytes),
     };
@@ -751,7 +765,8 @@ fn watch(cli: &Cli) -> ExitCode {
         .filter(|d| !d.as_os_str().is_empty())
         .map(PathBuf::from)
         .filter(|d| std::fs::create_dir_all(d).is_ok());
-    let deadline = watch::waiting_deadline(std::env::var("LOOPVIEW_WAITING_MINUTES").ok().as_deref());
+    let waiting = std::env::var("LOOPVIEW_WAITING_MINUTES").ok().unwrap_or_else(|| rules.waiting_minutes.to_string());
+    let deadline = watch::waiting_deadline(Some(&waiting));
     // Alert commands come from `[alerts]` in the actions config. None unless the user wrote that table.
     let alerts = if cli.demo { actions::Alerts::default() } else { actions::alerts_from(&actions::config_path()) };
 
@@ -765,6 +780,7 @@ fn watch(cli: &Cli) -> ExitCode {
         now_epoch,
         disk,
         deadline,
+        &rules.usage_thresholds,
         &mut std::io::stdout().lock(),
     ) {
         Ok(()) => ExitCode::SUCCESS,

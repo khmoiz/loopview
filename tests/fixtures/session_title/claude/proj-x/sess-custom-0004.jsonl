@@ -1,0 +1,3 @@
+{"type":"user","sessionId":"sess-custom-0004","timestamp":"2026-12-06T10:00:00Z","cwd":"/work/demo","message":{"role":"user","content":"synthetic prompt"}}
+{"type":"custom-title","sessionId":"sess-custom-0004","customTitle":"Invented custom only"}
+{"type":"assistant","sessionId":"sess-custom-0004","timestamp":"2026-12-06T10:00:05Z","cwd":"/work/demo","requestId":"req_sess-custom-0004","message":{"id":"msg_sess-custom-0004","model":"model-a","content":[{"type":"text","text":"synthetic reply"}],"usage":{"input_tokens":3,"output_tokens":9}}}

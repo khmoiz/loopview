@@ -319,8 +319,11 @@ fn cards_detail_names_the_worker_and_the_reviewers() {
     app.handle_key(key('3'));
     let text = screen_text(&app, 120, 40);
     assert!(text.contains("Worker  worker-beta · worker"), "{text}");
-    assert!(text.contains("claude-haiku-5-5"), "{text}");
-    assert!(text.contains("Review  reviewer-one · reviewer"), "{text}");
+    // The model must sit on the Worker row itself, not anywhere else on the screen.
+    let worker = text.lines().find(|l| l.contains("Worker  ")).expect("Worker row");
+    assert!(worker.contains("claude-haiku-5-5"), "Worker row lacks its model: {worker}");
+    let review = text.lines().find(|l| l.contains("Review  ")).expect("Review row");
+    assert!(review.contains("reviewer-one · reviewer"), "Review row lacks its reviewer: {review}");
     // The model wraps onto the next row at 120 columns: the value stays whole (no-cut-numbers).
     assert!(text.contains("claude-sonnet-5-5"), "{text}");
 }
@@ -1021,6 +1024,38 @@ fn reload_text_shows_the_time_and_clears_after_three_seconds() {
     app.set_clock(at + 3);
     assert_eq!(app.status, None, "cleared at 3 s");
     assert!(!page(&app, 130, 40)[39].contains("reloaded"));
+}
+
+#[test]
+fn reloaded_status_stays_after_a_key_press_until_three_seconds() {
+    let mut app = flow_app();
+    app.reload(); // the r key
+    let at = app.now;
+    // A key press that moves the selection does not clear the reload time.
+    app.handle_key(key('3'));
+    assert!(
+        app.status.as_deref().is_some_and(|s| s.starts_with("reloaded ")),
+        "key press cleared it: {:?}",
+        app.status
+    );
+    assert!(page(&app, 130, 40)[39].contains("reloaded"));
+    app.set_clock(at + 2);
+    app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(app.status.as_deref().is_some_and(|s| s.starts_with("reloaded ")), "second key cleared it at 2 s");
+    app.set_clock(at + 3);
+    assert_eq!(app.status, None, "cleared at 3 s, after the key presses");
+}
+
+#[test]
+fn help_source_flags_start_under_the_sessions_description_at_120() {
+    let mut app = app_from(GOOD);
+    app.show_help = true;
+    let rows = page(&app, 120, 40);
+    // Character columns, not bytes: the overlay border is a multi-byte box character.
+    let col = |row: &str, pat: &str| row.find(pat).map(|b| row[..b].chars().count());
+    let s = rows.iter().find(|r| r.contains("Needs a source flag")).expect("S row");
+    let flags = rows.iter().find(|r| r.contains("--claude-code, --codex")).expect("source flag row");
+    assert_eq!(col(flags, "--claude-code"), col(s, "Sessions."), "flag row starts left of the description column");
 }
 
 #[test]
@@ -2016,7 +2051,8 @@ fn sessions_page_keeps_codex_names_and_a_three_digit_child_count_apart() {
         let lines: Vec<&str> = text.lines().collect();
         let row = lines.iter().find(|l| l.contains(" +100")).unwrap_or_else(|| panic!("parent row: {lines:#?}"));
         // The count ends, then at least one space, then the whole model name (from 120 columns the Branch cell sits between).
-        let next = if w >= 120 { " +100 -" } else { " +100 gpt-5.1-codex" };
+        // From 100 columns the Title column (`no data` here) sits between the Session and Branch cells.
+        let next = if w >= 120 { " +100 no data -" } else { " +100 gpt-5.1-codex" };
         assert!(row.contains(next) && row.contains(" gpt-5.1-codex "), "{row}");
         assert!(lines.iter().any(|l| l.contains("gpt-5-codex ")), "{lines:#?}");
     }
@@ -2155,7 +2191,8 @@ fn demo_shows_the_sessions_tab_with_every_health_word() {
     assert_eq!(first.health, Some("alive"), "newest first puts an alive session on top");
     app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let (detail, _) = screen(&app, &Theme::new(false, false), 120, 34);
-    assert!(detail.contains("Session 7f3a9c21 requests") && detail.contains("Read, Grep"), "{detail}");
+    // The newest title replaces the id in the detail header (the demo session has one).
+    assert!(detail.contains("Session Invented rate headroom requests") && detail.contains("Read, Grep"), "{detail}");
     assert!(!detail.contains("Hooks:"), "a session without hook marks has no hook line\n{detail}");
 }
 

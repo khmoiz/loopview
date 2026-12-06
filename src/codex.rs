@@ -50,6 +50,56 @@ pub fn read_dir(dir: &Path) -> Ingest {
 #[derive(Default)]
 pub struct Cache {
     files: std::collections::BTreeMap<PathBuf, FileState>,
+    /// The index file's (size, mtime) and its thread names, read again only when the file changed.
+    index: Option<(IndexKey, HashMap<String, String>)>,
+}
+
+/// The index file's size and mtime: the key that says it changed.
+type IndexKey = (u64, Option<std::time::SystemTime>);
+
+/// Codex's thread-name index, next to the `sessions` folder: one JSON object per line.
+const INDEX: &str = "session_index.jsonl";
+
+/// The thread name per session id. The newest line per id wins (file order); a blank name is skipped.
+/// A missing or unreadable file gives an empty map.
+pub fn read_index(path: &Path) -> HashMap<String, String> {
+    let mut names = HashMap::new();
+    let Ok(bytes) = std::fs::read(path) else { return names };
+    for line in bytes.split(|b| *b == b'\n') {
+        // A line that is not UTF-8 is skipped alone: the other lines still give their names.
+        let Ok(text) = std::str::from_utf8(line) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(text) else { continue };
+        let (Some(id), Some(name)) =
+            (v.get("id").and_then(Value::as_str), v.get("thread_name").and_then(Value::as_str))
+        else {
+            continue;
+        };
+        match crate::claude::title_text(name) {
+            Some(t) => names.insert(id.to_string(), t),
+            None => continue,
+        };
+    }
+    names
+}
+
+impl Cache {
+    /// The thread names for the index beside `dir` (`<codex home>/session_index.jsonl`), read again only on change.
+    fn thread_names(&mut self, dir: &Path) -> HashMap<String, String> {
+        let path = dir.parent().unwrap_or(dir).join(INDEX);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            self.index = None;
+            return HashMap::new();
+        };
+        let key = (meta.len(), meta.modified().ok());
+        if let Some((k, names)) = &self.index {
+            if *k == key {
+                return names.clone();
+            }
+        }
+        let names = read_index(&path);
+        self.index = Some((key, names.clone()));
+        names
+    }
 }
 
 /// (size, mtime, file identity, session, bad lines, every rate-limit snapshot in file order).
@@ -68,6 +118,7 @@ impl Cache {
         files(dir, 0, &mut paths);
         paths.sort();
         let mut out = Ingest::default();
+        let names = self.thread_names(dir);
         // The newest rate-limit snapshot over all files: one per source.
         let mut newest: Option<RateLimits> = None;
         // Every snapshot of every file: the burn rate needs the oldest one of each window.
@@ -110,7 +161,9 @@ impl Cache {
             }
             // A session that stopped at a usage limit before any token count is still a session.
             if s.turns > 0 || s.tool_calls > 0 || s.limit_stop.is_some() {
-                out.sessions.push(s.clone());
+                let mut s = s.clone();
+                s.title = names.get(&s.id).cloned();
+                out.sessions.push(s);
             }
         }
         if let Some(mut r) = newest {

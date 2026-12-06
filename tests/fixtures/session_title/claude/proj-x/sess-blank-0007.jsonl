@@ -1,0 +1,5 @@
+{"type":"user","sessionId":"sess-blank-0007","timestamp":"2026-12-06T10:00:00Z","cwd":"/work/demo","message":{"role":"user","content":"synthetic prompt"}}
+{"type":"custom-title","sessionId":"sess-blank-0007","customTitle":"Invented before blank"}
+{"type":"agent-name","sessionId":"sess-blank-0007","agentName":"  "}
+{"type":"ai-title","sessionId":"sess-blank-0007","aiTitle":""}
+{"type":"assistant","sessionId":"sess-blank-0007","timestamp":"2026-12-06T10:00:05Z","cwd":"/work/demo","requestId":"req_sess-blank-0007","message":{"id":"msg_sess-blank-0007","model":"model-a","content":[{"type":"text","text":"synthetic reply"}],"usage":{"input_tokens":3,"output_tokens":9}}}
