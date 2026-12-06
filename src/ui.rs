@@ -2076,7 +2076,11 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
     let ctx = s.context_pct.map(|p| format!(" · ctx {p:.0}%{age}")).unwrap_or_default();
     // The share of the window's tokens this session used. `no data` when it has no value.
     let share = s.window_share.map_or("no data".to_string(), |p| format!("{:.0}%", p * 100.0));
-    let id: String = s.id.chars().take(8).collect();
+    // The newest title replaces the id when the tool wrote one; a long title ends in `…`.
+    let id: String = match s.title.as_deref() {
+        Some(t) => clip(t, 40),
+        None => s.id.chars().take(8).collect(),
+    };
     // The sub-header adds the window rate of the session's tool: `· claude 5h +4.1%/h`. It is dropped when the
     // title would not fit, so no word is cut.
     let rate = session_window_rate(s, app).map(|(provider, label, burn)| format!(" · {provider} {label} {burn}"));
@@ -2157,6 +2161,7 @@ fn session_requests(f: &mut Frame, area: Rect, app: &App, s: &crate::claude::Ses
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum SCol {
     Session,
+    Title,
     Branch,
     Card,
     Model,
@@ -2170,8 +2175,9 @@ enum SCol {
     Top,
 }
 
-const SCOLS: [SCol; 12] = [
+const SCOLS: [SCol; 13] = [
     SCol::Session,
+    SCol::Title,
     SCol::Branch,
     SCol::Card,
     SCol::Model,
@@ -2187,7 +2193,8 @@ const SCOLS: [SCol; 12] = [
 
 /// Drop order when the Sessions table is too narrow: the first listed goes first. Session is never dropped. Numbers
 /// are dropped whole, never cut: the Peak column goes last.
-const SESSION_DROP: [SCol; 11] = [
+const SESSION_DROP: [SCol; 12] = [
+    SCol::Title,
     SCol::Top,
     SCol::Branch,
     SCol::Card,
@@ -2201,12 +2208,18 @@ const SESSION_DROP: [SCol; 11] = [
     SCol::Peak,
 ];
 
+/// Narrowest width that shows the Sessions Title column.
+const TITLE_MIN_WIDTH: usize = 100;
+/// Widest a Title cell is. A longer title ends in `…` in its cell; the title is text, numbers are never cut.
+const TITLE_MAX: usize = 24;
+
 /// The Top tools column needs this much to show anything. Below it the column is dropped.
 const TOP_TOOLS_MIN: usize = 8;
 
 fn sessions_header(c: SCol, peak: &'static str) -> &'static str {
     match c {
         SCol::Session => "Session",
+        SCol::Title => "Title",
         SCol::Branch => "Branch",
         SCol::Card => "Card",
         SCol::Model => "Model",
@@ -2262,6 +2275,8 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
             let last = !tree.rows[i + 1..].iter().take_while(|n| n.1).any(|n| n.0.parent_id == s.parent_id);
             let mut v = vec![String::new(); SCOLS.len()];
             v[SCol::Session as usize] = session_cell(s, child.then_some(last), tree.depth[i], &tree.counts, session_w);
+            // The newest title the tool wrote; a missing one is `no data`, never a guess.
+            v[SCol::Title as usize] = s.title.clone().unwrap_or_else(|| "no data".to_string());
             v[SCol::Branch as usize] = s.branch.clone().unwrap_or_else(|| "-".to_string());
             v[SCol::Card as usize] = crate::cardlink::card_of(s, &ids).unwrap_or_else(|| "-".to_string());
             v[SCol::Model as usize] = short_claude(s.model.as_deref()).to_string();
@@ -2284,6 +2299,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 let longest = raw.iter().map(|r| r[c as usize].chars().count()).max().unwrap_or(0);
                 let cap = match c {
                     SCol::Branch => 20,
+                    SCol::Title => TITLE_MAX,
                     SCol::Card => 12,
                     SCol::Model => 15,
                     _ => usize::MAX,
@@ -2293,6 +2309,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         }
     };
     let wanted = |c: SCol| match c {
+        SCol::Title => area.width as usize >= TITLE_MIN_WIDTH,
         SCol::Branch => area.width as usize >= BRANCH_MIN_WIDTH,
         SCol::Card => area.width as usize >= CARD_MIN_WIDTH,
         SCol::Ctx => area.width as usize >= BRANCH_MIN_WIDTH,
@@ -4605,6 +4622,48 @@ mod render_tests {
             assert!(p.chars().count() <= w, "parent w={w}: {p:?}");
         }
         assert_eq!(session_cell(&parent, None, 0, &counts, 1), " ", "w=1 keeps the space, no glyph past it");
+    }
+
+    /// The Title column shows the newest title from 100 columns. A session without one shows `no data`. Below 100 it is gone.
+    #[test]
+    fn sessions_title_column_at_160_and_80() {
+        let (rows, _) = rows_of(demo_with_limits(false), Page::Sessions, 160, 40, false);
+        assert!(rows.iter().any(|r| r.contains("Title")), "{rows:#?}");
+        assert!(rows.iter().any(|r| r.contains("Invented rate headroom")), "{rows:#?}");
+        assert!(rows.iter().any(|r| r.contains("no data")), "{rows:#?}");
+        let (narrow, _) = rows_of(demo_with_limits(false), Page::Sessions, 80, 24, false);
+        assert!(narrow.iter().all(|r| !r.contains("Title")), "{narrow:#?}");
+        assert!(narrow.iter().any(|r| r.contains("7f3a9c21")), "sessions still listed at 80: {narrow:#?}");
+    }
+
+    /// A long title ends in `…` inside its column. The numbers of the row stay whole.
+    #[test]
+    fn sessions_long_title_is_cut_and_numbers_stay_whole() {
+        let mut app = demo_with_limits(false);
+        for s in app.metrics.sessions.iter_mut().filter(|s| s.id.starts_with("7f3a9c21")) {
+            s.title = Some("Invented long title that is much wider than the column".to_string());
+        }
+        let (rows, _) = rows_of(app, Page::Sessions, 160, 40, false);
+        let row = rows.iter().find(|r| r.contains("7f3a9c21")).expect("demo row");
+        assert!(row.contains("Invented long title"), "{row:?}");
+        assert!(row.contains('…') && !row.contains("column"), "{row:?}");
+        assert!(row.contains("74%") && row.contains("alive"), "{row:?}");
+    }
+
+    /// The session detail names the session by its title when the tool wrote one, at 80 and 160 columns.
+    #[test]
+    fn session_detail_header_uses_the_title_at_80_and_160() {
+        for w in [80u16, 160] {
+            let mut app = demo_with_limits(false);
+            app.page = Page::Sessions;
+            key(&mut app, crossterm::event::KeyCode::Enter);
+            let Some(open) = app.open_session() else { panic!("Enter opens the session") };
+            let title = open.title.clone().expect("demo session has a title");
+            let (rows, _) = rows_of(app, Page::Sessions, w, 24, false);
+            let head = rows.iter().find(|r| r.contains("requests")).expect("detail header");
+            assert!(head.contains(&title[..title.len().min(12)]), "w={w}: {head:?}");
+            assert!(!head.contains("Session 7f3a9c21") && !head.contains("Session b6f3e2a1"), "w={w}: {head:?}");
+        }
     }
 
     /// The Ctx column shows from 120 columns with the statusline percent, and not below.

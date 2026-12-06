@@ -221,7 +221,7 @@ pub fn demo_sessions(text: &str, now: i64) -> Vec<Session> {
                     Source::Claude
                 },
                 waiting_since: None,
-                title: None,
+                title: o.get("title").and_then(Value::as_str).and_then(title_text),
                 model: model.as_deref().map(str::to_string),
                 provider: crate::hermes::provider_for(None, model.as_deref()),
                 turns: n(o, "turns"),

@@ -51,8 +51,11 @@ pub fn read_dir(dir: &Path) -> Ingest {
 pub struct Cache {
     files: std::collections::BTreeMap<PathBuf, FileState>,
     /// The index file's (size, mtime) and its thread names, read again only when the file changed.
-    index: Option<((u64, Option<std::time::SystemTime>), HashMap<String, String>)>,
+    index: Option<(IndexKey, HashMap<String, String>)>,
 }
+
+/// The index file's size and mtime: the key that says it changed.
+type IndexKey = (u64, Option<std::time::SystemTime>);
 
 /// Codex's thread-name index, next to the `sessions` folder: one JSON object per line.
 const INDEX: &str = "session_index.jsonl";

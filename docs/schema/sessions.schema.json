@@ -63,6 +63,7 @@
         "parent_id",
         "repo",
         "branch",
+        "title",
         "card",
         "context_percent",
         "context_time",
@@ -261,6 +262,13 @@
             "null"
           ],
           "description": "Branch, or the short sha when HEAD is detached. Null outside git."
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The newest title the tool wrote: Claude Code `aiTitle` (last ai-title line), Codex thread name from session_index.jsonl (newest line per id), Hermes display_name. Null when the tool wrote none."
         },
         "card": {
           "type": [

@@ -10,7 +10,8 @@ One line per change. Issue and PR numbers are in brackets.
 - Changed: a test keeps the `reloaded` footer status after key presses, until 3 s. Issue #349.
 - Added: `--watch` prints one `loopview: ready: N sessions in the baseline` line on stderr once armed. stdout stays NDJSON. Issue #311.
 - Added: `--watch --demo --json` prints the demo board's events once and exits 0. It reads no user data. Issue #311.
-- Added: each Claude Code, Codex and Hermes session reads its newest title field (`customTitle`/`agentName`/`aiTitle`, `thread_name`, `display_name`). Not shown yet. Issue #234.
+- Added: the Sessions list has a Title column (from 100 columns) and the session detail names the session by its newest title. The title comes from Claude Code `aiTitle`, the Codex thread name in `session_index.jsonl`, or Hermes `display_name`. `no data` when none. Issue #234.
+- Added: `--json` and `--mcp` sessions have `title` (string or null). Schema version stays 1. Issue #234.
 
 ## v0.15.1
 
