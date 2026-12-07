@@ -38,6 +38,7 @@ json data.unconfirmed.count
 json data.unconfirmed.oldest
 json data_age_s
 json first_pass
+json first_pass.fixes_pr_bad
 json first_pass.floor
 json first_pass.malformed
 json first_pass.newest_record_age_hours

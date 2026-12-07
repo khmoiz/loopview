@@ -90,6 +90,8 @@ pub struct Verdicts {
     pub malformed: usize,
     /// Epoch of the newest valid record.
     pub newest: Option<i64>,
+    /// Records with a `fixes_pr` value that is not a PR number. Kept for first pass; that field reads as unknown.
+    pub fixes_pr_bad: usize,
 }
 
 /// The verdict file: `FACTORY_VERDICTS`, else `~/.local/state/software-factory/verdicts.jsonl`.
@@ -111,7 +113,7 @@ enum FirstPass {
 
 /// One valid record: (repo, pr, time, roles, first_pass, cause, model_served). None when any field breaks the schema.
 /// cause: None for null, else the tag (`unknown` when absent). model_served: None when absent.
-/// fixes_pr: None when absent, Some(false) for null, Some(true) for a PR number.
+/// fixes_pr: Ok(None) when absent, Ok(Some(false)) for null, Ok(Some(true)) for a PR number, Err for a bad value.
 type Record = (
     String,
     u64,
@@ -120,7 +122,7 @@ type Record = (
     FirstPass,
     Option<String>,
     Option<Vec<(String, String)>>,
-    Option<bool>,
+    Result<Option<bool>, ()>,
 );
 
 fn record(line: &str) -> Option<Record> {
@@ -166,9 +168,10 @@ fn record(line: &str) -> Option<Record> {
     };
     // The PR body's `Fixes-PR: #N` line (software-factory #125). Absent on old records: unknown, not 0.
     let fixes = match v.get("fixes_pr") {
-        None => None,
-        Some(Value::Null) => Some(false),
-        Some(n) => Some(n.as_u64().filter(|n| *n >= 1).map(|_| true)?),
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(false)),
+        // A bad value (not a PR number) keeps the record for first pass. Only this field is unknown, and counted.
+        Some(n) => n.as_u64().filter(|n| *n >= 1).map(|_| Some(true)).ok_or(()),
     };
     Some((repo, pr, time, roles, first_pass, cause, served, fixes))
 }
@@ -220,6 +223,7 @@ pub fn rows_json(v: &Verdicts, floor: f64) -> Vec<Value> {
 pub fn parse(input: &str) -> Verdicts {
     let mut items: BTreeMap<(String, u64), Item> = BTreeMap::new();
     let mut malformed = 0;
+    let mut fixes_pr_bad = 0;
     let mut newest: Option<i64> = None;
     let mut causes: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     let mut models: BTreeMap<String, BTreeMap<String, BTreeMap<String, usize>>> = BTreeMap::new();
@@ -243,6 +247,10 @@ pub fn parse(input: &str) -> Verdicts {
             changes: BTreeSet::new(),
             causes: Vec::new(),
             fixes: None,
+        });
+        let fixes = fixes.unwrap_or_else(|()| {
+            fixes_pr_bad += 1;
+            None
         });
         if let Some(f) = fixes {
             item.fixes = Some(item.fixes.unwrap_or(false) | f);
@@ -320,7 +328,7 @@ pub fn parse(input: &str) -> Verdicts {
             }
         })
         .collect();
-    Verdicts { rows, malformed, newest }
+    Verdicts { rows, malformed, newest, fixes_pr_bad }
 }
 
 /// Reads the verdict file. None when it is missing or unreadable: the caller then shows nothing new.
@@ -445,6 +453,19 @@ mod tests {
         assert_eq!(a.models.get("ui_ux").and_then(|m| m.get("null")), Some(&1));
         let json = rows_json(&parse(&text), FLOOR);
         assert_eq!(json[0]["causes"][1], json!({"value": null, "count": 1}), "old record is null in json");
+    }
+
+    #[test]
+    fn a_bad_fixes_pr_keeps_the_record_and_is_counted() {
+        let rec = |pr: u64, fixes: &str| {
+            format!(
+                r#"{{"repo":"o/a","pr":{pr},"head":"{SHA}","round":{{}},"roles":{{"ui_ux":"PASS"}},"time":"2026-12-0{pr}T00:00:00Z","fixes_pr":{fixes}}}"#
+            )
+        };
+        let text = [rec(1, "null"), rec(2, "1"), rec(3, r#""other/repo#9""#), rec(4, "null")].join("\n");
+        let v = parse(&text);
+        assert_eq!((v.rows[0].count, v.malformed, v.fixes_pr_bad), (4, 0, 1));
+        assert_eq!(v.rows[0].escaped, Some(1));
     }
 
     #[test]
