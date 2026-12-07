@@ -221,6 +221,16 @@ fn first_pass_floor(m: &Metrics) -> f64 {
     crate::firstpass::floor_of(m)
 }
 
+/// `key=count` pairs, most first. `none` when empty. `unknown` is an old record without the field.
+fn counts_text(m: &std::collections::BTreeMap<String, usize>) -> String {
+    let mut v: Vec<_> = m.iter().collect();
+    v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    if v.is_empty() {
+        return "none".to_string();
+    }
+    v.iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>().join(" ")
+}
+
 /// Verdict-file age in whole hours, and whether it is past the metrics file's `stale_after_hours`.
 fn first_pass_age(v: &crate::firstpass::Verdicts, m: &Metrics, now: i64) -> Option<(i64, bool)> {
     let hours = (now - v.newest?).max(0) / 3600;
@@ -249,6 +259,15 @@ fn first_pass_lines(m: &Metrics, now: i64) -> String {
             r.count,
             r.no_verdict
         );
+        out += &format!(
+            "  first reject causes: {}; last {}: {}\n",
+            counts_text(&r.causes),
+            crate::firstpass::LAST_N,
+            counts_text(&r.last_causes)
+        );
+        for (role, m) in &r.models {
+            out += &format!("  reviewer model {}: {}\n", visible(role), counts_text(m));
+        }
     }
     if v.rows.is_empty() {
         out += "first_pass: no records\n";
