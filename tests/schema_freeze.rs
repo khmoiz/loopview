@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 const BIN: &str = env!("CARGO_BIN_EXE_loopview");
 /// Objects whose keys are data (state names, tool names, source names). Their keys collapse to `{}`.
-const MAPS: [&str; 3] = ["counts", "lanes", "rate_limits"];
+const MAPS: [&str; 4] = ["counts", "lanes", "rate_limits", "first_pass.rows[].changes_by_role"];
 
 fn repo(rel: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
@@ -76,21 +76,23 @@ fn schema_paths(origin: &str, root: &Value, node: &Value, rel: &str, out: &mut B
 }
 
 fn run_json(args: &[&str]) -> Value {
-    let out = Command::new(BIN).args(args).output().unwrap();
+    let out =
+        Command::new(BIN).args(args).env("FACTORY_VERDICTS", "tests/fixtures/no_such_verdicts.jsonl").output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     serde_json::from_slice(&out.stdout).expect("stdout is one JSON object")
 }
 
 /// Runs `--mcp --demo`, one tools/call per entry, and returns each tool's JSON text in order.
 fn mcp_tool_json(calls: &[(&str, Value)]) -> Vec<Value> {
-    mcp_tool_json_at(&[], calls)
+    mcp_tool_json_at(&[], calls, "tests/fixtures/no_such_verdicts.jsonl")
 }
 
-/// Same, with extra flags for the server (for example `--tier summary`).
-fn mcp_tool_json_at(extra: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {
+/// Same, with extra flags for the server (for example `--tier summary`) and the verdict file it reads.
+fn mcp_tool_json_at(extra: &[&str], calls: &[(&str, Value)], verdicts: &str) -> Vec<Value> {
     let mut child = Command::new(BIN)
         .args(["--mcp", "--demo"])
         .args(extra)
+        .env("FACTORY_VERDICTS", verdicts)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -130,6 +132,10 @@ fn frozen() -> BTreeSet<String> {
     let with_requests = run_json(&["--json", "--demo", "--session", "7f3a9c21"]);
     walk("json", "", &all, &mut out);
     walk("json", "", &with_requests, &mut out);
+    // The first_pass fields only appear with a verdict file: read the synthetic one, never the real home.
+    let verdicts = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/verdicts_synthetic.jsonl");
+    let out_v = Command::new(BIN).args(["--json", "--demo"]).env("FACTORY_VERDICTS", verdicts).output().unwrap();
+    walk("json", "", &serde_json::from_slice::<Value>(&out_v.stdout).unwrap(), &mut out);
 
     let new: State = [("x".to_string(), (Source::Codex, Some("alive"), None, None))].into();
     walk("watch", "", &diff(&State::new(), &new, 1)[0], &mut out);
@@ -148,10 +154,14 @@ fn frozen() -> BTreeSet<String> {
     for ((name, _), reply) in tools.iter().zip(&replies) {
         walk(&format!("mcp/{name}"), "", reply, &mut out);
     }
+    // The health reply with a verdict file: the first_pass fields.
+    let verdicts = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/verdicts_synthetic.jsonl");
+    let fp = mcp_tool_json_at(&[], &tools[2..3], verdicts);
+    walk("mcp/health", "", &fp[0], &mut out);
     // --tier summary: the summary row fields. Only the rows are walked (the other keys are the detail ones).
     let summary = run_json(&["--json", "--demo", "--tier", "summary"]);
     walk("json-summary", "", &json!({"sessions": summary["sessions"]}), &mut out);
-    let replies = mcp_tool_json_at(&["--tier", "summary"], &tools);
+    let replies = mcp_tool_json_at(&["--tier", "summary"], &tools, "tests/fixtures/no_such_verdicts.jsonl");
     for ((name, _), reply) in tools.iter().zip(&replies) {
         if *name != "health" {
             walk(&format!("mcp-summary/{name}"), "", &json!({"sessions": reply["sessions"]}), &mut out);

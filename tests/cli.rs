@@ -11,6 +11,8 @@ fn bin() -> Command {
     let mut cmd = Command::new(BIN);
     cmd.env("LOOPVIEW_ACTIONS_CONFIG", NO_ACTIONS_CONFIG);
     cmd.env("LOOPVIEW_ACTIONS_LOG", concat!(env!("CARGO_TARGET_TMPDIR"), "/cli-actions.log"));
+    // No verdict file: the review gate's file in the real home must not change the golden output.
+    cmd.env("FACTORY_VERDICTS", "tests/fixtures/no_such_verdicts.jsonl");
     cmd
 }
 const GOOD: &str = "tests/fixtures/metrics_good.json";

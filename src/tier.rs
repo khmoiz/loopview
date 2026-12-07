@@ -51,6 +51,10 @@ pub fn summary(s: &Session, pinned: bool, now: i64) -> Value {
 /// Summary Flow: a card keeps its ids, state, stage and age. `alarms` keeps counts, the health colour and no text.
 /// Card titles, reasons, causes and next actions never reach summary output.
 pub fn flow_summary(doc: &mut Value) {
+    // Role and repo names are free text: summary output leaves the first_pass object out.
+    if let Some(map) = doc.as_object_mut() {
+        map.remove("first_pass");
+    }
     if let Some(cards) = doc.get_mut("cards").and_then(Value::as_array_mut) {
         for c in cards.iter_mut() {
             *c = json!({

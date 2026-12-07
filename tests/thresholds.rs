@@ -31,6 +31,8 @@ fn state_of(m: &data::Metrics, name: &str) -> State {
 
 /// The Health page as a grid: one String per screen row, and the foreground colour of every cell.
 fn health_grid(text: &str, w: u16, h: u16) -> (Vec<String>, Vec<Color>) {
+    // The Health page reads the verdict file when it is not the demo: keep the real home's file out of these tests.
+    std::env::set_var("FACTORY_VERDICTS", "tests/fixtures/no_such_verdicts.jsonl");
     let mut app = App::new(
         data::parse(text).unwrap(),
         PathBuf::from("tests/fixtures/metrics_good.json"),

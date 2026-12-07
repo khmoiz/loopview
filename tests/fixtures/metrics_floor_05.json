@@ -1,0 +1,1 @@
+{"health":{"overall":"green"},"thresholds":{"first_pass":{"good":0.5,"bad":0.3,"higher_is_better":true}}}
