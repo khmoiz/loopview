@@ -61,10 +61,10 @@ The shape matches the demo files in [`demo/`](../demo). The schemas are [`docs/s
 
 - `data.newest_record_age_hours`: whole hours since the newest card `closed_at` (ISO 8601 in the metrics file). With no `closed_at`, the file's `generated` time. `null` when neither is known.
 - `data.stale`: `true` when that age is past `data.stale_after_hours`. The default is 24. The metrics file sets another value with its optional top-level `stale_after_hours` (whole number, 1 or more). A stale source has old numbers: do not act on them as current.
-- `data.unconfirmed.count`: cards done without an ack (their `done_without_ack`, else done and not acked). The first-pass rates leave them out.
-- `data.unconfirmed.oldest`: the date (`YYYY-MM-DD`) of the oldest unconfirmed card, or `null` when the file gives no `closed_at`.
+- `data.unconfirmed.count`: cards done without an ack (their `done_without_ack`, else done and not acked), plus cards with `closed_by_override` true. The first-pass rates leave them out.
+- `data.unconfirmed.oldest`: the date (`YYYY-MM-DD`) of the oldest unconfirmed card, or `null` when no such card has a valid ISO `closed_at`.
 
-The `--plain` and TUI output show the same values. Unlike the `data` keys, `closed_by_override` is not per card, so it is not counted here.
+The `--plain` and TUI output show the same values. A `closed_at` that is not a valid ISO date-time counts as no date.
 
 ### Worktree build folders
 

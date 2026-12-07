@@ -911,10 +911,7 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let m = &app.metrics;
     let line = match m.newest_age_hours(app.now) {
         Some(h) if m.is_stale(app.now) => Line::styled(
-            format!(
-                "Data age: {h} h, stale (newest record older than {} h). Fix: write the metrics file (or try loopview --demo)",
-                m.stale_after_hours
-            ),
+            format!("Data age: {h} h, stale (over {} h). Fix: write the metrics file", m.stale_after_hours),
             t.state(State::Amber),
         ),
         Some(h) => Line::styled(format!("Data age: {h} h"), t.dim()),
@@ -924,9 +921,8 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let mut rows = vec![line];
     if unconfirmed > 0 {
         rows.push(Line::styled(format!("unconfirmed: {unconfirmed}"), t.dim()));
-        if let Some(oldest) = m.oldest_unconfirmed() {
-            rows.push(Line::styled(format!("oldest: {oldest}"), t.dim()));
-        }
+        let oldest = m.oldest_unconfirmed().unwrap_or_else(|| "no date".to_string());
+        rows.push(Line::styled(format!("oldest: {oldest}"), t.dim()));
     }
     f.render_widget(Paragraph::new(rows), age);
 }

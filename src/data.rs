@@ -161,7 +161,9 @@ pub struct Card {
     pub first_pass: Option<String>,
     /// From the gate (audit.gate) when the metrics file lists it per card; None when absent.
     pub done_without_ack: Option<bool>,
-    /// The card's close time (ISO 8601), when the metrics file gives one. None when absent.
+    /// The card was closed by an override (`closed_by_override`). Such a card is unconfirmed.
+    pub closed_by_override: Option<bool>,
+    /// The card's close time (ISO 8601), when the metrics file gives one. None when absent or not a valid ISO date-time.
     pub closed_at: Option<String>,
     pub escalations: u64,
     pub executor: Option<String>,
@@ -866,7 +868,8 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
             verdicts: strings(c, "verdicts"),
             first_pass: text(c, "first_pass"),
             done_without_ack: c.get("done_without_ack").and_then(Value::as_bool),
-            closed_at: text(c, "closed_at"),
+            closed_by_override: c.get("closed_by_override").and_then(Value::as_bool),
+            closed_at: text(c, "closed_at").filter(|s| valid_iso(s)),
             escalations: uint(c, "escalations").unwrap_or(0),
             executor: text(c, "executor"),
             reviewers: strings(c, "reviewers"),
@@ -962,9 +965,50 @@ fn durations_of(d: &Value) -> Durations {
 /// Default `stale_after_hours`: a source whose newest record is older than this is `stale`.
 pub const STALE_AFTER_HOURS: i64 = 24;
 
-/// A card done without an ack. The per-card flag wins when the file has it.
+/// A card done without an ack, or closed by an override. The per-card ack flag wins when the file has it.
 pub fn is_unconfirmed(c: &Card) -> bool {
-    c.done_without_ack.unwrap_or(c.done && !c.acked)
+    c.closed_by_override == Some(true) || c.done_without_ack.unwrap_or(c.done && !c.acked)
+}
+
+/// True only for an ISO 8601 date-time: `YYYY-MM-DDTHH:MM:SS`, an optional fraction, then `Z` or `+HH:MM` / `-HH:MM`.
+/// Any other byte (a control byte included) makes it false, so a bad close time is shown as no date.
+pub fn valid_iso(s: &str) -> bool {
+    let b = s.as_bytes();
+    let digits = |r: std::ops::Range<usize>| b.get(r).is_some_and(|d| d.iter().all(u8::is_ascii_digit));
+    let shape = digits(0..4)
+        && b.get(4) == Some(&b'-')
+        && digits(5..7)
+        && b.get(7) == Some(&b'-')
+        && digits(8..10)
+        && b.get(10) == Some(&b'T')
+        && digits(11..13)
+        && b.get(13) == Some(&b':')
+        && digits(14..16)
+        && b.get(16) == Some(&b':')
+        && digits(17..19);
+    if !shape {
+        return false;
+    }
+    let n = |a: usize, z: usize| s[a..z].parse::<u32>().unwrap_or(99);
+    let ranges = (1..=12).contains(&n(5, 7))
+        && (1..=31).contains(&n(8, 10))
+        && n(11, 13) <= 23
+        && n(14, 16) <= 59
+        && n(17, 19) <= 60;
+    let mut rest = &b[19..];
+    if rest.first() == Some(&b'.') {
+        let frac = rest[1..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if frac == 0 {
+            return false;
+        }
+        rest = &rest[1 + frac..];
+    }
+    let zone = match rest {
+        [b'Z'] => true,
+        [b'+' | b'-', h1, h2, b':', m1, m2] => [h1, h2, m1, m2].iter().all(|c| c.is_ascii_digit()),
+        _ => false,
+    };
+    ranges && zone && parse_iso(s).is_some()
 }
 
 /// Metrics with no data: the base for `--claude-code` without a metrics file.
