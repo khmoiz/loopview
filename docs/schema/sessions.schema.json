@@ -136,9 +136,9 @@
           "minimum": 0
         },
         "errors": {
-          "type": "integer",
+          "type": ["integer", "null"],
           "minimum": 0,
-          "description": "Tool results that were errors."
+          "description": "Tool results that were errors. null when the Hermes db has no messages table: there are no tool results to count, so the count is unknown."
         },
         "peak_prompt_tokens": {
           "type": ["integer", "null"],

@@ -2436,7 +2436,7 @@ fn sessions(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
                 s.provider.as_deref().map(sess_text).filter(|p| !p.is_empty()).unwrap_or_else(|| "no data".to_string());
             v[SCol::Turns as usize] = s.turns.to_string();
             v[SCol::Tools as usize] = s.tool_calls.to_string();
-            v[SCol::Errors as usize] = s.tool_errors.to_string();
+            v[SCol::Errors as usize] = s.tool_errors.map_or("-".to_string(), |e| e.to_string());
             v[SCol::Peak as usize] = s.peak_prompt_tokens.map_or("-".to_string(), |p| count(Some(p)));
             v[SCol::Ctx as usize] = s.context_pct.map_or("-".to_string(), |p| format!("{p:.0}%"));
             v[SCol::Health as usize] = health_cell(s.health).to_string();

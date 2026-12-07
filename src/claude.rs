@@ -27,7 +27,8 @@ pub struct Session {
     /// Model responses: one per requestId (else message.id), so a response split over records counts once.
     pub turns: u64,
     pub tool_calls: u64,
-    pub tool_errors: u64,
+    /// Tool results that failed. None when the source has no messages table (Hermes without one).
+    pub tool_errors: Option<u64>,
     /// Tool name to call count.
     pub tools: BTreeMap<String, u64>,
     /// Max over requests of input plus cache read plus cache write. None when the source has no per-call size (Hermes).
@@ -1007,7 +1008,7 @@ pub fn demo_sessions(text: &str, now: i64) -> Vec<Session> {
                 provider: crate::hermes::provider_for(None, model.as_deref()),
                 turns: n(o, "turns"),
                 tool_calls: n(o, "tool_calls"),
-                tool_errors: n(o, "tool_errors"),
+                tool_errors: Some(n(o, "tool_errors")),
                 tools: o.get("tools").and_then(Value::as_object).map_or_else(BTreeMap::new, |m| {
                     m.iter().map(|(k, c)| (k.clone(), c.as_u64().unwrap_or(0))).collect()
                 }),
@@ -1758,7 +1759,7 @@ fn read_record(
                 }
             }
             Some("tool_result") if b.is_error.0 == Some(true) => {
-                a.s.tool_errors += 1;
+                a.s.tool_errors = Some(a.s.tool_errors.unwrap_or(0) + 1);
                 let id = b.tool_use_id.str().unwrap_or("");
                 // Guard and hook blocks come back as error results too, so they count.
                 let (i, name) = a.tool_req.get(id).cloned().map_or((None, Arc::from("?")), |(i, n)| (Some(i), n));
@@ -1852,6 +1853,7 @@ fn finish(a: Acc) -> Session {
     let mut s = a.s;
     // Claude always has a peak (0 when no request has a prompt), so it is never unknown.
     s.peak_prompt_tokens.get_or_insert(0);
+    s.tool_errors.get_or_insert(0);
     // The model-prefix table gives the provider. A non-Claude model (or none) stays None.
     s.provider = crate::hermes::provider_for(None, s.model.as_deref());
     a.streak.apply(&mut s);
@@ -1943,7 +1945,7 @@ mod tests {
         let bad = read_lines(std::io::Cursor::new(text), "s1", Some("/p"), None, &mut acc);
         assert_eq!(bad, 2);
         let s = finish(acc.remove("s1").expect("session"));
-        assert_eq!((s.tool_calls, s.tool_errors, s.turns), (1, 1, 2));
+        assert_eq!((s.tool_calls, s.tool_errors, s.turns), (1, Some(1), 2));
         assert_eq!(s.tools.get("Read"), Some(&1));
         assert_eq!((s.tokens_in, s.tokens_out), (5, 0));
         assert_eq!(s.model.as_deref(), Some("new"));

@@ -401,8 +401,8 @@ VALUES ('s-a', 'tool', '{"ok": true}', 1700000001.0),
 fn a_failed_tool_result_counts_into_errors() {
     let db = build_db("errors", &format!("{ROWS}{TOOL_ROWS}"));
     let i = hermes::read_db(&db).expect("db reads");
-    assert_eq!(session(&i.sessions, "s-a").tool_errors, 1);
-    assert_eq!(session(&i.sessions, "s-b").tool_errors, 0);
+    assert_eq!(session(&i.sessions, "s-a").tool_errors, Some(1));
+    assert_eq!(session(&i.sessions, "s-b").tool_errors, Some(0));
 }
 
 #[test]
@@ -417,7 +417,7 @@ VALUES ('s-c', 'tool', '{"output": "x", "error": null}', 1.0),
 "#;
     let db = build_db("errshapes", &format!("{ROWS}{rows}"));
     let i = hermes::read_db(&db).expect("db reads");
-    assert_eq!(session(&i.sessions, "s-c").tool_errors, 2);
+    assert_eq!(session(&i.sessions, "s-c").tool_errors, Some(2));
 }
 
 #[test]
@@ -427,4 +427,23 @@ fn hermes_plain_errors_show_the_count() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let line = stdout.lines().find(|l| l.contains("s-a")).expect("s-a line");
     assert!(line.contains("errors 1"), "line: {line}");
+}
+
+/// A Hermes db with no `messages` table has no tool results: `errors` is unknown (`-` and null), never 0.
+#[test]
+fn hermes_without_messages_table_errors_is_unknown_not_zero() {
+    let db = build_db("nomsgs", &format!("DROP TABLE messages;\n{ROWS}"));
+    let out = Command::new(BIN).args(["--hermes"]).arg(&db).arg("--plain").output().expect("loopview runs");
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    for id in ["s-a", "s-b", "s-c", "s-d"] {
+        assert!(plain_line(&text, id).contains(" errors - "), "{text}");
+        assert!(!plain_line(&text, id).contains(" errors 0 "), "{text}");
+    }
+    let out = Command::new(BIN).args(["--hermes"]).arg(&db).arg("--json").output().expect("loopview runs");
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    let rows = v["sessions"].as_array().expect("sessions");
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|r| r["errors"] == serde_json::Value::Null), "{v}");
 }
