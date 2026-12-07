@@ -57,7 +57,7 @@ The shape matches the demo files in [`demo/`](../demo). The schemas are [`docs/s
 
 ### First pass per PR loop
 
-`first_pass` is present only when the verdict file exists: `FACTORY_VERDICTS`, else `~/.local/state/software-factory/verdicts.jsonl`. The schema is software-factory `verdict-record.schema.json`. A PR passes first time when no record for it has a CHANGES role. Malformed lines are skipped and counted.
+`first_pass` is present only when the verdict file exists: `FACTORY_VERDICTS`, else `~/.local/state/software-factory/verdicts.jsonl`. `--tier summary` leaves it out, because role and repo names are free text. The schema is software-factory `verdict-record.schema.json`. A PR passes first time when no record for it has a CHANGES role. Malformed lines are skipped and counted.
 
 - `first_pass.rows[]`: one row per repo. `count` and `passed` are all-time. `last_count` and `last_passed` cover the newest 20 PRs (`first_pass.window`). `all_rate` and `last_rate` are `null` with no items.
 - `first_pass.rows[].state`: `red` when `last_rate` is below `first_pass.floor`, else `green`. The floor is 0.9 unless the metrics file sets `thresholds.first_pass.good`.
