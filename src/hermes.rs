@@ -2,7 +2,7 @@
 //! opens with `mode=ro`. The query selects ids, numbers, timestamps, the provider, the model, the title (`title`, else `display_name`)
 //! and the path metadata (`cwd`, `git_branch`, `git_repo_root`). No other text column. Health comes from the db, not
 //! from processes (`set_health`).
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,13 +33,27 @@ fn errors_col(present: &HashSet<String>) -> (String, String) {
     ("COALESCE(MAX(e.errors), 0) AS errors".to_string(), join.to_string())
 }
 
+/// Tool calls per session as one JSON object (`tools_json`), from one aggregate pass over the named tool rows of
+/// `messages` joined to `sessions` (no per-session subquery). Rows with no name are left out. Without a `messages`
+/// table the column is NULL and there is no join.
+fn tools_col(present: &HashSet<String>) -> (String, String) {
+    if !present.contains("messages") {
+        return ("NULL AS tools_json".to_string(), String::new());
+    }
+    let join =
+        "LEFT JOIN (SELECT session_id, json_group_object(tool_name, calls) AS tools_json FROM (SELECT session_id, \
+                tool_name, COUNT(*) AS calls FROM messages WHERE role = 'tool' AND tool_name IS NOT NULL \
+                GROUP BY session_id, tool_name) GROUP BY session_id) t ON t.session_id = s.id";
+    ("t.tools_json AS tools_json".to_string(), join.to_string())
+}
+
 /// The title: Hermes `title`, else `display_name`, the first one that is not empty. With only one of the two columns,
 /// that one. With neither, NULL. Same query, no extra read.
 fn title_col(present: &HashSet<String>) -> String {
     match (present.contains("title"), present.contains("display_name")) {
         (true, true) => "COALESCE(NULLIF(s.title, ''), NULLIF(s.display_name, '')) AS title".to_string(),
         (true, false) => "NULLIF(s.title, '') AS title".to_string(),
-        (false, true) => "s.display_name AS title".to_string(),
+        (false, true) => "NULLIF(s.display_name, '') AS title".to_string(),
         (false, false) => "NULL AS title".to_string(),
     }
 }
@@ -62,6 +76,7 @@ fn query_for(present: &HashSet<String>) -> String {
         }
     };
     let (errors_sel, errors_join) = errors_col(present);
+    let (tools_sel, tools_join) = tools_col(present);
     let select = [
         "s.id AS id".to_string(),
         "s.parent_session_id AS parent".to_string(),
@@ -84,9 +99,10 @@ fn query_for(present: &HashSet<String>) -> String {
         "SUM(u.cache_write_tokens) AS cache_write".to_string(),
         "SUM(u.output_tokens) AS output_tokens".to_string(),
         errors_sel,
+        tools_sel,
     ];
     format!(
-        "SELECT {} FROM sessions s LEFT JOIN session_model_usage u ON u.session_id = s.id {errors_join} GROUP BY s.id",
+        "SELECT {} FROM sessions s LEFT JOIN session_model_usage u ON u.session_id = s.id {errors_join} {tools_join} GROUP BY s.id",
         select.join(", ")
     )
 }
@@ -117,6 +133,22 @@ struct Row {
     cache_write: Option<u64>,
     output_tokens: Option<u64>,
     errors: Option<u64>,
+    tools_json: Option<String>,
+}
+
+/// The per-session tool counts from `tools_json`. Names are untrusted text: cleaned as the other sources are
+/// (`title_text`), and names that clean to the same text add up. Empty or unreadable gives no tools.
+fn tool_counts(raw: Option<&str>) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    let Some(map) = raw.and_then(|r| serde_json::from_str::<BTreeMap<String, u64>>(r).ok()) else {
+        return out;
+    };
+    for (name, n) in map {
+        if let Some(clean) = crate::claude::title_text(&name) {
+            *out.entry(clean).or_default() += n;
+        }
+    }
+    out
 }
 
 /// Reads every session in the db at `db`. A missing db, a missing sqlite3 or a locked db gives one line, never a panic.
@@ -192,6 +224,7 @@ fn read_db_kind(db: &Path) -> Result<Ingest, (&'static str, String)> {
                 peak_prompt_tokens: None,
                 // No messages table gives None: unknown, never a false 0.
                 tool_errors: r.errors,
+                tools: tool_counts(r.tools_json.as_deref()),
                 tokens_in: r.prompt,
                 tokens_out: r.output,
                 input_tokens: r.fresh,

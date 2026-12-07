@@ -123,5 +123,6 @@ CREATE TABLE messages (
     session_id TEXT NOT NULL REFERENCES sessions(id),
     role TEXT NOT NULL,
     content TEXT,
+    tool_name TEXT,
     timestamp REAL NOT NULL
 );
