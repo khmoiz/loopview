@@ -19,24 +19,32 @@ pub fn default_db() -> PathBuf {
 const OPTIONAL: [&str; 8] =
     ["title", "display_name", "message_count", "cwd", "git_branch", "git_repo_root", "last_activity_at", "end_reason"];
 
-/// Failed tool results and tool calls per session, from one aggregate pass over the tool rows of `messages`, grouped
-/// by session and tool name (no per-session subquery). A result is failed when it is a JSON object with a non-null
-/// `error`, `success` false, or `status` blocked. Other text results are not counted. Rows with no name count toward
-/// `errors` but not `tools_json`. Without a `messages` table both columns are NULL and there is no join.
-fn messages_col(present: &HashSet<String>) -> (String, String, String) {
+/// Failed tool results per session, from one aggregate pass over `messages` joined to `sessions` (no per-session
+/// subquery). A result is failed when it is a JSON object with a non-null `error`, `success` false, or `status`
+/// blocked. Other text results are not counted. Without a `messages` table the column is NULL and there is no join.
+fn errors_col(present: &HashSet<String>) -> (String, String) {
     if !present.contains("messages") {
-        return ("NULL AS errors".to_string(), "NULL AS tools_json".to_string(), String::new());
+        return ("NULL AS errors".to_string(), String::new());
     }
-    let failed = "CASE WHEN json_valid(m.content) AND json_type(m.content) = 'object' THEN ((json_type(m.content, '$.error') \
-                IS NOT NULL AND json_type(m.content, '$.error') <> 'null') OR json_type(m.content, '$.success') = 'false' \
-                OR json_extract(m.content, '$.status') = 'blocked') END";
-    let join = format!(
-        "LEFT JOIN (SELECT session_id, json_group_object(tool_name, calls) FILTER (WHERE tool_name IS NOT NULL) AS tools_json, \
-         SUM(errs) AS errors FROM (SELECT m.session_id AS session_id, m.tool_name AS tool_name, COUNT(*) AS calls, \
-         SUM(CASE WHEN {failed} THEN 1 ELSE 0 END) AS errs FROM messages m WHERE m.role = 'tool' \
-         GROUP BY m.session_id, m.tool_name) GROUP BY session_id) a ON a.session_id = s.id"
-    );
-    ("COALESCE(MAX(a.errors), 0) AS errors".to_string(), "a.tools_json AS tools_json".to_string(), join)
+    let join = "LEFT JOIN (SELECT session_id, COUNT(*) AS errors FROM messages m WHERE m.role = 'tool' AND CASE WHEN \
+                json_valid(m.content) AND json_type(m.content) = 'object' THEN ((json_type(m.content, '$.error') IS NOT NULL \
+                AND json_type(m.content, '$.error') <> 'null') OR json_type(m.content, '$.success') = 'false' \
+                OR json_extract(m.content, '$.status') = 'blocked') END GROUP BY session_id) e ON e.session_id = s.id";
+    ("COALESCE(MAX(e.errors), 0) AS errors".to_string(), join.to_string())
+}
+
+/// Tool calls per session as one JSON object (`tools_json`), from one aggregate pass over the named tool rows of
+/// `messages` joined to `sessions` (no per-session subquery). Rows with no name are left out. Without a `messages`
+/// table the column is NULL and there is no join.
+fn tools_col(present: &HashSet<String>) -> (String, String) {
+    if !present.contains("messages") {
+        return ("NULL AS tools_json".to_string(), String::new());
+    }
+    let join =
+        "LEFT JOIN (SELECT session_id, json_group_object(tool_name, calls) AS tools_json FROM (SELECT session_id, \
+                tool_name, COUNT(*) AS calls FROM messages WHERE role = 'tool' AND tool_name IS NOT NULL \
+                GROUP BY session_id, tool_name) GROUP BY session_id) t ON t.session_id = s.id";
+    ("t.tools_json AS tools_json".to_string(), join.to_string())
 }
 
 /// The title: Hermes `title`, else `display_name`, the first one that is not empty. With only one of the two columns,
@@ -67,7 +75,8 @@ fn query_for(present: &HashSet<String>) -> String {
             format!("NULL AS {alias}")
         }
     };
-    let (errors_sel, tools_sel, msg_join) = messages_col(present);
+    let (errors_sel, errors_join) = errors_col(present);
+    let (tools_sel, tools_join) = tools_col(present);
     let select = [
         "s.id AS id".to_string(),
         "s.parent_session_id AS parent".to_string(),
@@ -93,7 +102,7 @@ fn query_for(present: &HashSet<String>) -> String {
         tools_sel,
     ];
     format!(
-        "SELECT {} FROM sessions s LEFT JOIN session_model_usage u ON u.session_id = s.id {msg_join} GROUP BY s.id",
+        "SELECT {} FROM sessions s LEFT JOIN session_model_usage u ON u.session_id = s.id {errors_join} {tools_join} GROUP BY s.id",
         select.join(", ")
     )
 }
