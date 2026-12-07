@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 const BIN: &str = env!("CARGO_BIN_EXE_loopview");
 /// Objects whose keys are data (state names, tool names, source names). Their keys collapse to `{}`.
-const MAPS: [&str; 3] = ["counts", "lanes", "rate_limits"];
+const MAPS: [&str; 4] = ["counts", "lanes", "rate_limits", "first_pass.rows[].changes_by_role"];
 
 fn repo(rel: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
@@ -76,7 +76,8 @@ fn schema_paths(origin: &str, root: &Value, node: &Value, rel: &str, out: &mut B
 }
 
 fn run_json(args: &[&str]) -> Value {
-    let out = Command::new(BIN).args(args).output().unwrap();
+    let out =
+        Command::new(BIN).args(args).env("FACTORY_VERDICTS", "tests/fixtures/no_such_verdicts.jsonl").output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     serde_json::from_slice(&out.stdout).expect("stdout is one JSON object")
 }
@@ -130,6 +131,10 @@ fn frozen() -> BTreeSet<String> {
     let with_requests = run_json(&["--json", "--demo", "--session", "7f3a9c21"]);
     walk("json", "", &all, &mut out);
     walk("json", "", &with_requests, &mut out);
+    // The first_pass fields only appear with a verdict file: read the synthetic one, never the real home.
+    let verdicts = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/verdicts_synthetic.jsonl");
+    let out_v = Command::new(BIN).args(["--json", "--demo"]).env("FACTORY_VERDICTS", verdicts).output().unwrap();
+    walk("json", "", &serde_json::from_slice::<Value>(&out_v.stdout).unwrap(), &mut out);
 
     let new: State = [("x".to_string(), (Source::Codex, Some("alive"), None, None))].into();
     walk("watch", "", &diff(&State::new(), &new, 1)[0], &mut out);
