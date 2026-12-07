@@ -19,8 +19,8 @@ pub fn floor_of(m: &crate::data::Metrics) -> f64 {
     m.thresholds.get("first_pass").map_or(FLOOR, |l| l.good)
 }
 
-/// One PR with a verdict: (newest time, PR number, first pass, CHANGES roles).
-type Entry = (i64, u64, bool, BTreeSet<String>);
+/// One PR with a verdict: (newest time, PR number, first pass, CHANGES roles, first reject causes per record).
+type Entry = (i64, u64, bool, BTreeSet<String>, Vec<String>);
 
 /// One PR of one repo, over every record of that PR.
 struct Item {
@@ -30,6 +30,7 @@ struct Item {
     /// Every record passes first time.
     first: bool,
     changes: BTreeSet<String>,
+    causes: Vec<String>,
 }
 
 /// The first-pass numbers of one repo (one PR loop).
@@ -47,6 +48,12 @@ pub struct Row {
     pub top_role: Option<String>,
     /// PRs with a CHANGES verdict per role, all-time.
     pub changes_by_role: BTreeMap<String, usize>,
+    /// First reject causes per record, all-time. `unknown` = old record without the field. `null` values are not counted.
+    pub causes: BTreeMap<String, usize>,
+    /// The same, over the records of the last `LAST_N` PRs.
+    pub last_causes: BTreeMap<String, usize>,
+    /// Reviewer model per role, per record: role -> model -> count. `null` = no model.
+    pub models: BTreeMap<String, BTreeMap<String, usize>>,
 }
 
 impl Row {
@@ -92,8 +99,9 @@ enum FirstPass {
     Value(bool),
 }
 
-/// One valid record: (repo, pr, time, roles, first_pass). None when any field breaks the schema.
-type Record = (String, u64, i64, BTreeMap<String, String>, FirstPass);
+/// One valid record: (repo, pr, time, roles, first_pass, cause, model_served). None when any field breaks the schema.
+/// cause: None for null, else the tag (`unknown` when absent). model_served: None when absent.
+type Record = (String, u64, i64, BTreeMap<String, String>, FirstPass, Option<String>, Option<Vec<(String, String)>>);
 
 fn record(line: &str) -> Option<Record> {
     let v: Value = serde_json::from_str(line).ok()?;
@@ -124,7 +132,29 @@ fn record(line: &str) -> Option<Record> {
         Some(Value::Null) => FirstPass::Null,
         Some(b) => FirstPass::Value(b.as_bool()?),
     };
-    Some((repo, pr, time, roles, first_pass))
+    // software-factory #111 (PR #117). Absent on old records: `unknown`. null: no cause, not counted.
+    let cause = match v.get("first_reject_cause") {
+        None => Some("unknown".to_string()),
+        Some(Value::Null) => None,
+        Some(c) => Some(c.as_str()?.to_string()),
+    };
+    let served = match v.get("model_served") {
+        None => None,
+        Some(m) => {
+            Some(m.as_object()?.iter().map(|(r, m)| (r.clone(), m.as_str().unwrap_or("null").to_string())).collect())
+        }
+    };
+    Some((repo, pr, time, roles, first_pass, cause, served))
+}
+
+/// Counts as `--json` rows: `unknown` and `null` both become a JSON null value.
+fn counts_json(m: &BTreeMap<String, usize>) -> Vec<Value> {
+    m.iter()
+        .map(|(k, n)| {
+            let value = if k == "unknown" || k == "null" { Value::Null } else { json!(k) };
+            json!({"value": value, "count": n})
+        })
+        .collect()
 }
 
 /// The per-repo rows of `--json` and MCP `health`.
@@ -132,6 +162,8 @@ pub fn rows_json(v: &Verdicts, floor: f64) -> Vec<Value> {
     v.rows
         .iter()
         .map(|r| {
+            let models: BTreeMap<&String, Vec<Value>> =
+                r.models.iter().map(|(role, m)| (role, counts_json(m))).collect();
             json!({
                 "repo": r.repo,
                 "state": r.state(floor),
@@ -144,6 +176,9 @@ pub fn rows_json(v: &Verdicts, floor: f64) -> Vec<Value> {
                 "no_verdict": r.no_verdict,
                 "top_role": r.top_role,
                 "changes_by_role": r.changes_by_role,
+                "causes": counts_json(&r.causes),
+                "last_causes": counts_json(&r.last_causes),
+                "models": models,
             })
         })
         .collect()
@@ -154,15 +189,29 @@ pub fn parse(input: &str) -> Verdicts {
     let mut items: BTreeMap<(String, u64), Item> = BTreeMap::new();
     let mut malformed = 0;
     let mut newest: Option<i64> = None;
+    let mut causes: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    let mut models: BTreeMap<String, BTreeMap<String, BTreeMap<String, usize>>> = BTreeMap::new();
     for line in input.lines().filter(|l| !l.trim().is_empty()) {
-        let Some((repo, pr, time, roles, first_pass)) = record(line) else {
+        let Some((repo, pr, time, roles, first_pass, cause, served)) = record(line) else {
             malformed += 1;
             continue;
         };
         newest = Some(newest.map_or(time, |n| n.max(time)));
         let has_changes = roles.values().any(|v| v == "CHANGES");
-        let item =
-            items.entry((repo, pr)).or_insert(Item { time, has_verdict: false, first: true, changes: BTreeSet::new() });
+        if let Some(c) = &cause {
+            *causes.entry(repo.clone()).or_default().entry(c.clone()).or_default() += 1;
+        }
+        for (role, model) in served.unwrap_or_default() {
+            *models.entry(repo.clone()).or_default().entry(role).or_default().entry(model).or_default() += 1;
+        }
+        let item = items.entry((repo, pr)).or_insert(Item {
+            time,
+            has_verdict: false,
+            first: true,
+            changes: BTreeSet::new(),
+            causes: Vec::new(),
+        });
+        item.causes.extend(cause);
         item.time = item.time.max(time);
         match first_pass {
             // null: this record says the PR has no verdict. It adds no verdict and no pass or fail.
@@ -187,7 +236,7 @@ pub fn parse(input: &str) -> Verdicts {
     for ((repo, pr), item) in items {
         let entry = by_repo.entry(repo).or_default();
         if item.has_verdict {
-            entry.1.push((item.time, pr, item.first, item.changes));
+            entry.1.push((item.time, pr, item.first, item.changes, item.causes));
         } else {
             entry.0 += 1;
         }
@@ -197,7 +246,7 @@ pub fn parse(input: &str) -> Verdicts {
         .map(|(repo, (no_verdict, mut list))| {
             list.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
             let mut changes_by_role: BTreeMap<String, usize> = BTreeMap::new();
-            for (_, _, _, changes) in &list {
+            for (_, _, _, changes, _) in &list {
                 for role in changes {
                     *changes_by_role.entry(role.clone()).or_default() += 1;
                 }
@@ -209,8 +258,15 @@ pub fn parse(input: &str) -> Verdicts {
                 }
             }
             let last: Vec<_> = list.iter().take(LAST_N).collect();
+            let mut last_causes: BTreeMap<String, usize> = BTreeMap::new();
+            for e in &last {
+                for c in &e.4 {
+                    *last_causes.entry(c.clone()).or_default() += 1;
+                }
+            }
+            let row_causes = causes.remove(&repo).unwrap_or_default();
+            let row_models = models.remove(&repo).unwrap_or_default();
             Row {
-                repo,
                 count: list.len(),
                 passed: list.iter().filter(|x| x.2).count(),
                 last_count: last.len(),
@@ -218,6 +274,10 @@ pub fn parse(input: &str) -> Verdicts {
                 no_verdict,
                 top_role: top.map(|(r, _)| r.clone()),
                 changes_by_role,
+                causes: row_causes,
+                last_causes,
+                models: row_models,
+                repo,
             }
         })
         .collect();
@@ -327,5 +387,24 @@ mod tests {
         let a = &v.rows[0];
         assert_eq!((a.count, a.passed, a.last_count, a.last_passed), (25, 20, 20, 20));
         assert_eq!(a.state(FLOOR), "green");
+    }
+
+    #[test]
+    fn causes_count_per_record_and_old_records_are_unknown() {
+        let text = [
+            r#"{"repo":"o/a","pr":1,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"CHANGES"},"time":"2026-12-01T00:00:00Z","first_reject_cause":"ui","model_served":{"ui_ux":"opus"}}"#,
+            r#"{"repo":"o/a","pr":1,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"PASS"},"time":"2026-12-02T00:00:00Z","first_reject_cause":null,"model_served":{"ui_ux":null}}"#,
+            &line("o/a", 2, "2026-12-03T00:00:00Z", r#"{"ui_ux":"CHANGES"}"#),
+        ]
+        .join("\n");
+        let a = &parse(&text).rows[0];
+        assert_eq!(a.causes.get("ui"), Some(&1));
+        assert_eq!(a.causes.get("unknown"), Some(&1), "old record counts as unknown");
+        assert_eq!(a.causes.len(), 2, "null is not counted");
+        assert_eq!(a.last_causes, a.causes);
+        assert_eq!(a.models.get("ui_ux").and_then(|m| m.get("opus")), Some(&1));
+        assert_eq!(a.models.get("ui_ux").and_then(|m| m.get("null")), Some(&1));
+        let json = rows_json(&parse(&text), FLOOR);
+        assert_eq!(json[0]["causes"][1], json!({"value": null, "count": 1}), "old record is null in json");
     }
 }
