@@ -218,7 +218,7 @@ pub fn no_data() -> String {
 
 /// The first-pass floor: `thresholds.first_pass.good` of the metrics file, else the owner floor.
 fn first_pass_floor(m: &Metrics) -> f64 {
-    m.thresholds.get("first_pass").map_or(crate::firstpass::FLOOR, |l| l.good)
+    crate::firstpass::floor_of(m)
 }
 
 /// Verdict-file age in whole hours, and whether it is past the metrics file's `stale_after_hours`.

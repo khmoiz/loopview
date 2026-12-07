@@ -862,6 +862,13 @@ pub fn profile_label(metrics: &Metrics, name: &str, max: usize) -> String {
 }
 
 fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
+    // The demo board shows invented data only, so the real verdict file is not read there.
+    let fp = if app.board == "demo" { Vec::new() } else { first_pass_block(&app.metrics, app.now, t) };
+    health_page(f, area, app, t, fp);
+}
+
+/// The Health page. `fp_lines` is the First pass block (empty when it is off).
+fn health_page(f: &mut Frame, area: Rect, app: &App, t: &Theme, fp_lines: Vec<Line<'static>>) {
     let [head, body, age] =
         Layout::vertical([Constraint::Length(2), Constraint::Min(0), Constraint::Length(3)]).areas(area);
     // The one place the cause shows: the first red metric, else the first amber one.
@@ -891,13 +898,11 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     // The time block: a title rule, a header, then one row for cards and one per profile (or one "no data" line).
     let rows = app.metrics.durations.as_ref().map_or(0, |d| d.profiles.len() + usize::from(d.cards.is_some()));
     let dur_h = 2 + rows.max(1) as u16;
-    let fp_lines = if app.board == "demo" { Vec::new() } else { first_pass_block(&app.metrics, app.now, t) };
     let fp_h = fp_lines.len() as u16;
     let [body, fp_area, dur] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(fp_h), Constraint::Length(dur_h)]).areas(body);
     if fp_h > 0 {
-        // The demo board shows invented data only, so the real verdict file is not read there.
-        f.render_widget(Paragraph::new(fp_lines).wrap(ratatui::widgets::Wrap { trim: false }), fp_area);
+        f.render_widget(Paragraph::new(fp_lines), fp_area);
     }
     durations(f, dur, &app.metrics, t);
     if app.metrics.metrics.is_empty() {
@@ -945,34 +950,43 @@ fn first_pass_block(m: &Metrics, now: i64, t: &Theme) -> Vec<Line<'static>> {
 
 /// The rows of the First pass block, from a loaded verdict file.
 fn first_pass_lines(v: &crate::firstpass::Verdicts, m: &Metrics, now: i64, t: &Theme) -> Vec<Line<'static>> {
-    let floor = m.thresholds.get("first_pass").map_or(crate::firstpass::FLOOR, |l| l.good);
+    let floor = crate::firstpass::floor_of(m);
     let mut out = vec![Line::styled(
         format!("First pass (last {} / all time; floor {floor})", crate::firstpass::LAST_N),
         t.dim(),
     )];
     let rate = |x: Option<f64>| x.map_or("no data".to_string(), |x| format!("{x:.2}"));
+    // Two lines per repo, each cut to 80 columns, so no row wraps and the red row stays on screen at 80x24.
     for r in &v.rows {
         let top = r.top_role.as_deref().map_or("none".to_string(), |role| {
             format!("{} ({})", sess_text(role), r.changes_by_role.get(role).copied().unwrap_or(0))
         });
         let state = r.state(floor);
-        let style = t.state(if state == "red" { State::Red } else { State::Green });
+        // "no data" (only no-verdict PRs) is neither red nor green.
+        let style = match state {
+            "red" => t.state(State::Red),
+            "green" => t.state(State::Green),
+            _ => t.dim(),
+        };
         out.push(Line::from(vec![
-            Span::styled(format!("{:<28}", clip(&sess_text(&r.repo), 28)), t.dim()),
+            Span::styled(format!("{:<22}", clip(&sess_text(&r.repo), 22)), t.dim()),
             Span::styled(
-                format!(
-                    " {state:<5} last {} {}/{}  all {} {}/{}  no verdict {}  top CHANGES {top}",
-                    rate(r.last_rate()),
-                    r.last_passed,
-                    r.last_count,
-                    rate(r.all_rate()),
-                    r.passed,
-                    r.count,
-                    r.no_verdict
+                clip(
+                    &format!(
+                        " {state:<7} last {} {}/{}  all {} {}/{}",
+                        rate(r.last_rate()),
+                        r.last_passed,
+                        r.last_count,
+                        rate(r.all_rate()),
+                        r.passed,
+                        r.count
+                    ),
+                    80,
                 ),
                 style,
             ),
         ]));
+        out.push(Line::styled(clip(&format!("  no verdict {}  top CHANGES {top}", r.no_verdict), 80), t.dim()));
     }
     if v.rows.is_empty() {
         out.push(Line::styled("no records".to_string(), t.dim()));
@@ -4592,11 +4606,31 @@ mod render_tests {
         let text: Vec<String> =
             lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>()).collect();
         assert!(text[0].starts_with("First pass"), "{text:?}");
-        assert!(
-            text.iter().any(|l| l.contains("o/a") && l.contains("red") && l.contains("top CHANGES ui_ux (1)")),
-            "{text:?}"
-        );
+        assert!(text.iter().any(|l| l.contains("o/a") && l.contains("red")), "{text:?}");
+        assert!(text.iter().any(|l| l.contains("top CHANGES ui_ux (1)")), "{text:?}");
         assert!(text.iter().any(|l| l.starts_with("First pass data age:")), "{text:?}");
+    }
+
+    /// At 80x24 the red row is on screen and no row is wider than 80 columns.
+    #[test]
+    fn first_pass_red_row_is_visible_at_80x24() {
+        let v = crate::firstpass::parse(
+            r#"{"repo":"o/a","pr":1,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"CHANGES"},"time":"2026-12-01T00:00:00Z"}
+{"repo":"khmoiz/a-very-long-repository-name-for-the-first-pass-block","pr":2,"head":"0123456789abcdef0123456789abcdef01234568","round":{},"roles":{"ui_ux":"CHANGES"},"time":"2026-12-02T00:00:00Z"}
+{"repo":"o/c","pr":3,"head":"0123456789abcdef0123456789abcdef01234569","round":{},"roles":{"ui_ux":"missing"},"time":"2026-12-02T00:00:00Z"}"#,
+        );
+        let app =
+            App::new(crate::data::empty(), std::path::PathBuf::from("main.json"), "main".to_string(), 1_764_849_570);
+        let t = Theme::new(false, false);
+        let lines = first_pass_lines(&v, &app.metrics, app.now, &t);
+        assert!(lines.iter().all(|l| l.width() <= 80), "a first-pass row is wider than 80 columns");
+        let mut term = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
+        term.draw(|f| health_page(f, f.area(), &app, &t, lines.clone())).expect("draw");
+        let buf = term.backend().buffer().clone();
+        let rows: Vec<String> =
+            (0..24).map(|y| (0..80).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect();
+        assert!(rows.iter().any(|r| r.contains("o/a") && r.contains("red")), "red row hidden:\n{}", rows.join("\n"));
+        assert!(rows.iter().any(|r| r.contains("no data")), "no-data row hidden:\n{}", rows.join("\n"));
     }
 
     #[test]

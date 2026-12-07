@@ -13,6 +13,12 @@ pub const FLOOR: f64 = 0.9;
 /// The rate window: the newest this many items per repo.
 pub const LAST_N: usize = 20;
 
+/// The first-pass floor the viewer uses: `thresholds.first_pass.good` of the metrics file, else the owner floor.
+/// `--plain`, `--json`, the Health page and MCP `health` all read it here.
+pub fn floor_of(m: &crate::data::Metrics) -> f64 {
+    m.thresholds.get("first_pass").map_or(FLOOR, |l| l.good)
+}
+
 /// One PR with a verdict: (newest time, PR number, first pass, CHANGES roles).
 type Entry = (i64, u64, bool, BTreeSet<String>);
 
@@ -274,6 +280,14 @@ mod tests {
         .join("\n");
         let a = &parse(&text).rows[0];
         assert_eq!((a.count, a.passed, a.no_verdict), (1, 1, 1));
+    }
+
+    #[test]
+    fn a_repo_with_only_no_verdict_prs_is_no_data() {
+        let text = line("o/a", 2, "2026-12-02T00:00:00Z", r#"{"ui_ux":"missing"}"#);
+        let a = &parse(&text).rows[0];
+        assert_eq!((a.count, a.no_verdict), (0, 1));
+        assert_eq!(a.state(FLOOR), "no data");
     }
 
     #[test]

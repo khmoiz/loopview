@@ -62,7 +62,7 @@ The shape matches the demo files in [`demo/`](../demo). The schemas are [`docs/s
 - `first_pass.rows[].no_verdict`: PRs with no verdict. They are not in `count`.
 
 - `first_pass.rows[]`: one row per repo. `count` and `passed` are all-time. `last_count` and `last_passed` cover the newest 20 PRs (`first_pass.window`). `all_rate` and `last_rate` are `null` with no items.
-- `first_pass.rows[].state`: `red` when `last_rate` is below `first_pass.floor`, else `green`. The floor is 0.9 unless the metrics file sets `thresholds.first_pass.good`.
+- `first_pass.rows[].state`: `red` when `last_rate` is below `first_pass.floor`, `green` at or above it, and `no data` when the repo has no PR with a verdict (only no-verdict PRs). `no data` is neither red nor green. The floor is 0.9 unless the metrics file sets `thresholds.first_pass.good`. `--plain`, `--json`, the Health page and MCP `health` all use that one floor.
 - `first_pass.rows[].top_role`: the role with the most PRs that had a CHANGES verdict, `null` when none. `changes_by_role` gives the count per role.
 - `first_pass.newest_record_age_hours` and `first_pass.stale`: stale past the metrics file's `stale_after_hours`, as for `data`.
 

@@ -770,7 +770,7 @@ fn serve_mcp(cli: &Cli) -> ExitCode {
         // The pins are read on each call, like the sessions. A pin only sorts a session already in scope.
         // Demo reads no user data, so it reads no pins file either.
         let pins = if cli.demo { Default::default() } else { loopview::pins::load(&loopview::pins::path()).ids };
-        (sessions, mcp_card_ids(cli), rates, unreadable, pins)
+        (sessions, mcp_card_ids(cli), rates, unreadable, pins, mcp_floor(cli))
     };
     let stdin = std::io::stdin().lock();
     match mcp::serve_scoped(stdin, std::io::stdout().lock(), load, now_epoch, tier_of(cli), scope_of(cli)) {
@@ -780,6 +780,16 @@ fn serve_mcp(cli: &Cli) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// The first-pass floor the MCP `health` tool uses: the same metrics file `--plain` reads (`--file`, else the default).
+fn mcp_floor(cli: &Cli) -> f64 {
+    let metrics = if cli.demo {
+        data::parse(DEMO_METRICS).ok()
+    } else {
+        data::load(&cli.file.clone().unwrap_or_else(data::default_file)).ok()
+    };
+    metrics.map_or(loopview::firstpass::FLOOR, |m| loopview::firstpass::floor_of(&m))
 }
 
 /// The card ids the MCP tools link sessions to: the Flow and metrics cards of the same data `--json` reads.
