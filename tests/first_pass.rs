@@ -31,14 +31,14 @@ fn plain_has_one_row_per_repo_with_rates_and_top_role() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(
         text.contains(
-            "first_pass acme/alpha: red last 0.33 1/3; all 0.33 1/3; no verdict 0; top CHANGES role ui_ux (2)"
+            "first_pass acme/alpha: red last 0.33 1/3; all 0.33 1/3; escaped unknown; no verdict 0; top CHANGES role ui_ux (2)"
         ),
         "{text}"
     );
     assert!(text.contains("first_pass acme/beta: red last 0.50 1/2; all 0.50 1/2;"), "{text}");
     assert!(
         text.contains(
-            "first_pass acme/gamma: red last 0.50 1/2; all 0.50 1/2; no verdict 1; top CHANGES role ui_ux (1)"
+            "first_pass acme/gamma: red last 0.50 1/2; all 0.50 1/2; escaped unknown; no verdict 1; top CHANGES role ui_ux (1)"
         ),
         "{text}"
     );
@@ -149,7 +149,7 @@ fn mcp_health_reads_the_metrics_floor_and_the_default_without_it() {
             .expect("a reply to health");
         serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
     };
-    // A 0.6 row is green when the metrics file sets first_pass good 0.5 ...
+    // A 0.6 row passes the floor when the metrics file sets first_pass good 0.5, but stays amber: no escaped data ...
     // MCP has no --file: it reads the default metrics file under the working directory, as --plain does without --file.
     let set_dir = scratch("mcp-floor-set");
     std::fs::create_dir_all(set_dir.join("runs/loop/metrics")).unwrap();
@@ -157,7 +157,7 @@ fn mcp_health_reads_the_metrics_floor_and_the_default_without_it() {
     let set = health(&set_dir);
     assert_eq!(set["first_pass"]["floor"], 0.5);
     assert_eq!(set["first_pass"]["rows"][0]["last_rate"], 0.6);
-    assert_eq!(set["first_pass"]["rows"][0]["state"], "green");
+    assert_eq!(set["first_pass"]["rows"][0]["state"], "amber");
     // ... and red with no metrics file: the owner floor 0.9.
     let unset_dir = scratch("mcp-floor-unset");
     let _ = std::fs::remove_file(unset_dir.join("runs/loop/metrics/latest.json"));
@@ -171,4 +171,25 @@ fn json_has_no_first_pass_key_without_a_verdict_file() {
     let out = run(&["--demo", "--json"], "tests/fixtures/no_such_verdicts.jsonl");
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(v.get("first_pass").is_none());
+}
+
+const ESCAPED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/verdicts_escaped.jsonl");
+
+#[test]
+fn plain_shows_escaped_2_and_unknown_is_not_green() {
+    let out = run(&["--plain", "--file", GOOD], ESCAPED);
+    let text = String::from_utf8(out.stdout).unwrap();
+    // Two Fixes-PR lines; PR 1 (old, no field) and PR 2 (null) count 0. All pass, escaped known: green.
+    assert!(text.contains("first_pass acme/esc: green last 1.00 4/4; all 1.00 4/4; escaped 2;"), "{text}");
+    // No PR with the field: unknown, and a full pass is not green.
+    assert!(text.contains("first_pass acme/old: amber last 1.00 1/1; all 1.00 1/1; escaped unknown;"), "{text}");
+}
+
+#[test]
+fn json_has_the_escaped_field() {
+    let out = run(&["--demo", "--json"], ESCAPED);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let rows = v["first_pass"]["rows"].as_array().expect("first_pass.rows");
+    assert_eq!((rows[0]["repo"].as_str(), &rows[0]["escaped"]), (Some("acme/esc"), &serde_json::json!(2)));
+    assert_eq!((rows[1]["escaped"].is_null(), rows[1]["state"].as_str()), (true, Some("amber")));
 }

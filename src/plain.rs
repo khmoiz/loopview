@@ -248,7 +248,7 @@ fn first_pass_lines(m: &Metrics, now: i64) -> String {
             format!("{} ({})", visible(role), r.changes_by_role.get(role).copied().unwrap_or(0))
         });
         out += &format!(
-            "first_pass {}: {} last {} {}/{}; all {} {}/{}; no verdict {}; top CHANGES role {top}\n",
+            "first_pass {}: {} last {} {}/{}; all {} {}/{}; {}; no verdict {}; top CHANGES role {top}\n",
             visible(&r.repo),
             r.state(floor),
             rate(r.last_rate()),
@@ -257,6 +257,7 @@ fn first_pass_lines(m: &Metrics, now: i64) -> String {
             rate(r.all_rate()),
             r.passed,
             r.count,
+            r.escaped_text(),
             r.no_verdict
         );
         out += &format!(
@@ -282,6 +283,9 @@ fn first_pass_lines(m: &Metrics, now: i64) -> String {
     if v.malformed > 0 {
         out += &format!("first_pass lines skipped: {}\n", v.malformed);
     }
+    if v.fixes_pr_bad > 0 {
+        out += &format!("first_pass fixes_pr values not a PR number: {}\n", v.fixes_pr_bad);
+    }
     out
 }
 
@@ -301,6 +305,7 @@ fn first_pass_json(m: &Metrics, now: i64) -> Option<Value> {
         "stale": stale,
         "stale_after_hours": m.stale_after_hours,
         "malformed": v.malformed,
+        "fixes_pr_bad": v.fixes_pr_bad,
         "rows": rows,
     }))
 }

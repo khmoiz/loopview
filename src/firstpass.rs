@@ -20,7 +20,7 @@ pub fn floor_of(m: &crate::data::Metrics) -> f64 {
 }
 
 /// One PR with a verdict: (newest time, PR number, first pass, CHANGES roles, first reject causes per record).
-type Entry = (i64, u64, bool, BTreeSet<String>, Vec<String>);
+type Entry = (i64, u64, bool, BTreeSet<String>, Vec<String>, Option<bool>);
 
 /// One PR of one repo, over every record of that PR.
 struct Item {
@@ -31,6 +31,8 @@ struct Item {
     first: bool,
     changes: BTreeSet<String>,
     causes: Vec<String>,
+    /// `fixes_pr`: None when no record of the PR has the field (old record), else whether one names a fixed PR.
+    fixes: Option<bool>,
 }
 
 /// The first-pass numbers of one repo (one PR loop).
@@ -54,6 +56,8 @@ pub struct Row {
     pub last_causes: BTreeMap<String, usize>,
     /// Reviewer model per role, per record: role -> model -> count. `null` = no model.
     pub models: BTreeMap<String, BTreeMap<String, usize>>,
+    /// Escaped defects: PRs in the last `LAST_N` with a `Fixes-PR: #N` line. None when no PR there has the field yet.
+    pub escaped: Option<usize>,
 }
 
 impl Row {
@@ -64,12 +68,18 @@ impl Row {
         (self.last_count > 0).then(|| self.last_passed as f64 / self.last_count as f64)
     }
     /// "red" when the last-N rate is below the floor, else "green". "no data" with no items.
+    /// "amber" instead of "green" when the escaped count is unknown: first pass alone is never green (R39).
     pub fn state(&self, floor: f64) -> &'static str {
         match self.last_rate() {
             None => "no data",
             Some(r) if r < floor => "red",
+            Some(_) if self.escaped.is_none() => "amber",
             Some(_) => "green",
         }
+    }
+    /// `escaped 2`, or `escaped unknown` when no PR in the window has the field.
+    pub fn escaped_text(&self) -> String {
+        self.escaped.map_or("escaped unknown".to_string(), |n| format!("escaped {n}"))
     }
 }
 
@@ -80,6 +90,8 @@ pub struct Verdicts {
     pub malformed: usize,
     /// Epoch of the newest valid record.
     pub newest: Option<i64>,
+    /// Records with a `fixes_pr` value that is not a PR number. Kept for first pass; that field reads as unknown.
+    pub fixes_pr_bad: usize,
 }
 
 /// The verdict file: `FACTORY_VERDICTS`, else `~/.local/state/software-factory/verdicts.jsonl`.
@@ -101,7 +113,17 @@ enum FirstPass {
 
 /// One valid record: (repo, pr, time, roles, first_pass, cause, model_served). None when any field breaks the schema.
 /// cause: None for null, else the tag (`unknown` when absent). model_served: None when absent.
-type Record = (String, u64, i64, BTreeMap<String, String>, FirstPass, Option<String>, Option<Vec<(String, String)>>);
+/// fixes_pr: Ok(None) when absent, Ok(Some(false)) for null, Ok(Some(true)) for a PR number, Err for a bad value.
+type Record = (
+    String,
+    u64,
+    i64,
+    BTreeMap<String, String>,
+    FirstPass,
+    Option<String>,
+    Option<Vec<(String, String)>>,
+    Result<Option<bool>, ()>,
+);
 
 fn record(line: &str) -> Option<Record> {
     let v: Value = serde_json::from_str(line).ok()?;
@@ -144,7 +166,14 @@ fn record(line: &str) -> Option<Record> {
             m.as_object()?.iter().map(|(r, m)| (r.clone(), m.as_str().map_or("null".to_string(), clean))).collect(),
         ),
     };
-    Some((repo, pr, time, roles, first_pass, cause, served))
+    // The PR body's `Fixes-PR: #N` line (software-factory #125). Absent on old records: unknown, not 0.
+    let fixes = match v.get("fixes_pr") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(false)),
+        // A bad value (not a PR number) keeps the record for first pass. Only this field is unknown, and counted.
+        Some(n) => n.as_u64().filter(|n| *n >= 1).map(|_| Some(true)).ok_or(()),
+    };
+    Some((repo, pr, time, roles, first_pass, cause, served, fixes))
 }
 
 /// A free-text value from a verdict comment, cleaned once here: no control characters (so no escape codes), 40 characters at most.
@@ -184,6 +213,7 @@ pub fn rows_json(v: &Verdicts, floor: f64) -> Vec<Value> {
                 "causes": counts_json(&r.causes),
                 "last_causes": counts_json(&r.last_causes),
                 "models": models,
+                "escaped": r.escaped,
             })
         })
         .collect()
@@ -193,11 +223,12 @@ pub fn rows_json(v: &Verdicts, floor: f64) -> Vec<Value> {
 pub fn parse(input: &str) -> Verdicts {
     let mut items: BTreeMap<(String, u64), Item> = BTreeMap::new();
     let mut malformed = 0;
+    let mut fixes_pr_bad = 0;
     let mut newest: Option<i64> = None;
     let mut causes: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     let mut models: BTreeMap<String, BTreeMap<String, BTreeMap<String, usize>>> = BTreeMap::new();
     for line in input.lines().filter(|l| !l.trim().is_empty()) {
-        let Some((repo, pr, time, roles, first_pass, cause, served)) = record(line) else {
+        let Some((repo, pr, time, roles, first_pass, cause, served, fixes)) = record(line) else {
             malformed += 1;
             continue;
         };
@@ -215,7 +246,15 @@ pub fn parse(input: &str) -> Verdicts {
             first: true,
             changes: BTreeSet::new(),
             causes: Vec::new(),
+            fixes: None,
         });
+        let fixes = fixes.unwrap_or_else(|()| {
+            fixes_pr_bad += 1;
+            None
+        });
+        if let Some(f) = fixes {
+            item.fixes = Some(item.fixes.unwrap_or(false) | f);
+        }
         item.causes.extend(cause);
         item.time = item.time.max(time);
         match first_pass {
@@ -241,7 +280,7 @@ pub fn parse(input: &str) -> Verdicts {
     for ((repo, pr), item) in items {
         let entry = by_repo.entry(repo).or_default();
         if item.has_verdict {
-            entry.1.push((item.time, pr, item.first, item.changes, item.causes));
+            entry.1.push((item.time, pr, item.first, item.changes, item.causes, item.fixes));
         } else {
             entry.0 += 1;
         }
@@ -251,7 +290,7 @@ pub fn parse(input: &str) -> Verdicts {
         .map(|(repo, (no_verdict, mut list))| {
             list.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
             let mut changes_by_role: BTreeMap<String, usize> = BTreeMap::new();
-            for (_, _, _, changes, _) in &list {
+            for (_, _, _, changes, _, _) in &list {
                 for role in changes {
                     *changes_by_role.entry(role.clone()).or_default() += 1;
                 }
@@ -271,7 +310,10 @@ pub fn parse(input: &str) -> Verdicts {
             }
             let row_causes = causes.remove(&repo).unwrap_or_default();
             let row_models = models.remove(&repo).unwrap_or_default();
+            // Old PRs without the field count 0 once one PR in the window has it; none at all is unknown.
+            let escaped = last.iter().any(|e| e.5.is_some()).then(|| last.iter().filter(|e| e.5 == Some(true)).count());
             Row {
+                escaped,
                 count: list.len(),
                 passed: list.iter().filter(|x| x.2).count(),
                 last_count: last.len(),
@@ -286,7 +328,7 @@ pub fn parse(input: &str) -> Verdicts {
             }
         })
         .collect();
-    Verdicts { rows, malformed, newest }
+    Verdicts { rows, malformed, newest, fixes_pr_bad }
 }
 
 /// Reads the verdict file. None when it is missing or unreadable: the caller then shows nothing new.
@@ -391,7 +433,7 @@ mod tests {
         let v = parse(&lines.join("\n"));
         let a = &v.rows[0];
         assert_eq!((a.count, a.passed, a.last_count, a.last_passed), (25, 20, 20, 20));
-        assert_eq!(a.state(FLOOR), "green");
+        assert_eq!(a.state(FLOOR), "amber", "no fixes_pr field: escaped unknown, so not green");
     }
 
     #[test]
@@ -411,6 +453,19 @@ mod tests {
         assert_eq!(a.models.get("ui_ux").and_then(|m| m.get("null")), Some(&1));
         let json = rows_json(&parse(&text), FLOOR);
         assert_eq!(json[0]["causes"][1], json!({"value": null, "count": 1}), "old record is null in json");
+    }
+
+    #[test]
+    fn a_bad_fixes_pr_keeps_the_record_and_is_counted() {
+        let rec = |pr: u64, fixes: &str| {
+            format!(
+                r#"{{"repo":"o/a","pr":{pr},"head":"{SHA}","round":{{}},"roles":{{"ui_ux":"PASS"}},"time":"2026-12-0{pr}T00:00:00Z","fixes_pr":{fixes}}}"#
+            )
+        };
+        let text = [rec(1, "null"), rec(2, "1"), rec(3, r#""other/repo#9""#), rec(4, "null")].join("\n");
+        let v = parse(&text);
+        assert_eq!((v.rows[0].count, v.malformed, v.fixes_pr_bad), (4, 0, 1));
+        assert_eq!(v.rows[0].escaped, Some(1));
     }
 
     #[test]
