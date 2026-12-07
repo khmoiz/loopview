@@ -483,6 +483,33 @@ fn hermes_messages_without_tool_name_still_reads() {
     assert!(session(&i.sessions, "s-a").tools.is_empty());
 }
 
+/// `tool_calls` is the count of all tool rows (NULL names too), not the stale `tool_call_count` (1 here).
+#[test]
+fn hermes_tool_calls_count_every_tool_row() {
+    let rows = "INSERT INTO sessions (id, source, started_at, model, billing_provider, tool_call_count)
+        VALUES ('t-rows', 'cli', 1700000000.0, 'claude-test-1', 'acme', 1),
+               ('t-none', 'cli', 1700000100.0, 'claude-test-1', 'acme', 5);
+        INSERT INTO messages (session_id, role, content, tool_name, timestamp)
+        VALUES ('t-rows', 'tool', '{}', 'Read', 1.0), ('t-rows', 'tool', '{}', 'Bash', 2.0),
+               ('t-rows', 'tool', '{}', 'Bash', 3.0), ('t-rows', 'tool', '{}', NULL, 4.0);";
+    let db = build_db("toolrowscount", rows);
+    let i = hermes::read_db(&db).expect("db reads");
+    let s = session(&i.sessions, "t-rows");
+    assert_eq!(s.tool_calls, 4, "tool rows, not tool_call_count");
+    assert_eq!(s.tools.get("Bash"), Some(&2));
+    assert_eq!(s.tools.values().sum::<u64>(), 3, "a NULL name is counted in tool_calls only");
+    assert_eq!(session(&i.sessions, "t-none").tool_calls, 0, "no tool rows gives 0, not the counter");
+}
+
+/// An older db without `messages.tool_name` keeps `tool_call_count` as `tool_calls`.
+#[test]
+fn hermes_without_tool_name_keeps_the_counter() {
+    let db = build_db("notoolname2", &format!("DROP TABLE messages;\nCREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp REAL);\n{ROWS}"));
+    let i = hermes::read_db(&db).expect("db reads without messages.tool_name");
+    assert_eq!(session(&i.sessions, "s-a").tool_calls, 2, "tool_call_count");
+    assert_eq!(session(&i.sessions, "s-b").tool_calls, 3, "tool_call_count");
+}
+
 /// A tool name is untrusted text: a control char is removed before it is stored.
 #[test]
 fn hermes_tool_names_are_cleaned_before_use() {
