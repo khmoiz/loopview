@@ -14,7 +14,8 @@ use serde_json::{json, Value};
 
 const BIN: &str = env!("CARGO_BIN_EXE_loopview");
 /// Objects whose keys are data (state names, tool names, source names). Their keys collapse to `{}`.
-const MAPS: [&str; 4] = ["counts", "lanes", "rate_limits", "first_pass.rows[].changes_by_role"];
+const MAPS: [&str; 5] =
+    ["counts", "lanes", "rate_limits", "first_pass.rows[].changes_by_role", "first_pass.rows[].models"];
 
 fn repo(rel: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
