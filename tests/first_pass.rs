@@ -180,7 +180,7 @@ fn plain_shows_escaped_2_and_unknown_is_not_green() {
     let out = run(&["--plain", "--file", GOOD], ESCAPED);
     let text = String::from_utf8(out.stdout).unwrap();
     // Two Fixes-PR lines; PR 1 (old, no field) and PR 2 (null) count 0. All pass, escaped known: green.
-    assert!(text.contains("first_pass acme/esc: green last 1.00 4/4; all 1.00 4/4; escaped 2;"), "{text}");
+    assert!(text.contains("first_pass acme/esc: green last 1.00 4/4; all 1.00 4/4; escaped 2 of 3;"), "{text}");
     // No PR with the field: unknown, and a full pass is not green.
     assert!(text.contains("first_pass acme/old: amber last 1.00 1/1; all 1.00 1/1; escaped unknown;"), "{text}");
 }
