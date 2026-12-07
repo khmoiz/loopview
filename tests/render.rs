@@ -2548,6 +2548,8 @@ fn table_without_room_for_numbers_shows_one_summary_line() {
 
 #[test]
 fn no_number_is_cut_on_any_page_at_any_width() {
+    // The Health page reads the verdict file when it is not the demo: keep the real home's file out of this test.
+    std::env::set_var("FACTORY_VERDICTS", "tests/fixtures/no_such_verdicts.jsonl");
     // Every page and detail of `--demo` at 30 to 120 columns, 24 and 40 rows. A narrow screen may drop a whole line
     // or column, never cut a number. The 120-column screen is the reference.
     let mut shown = 0;

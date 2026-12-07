@@ -863,7 +863,8 @@ pub fn profile_label(metrics: &Metrics, name: &str, max: usize) -> String {
 
 fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     // The demo board shows invented data only, so the real verdict file is not read there.
-    let fp = if app.board == "demo" { Vec::new() } else { first_pass_block(&app.metrics, app.now, t) };
+    let fp =
+        if app.board == "demo" { Vec::new() } else { first_pass_block(&app.metrics, app.now, t, area.width as usize) };
     health_page(f, area, app, t, fp);
 }
 
@@ -943,20 +944,26 @@ const NO_WINDOW: &str = "No window in the file.";
 
 /// The First pass block of the Health page: one row per PR loop, red below the floor, and the verdict file's age.
 /// Empty when there is no verdict file, so the page is as on main.
-fn first_pass_block(m: &Metrics, now: i64, t: &Theme) -> Vec<Line<'static>> {
+fn first_pass_block(m: &Metrics, now: i64, t: &Theme, width: usize) -> Vec<Line<'static>> {
     let Some(v) = crate::firstpass::load(&crate::firstpass::verdict_file()) else { return Vec::new() };
-    first_pass_lines(&v, m, now, t)
+    first_pass_lines(&v, m, now, t, width)
 }
 
 /// The rows of the First pass block, from a loaded verdict file.
-fn first_pass_lines(v: &crate::firstpass::Verdicts, m: &Metrics, now: i64, t: &Theme) -> Vec<Line<'static>> {
+fn first_pass_lines(
+    v: &crate::firstpass::Verdicts,
+    m: &Metrics,
+    now: i64,
+    t: &Theme,
+    width: usize,
+) -> Vec<Line<'static>> {
     let floor = crate::firstpass::floor_of(m);
     let mut out = vec![Line::styled(
         format!("First pass (last {} / all time; floor {floor})", crate::firstpass::LAST_N),
         t.dim(),
     )];
     let rate = |x: Option<f64>| x.map_or("no data".to_string(), |x| format!("{x:.2}"));
-    // Two lines per repo, each cut to 80 columns, so no row wraps and the red row stays on screen at 80x24.
+    // Two lines per repo, each cut to the area width, so no row wraps and the red row stays on screen.
     for r in &v.rows {
         let top = r.top_role.as_deref().map_or("none".to_string(), |role| {
             format!("{} ({})", sess_text(role), r.changes_by_role.get(role).copied().unwrap_or(0))
@@ -968,25 +975,18 @@ fn first_pass_lines(v: &crate::firstpass::Verdicts, m: &Metrics, now: i64, t: &T
             "green" => t.state(State::Green),
             _ => t.dim(),
         };
-        out.push(Line::from(vec![
-            Span::styled(format!("{:<22}", clip(&sess_text(&r.repo), 22)), t.dim()),
-            Span::styled(
-                clip(
-                    &format!(
-                        " {state:<7} last {} {}/{}  all {} {}/{}",
-                        rate(r.last_rate()),
-                        r.last_passed,
-                        r.last_count,
-                        rate(r.all_rate()),
-                        r.passed,
-                        r.count
-                    ),
-                    80,
-                ),
-                style,
-            ),
-        ]));
-        out.push(Line::styled(clip(&format!("  no verdict {}  top CHANGES {top}", r.no_verdict), 80), t.dim()));
+        let first = format!(
+            "{:<22} {state:<7} last {} {}/{}  all {} {}/{}",
+            clip(&sess_text(&r.repo), 22),
+            rate(r.last_rate()),
+            r.last_passed,
+            r.last_count,
+            rate(r.all_rate()),
+            r.passed,
+            r.count
+        );
+        out.push(Line::styled(clip(&first, width), style));
+        out.push(Line::styled(clip(&format!("  no verdict {}  top CHANGES {top}", r.no_verdict), width), t.dim()));
     }
     if v.rows.is_empty() {
         out.push(Line::styled("no records".to_string(), t.dim()));
@@ -4602,7 +4602,7 @@ mod render_tests {
             r#"{"repo":"o/a","pr":1,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"CHANGES"},"time":"2026-12-01T00:00:00Z"}"#,
         );
         let m = crate::data::empty();
-        let lines = first_pass_lines(&v, &m, 1_764_849_570, &Theme::new(false, false));
+        let lines = first_pass_lines(&v, &m, 1_764_849_570, &Theme::new(false, false), 80);
         let text: Vec<String> =
             lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>()).collect();
         assert!(text[0].starts_with("First pass"), "{text:?}");
@@ -4622,7 +4622,7 @@ mod render_tests {
         let app =
             App::new(crate::data::empty(), std::path::PathBuf::from("main.json"), "main".to_string(), 1_764_849_570);
         let t = Theme::new(false, false);
-        let lines = first_pass_lines(&v, &app.metrics, app.now, &t);
+        let lines = first_pass_lines(&v, &app.metrics, app.now, &t, 80);
         assert!(lines.iter().all(|l| l.width() <= 80), "a first-pass row is wider than 80 columns");
         let mut term = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
         term.draw(|f| health_page(f, f.area(), &app, &t, lines.clone())).expect("draw");
