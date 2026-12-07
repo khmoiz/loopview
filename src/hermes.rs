@@ -33,18 +33,18 @@ fn errors_col(present: &HashSet<String>) -> (String, String) {
     ("COALESCE(MAX(e.errors), 0) AS errors".to_string(), join.to_string())
 }
 
-/// Tool calls per session as one JSON object (`tools_json`), from one aggregate pass over the named tool rows of
-/// `messages` joined to `sessions` (no per-session subquery). Rows with no name are left out. Without a `messages`
-/// table, or without its `tool_name` column (older dbs), the column is NULL and there is no join.
+/// Tool calls per session from one aggregate pass over the tool rows (`role = 'tool'`) of `messages` joined to
+/// `sessions` (no per-session subquery). `tools` is the total of all tool rows, NULL names included (0 without rows).
+/// `tools_json` is the per-name count as one JSON object, named rows only. Without a `messages` table, or without
+/// its `tool_name` column (older dbs), `tools` is `tool_call_count` and `tools_json` is NULL, with no join.
 fn tools_col(present: &HashSet<String>) -> (String, String) {
     if !present.contains("messages.tool_name") {
-        return ("NULL AS tools_json".to_string(), String::new());
+        return ("s.tool_call_count AS tools, NULL AS tools_json".to_string(), String::new());
     }
-    let join =
-        "LEFT JOIN (SELECT session_id, json_group_object(tool_name, calls) AS tools_json FROM (SELECT session_id, \
-                tool_name, COUNT(*) AS calls FROM messages WHERE role = 'tool' AND tool_name IS NOT NULL \
-                GROUP BY session_id, tool_name) GROUP BY session_id) t ON t.session_id = s.id";
-    ("t.tools_json AS tools_json".to_string(), join.to_string())
+    let join = "LEFT JOIN (SELECT session_id, SUM(calls) AS tool_rows, json_group_object(tool_name, calls) \
+                FILTER (WHERE tool_name IS NOT NULL) AS tools_json FROM (SELECT session_id, tool_name, COUNT(*) AS calls \
+                FROM messages WHERE role = 'tool' GROUP BY session_id, tool_name) GROUP BY session_id) t ON t.session_id = s.id";
+    ("COALESCE(t.tool_rows, 0) AS tools, t.tools_json AS tools_json".to_string(), join.to_string())
 }
 
 /// The title: Hermes `title`, else `display_name`, the first one that is not empty. With only one of the two columns,
@@ -84,7 +84,6 @@ fn query_for(present: &HashSet<String>) -> String {
         "s.ended_at AS ended".to_string(),
         "s.model AS model".to_string(),
         "s.billing_provider AS provider".to_string(),
-        "s.tool_call_count AS tools".to_string(),
         title_col(present),
         col("message_count", "turns"),
         col("cwd", "cwd"),
