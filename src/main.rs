@@ -517,10 +517,19 @@ fn view(cli: &Cli) -> ExitCode {
                 now_epoch(),
                 events_file(cli.demo).as_deref(),
             );
+            // Ended sessions give one count line, not one line each. Other quiet states (no data) print nothing.
+            let mut gone = 0usize;
             for s in &sessions {
-                if let Some(h) = s.health {
-                    println!("session {}: {h}", s.id);
+                match s.health {
+                    Some("gone") => gone += 1,
+                    Some(h @ ("alive" | "stalled" | "waiting" | "looping" | "limit_stopped" | "blocked")) => {
+                        println!("session {}: {h}", s.id);
+                    }
+                    _ => {}
                 }
+            }
+            if gone > 0 {
+                println!("sessions gone: {gone}");
             }
             let loops = sessions.iter().filter(|s| s.health == Some("looping")).count();
             if loops > 0 {

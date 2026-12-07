@@ -3,6 +3,7 @@
 One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.1)
+- Changed: `--check` prints one line only for each session that needs attention, and one `sessions gone: N` line for ended sessions (none when N is 0), not one line each. Issue #400.
 - Fixed: a Hermes db with no `messages` table shows `errors -` in `--plain` and null in `--json` and the TUI, not a false `errors 0`.
 - Fixed: a Hermes session counts its failed tool results in `errors` (a JSON result with a non-null `error`, `success` false, or `status` blocked), not a false `errors 0`. Text results are not counted. Issue #398.
 - Fixed: a Hermes session shows `peak -` in `--plain` and null in `--json`, not a false `peak 0`, because Hermes stores no per-call prompt size. Issue #396.
