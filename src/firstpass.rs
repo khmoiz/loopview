@@ -1,0 +1,213 @@
+//! First-pass rate per PR loop, read from the review gate's verdict file (software-factory `verdict-record.schema.json`).
+//! One JSON line per gate run. A PR passes first time when no record for it has a CHANGES role. No network call.
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use serde_json::Value;
+
+use crate::data::parse_iso;
+
+/// Default green floor (owner floor). A metrics file `thresholds.first_pass.good` replaces it.
+pub const FLOOR: f64 = 0.9;
+/// The rate window: the newest this many items per repo.
+pub const LAST_N: usize = 20;
+
+/// One PR of one repo, from its newest record and every record of that PR.
+struct Item {
+    time: i64,
+    changes: BTreeSet<String>,
+}
+
+/// The first-pass numbers of one repo (one PR loop).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub repo: String,
+    pub count: usize,
+    pub passed: usize,
+    pub last_count: usize,
+    pub last_passed: usize,
+    /// The role with the most PRs that had a CHANGES verdict. None when no PR had one.
+    pub top_role: Option<String>,
+    /// PRs with a CHANGES verdict per role, all-time.
+    pub changes_by_role: BTreeMap<String, usize>,
+}
+
+impl Row {
+    pub fn all_rate(&self) -> Option<f64> {
+        (self.count > 0).then(|| self.passed as f64 / self.count as f64)
+    }
+    pub fn last_rate(&self) -> Option<f64> {
+        (self.last_count > 0).then(|| self.last_passed as f64 / self.last_count as f64)
+    }
+    /// "red" when the last-N rate is below the floor, else "green". "no data" with no items.
+    pub fn state(&self, floor: f64) -> &'static str {
+        match self.last_rate() {
+            None => "no data",
+            Some(r) if r < floor => "red",
+            Some(_) => "green",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Verdicts {
+    pub rows: Vec<Row>,
+    /// Lines that are not valid verdict records. Skipped, and counted.
+    pub malformed: usize,
+    /// Epoch of the newest valid record.
+    pub newest: Option<i64>,
+}
+
+/// The verdict file: `FACTORY_VERDICTS`, else `~/.local/state/software-factory/verdicts.jsonl`.
+pub fn verdict_file() -> PathBuf {
+    if let Some(p) = std::env::var_os("FACTORY_VERDICTS").filter(|p| !p.is_empty()) {
+        return PathBuf::from(p);
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    home.join(".local/state/software-factory/verdicts.jsonl")
+}
+
+/// One valid record: (repo, pr, time, roles). None when any field breaks the schema.
+fn record(line: &str) -> Option<(String, u64, i64, BTreeMap<String, String>)> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let repo = v.get("repo")?.as_str()?.to_string();
+    let (owner, name) = repo.split_once('/')?;
+    let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
+    if !ok(owner) || !ok(name) {
+        return None;
+    }
+    let pr = v.get("pr")?.as_u64().filter(|p| *p >= 1)?;
+    let head = v.get("head")?.as_str()?;
+    if head.len() != 40 || !head.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return None;
+    }
+    v.get("round")?.as_object()?;
+    let time = parse_iso(v.get("time")?.as_str()?)?;
+    let mut roles = BTreeMap::new();
+    for (role, verdict) in v.get("roles")?.as_object()? {
+        let verdict = verdict.as_str()?;
+        if !matches!(verdict, "PASS" | "CHANGES" | "missing") {
+            return None;
+        }
+        roles.insert(role.clone(), verdict.to_string());
+    }
+    Some((repo, pr, time, roles))
+}
+
+/// Reads verdict JSONL text. Malformed lines are counted and skipped. `floor` is not used here, only by `Row::state`.
+pub fn parse(input: &str) -> Verdicts {
+    let mut items: BTreeMap<(String, u64), Item> = BTreeMap::new();
+    let mut malformed = 0;
+    let mut newest: Option<i64> = None;
+    for line in input.lines().filter(|l| !l.trim().is_empty()) {
+        let Some((repo, pr, time, roles)) = record(line) else {
+            malformed += 1;
+            continue;
+        };
+        newest = Some(newest.map_or(time, |n| n.max(time)));
+        let item = items.entry((repo, pr)).or_insert(Item { time, changes: BTreeSet::new() });
+        item.time = item.time.max(time);
+        for (role, verdict) in roles {
+            if verdict == "CHANGES" {
+                item.changes.insert(role);
+            }
+        }
+    }
+    let mut by_repo: BTreeMap<String, Vec<(i64, u64, BTreeSet<String>)>> = BTreeMap::new();
+    for ((repo, pr), item) in items {
+        by_repo.entry(repo).or_default().push((item.time, pr, item.changes));
+    }
+    let rows = by_repo
+        .into_iter()
+        .map(|(repo, mut list)| {
+            list.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+            let mut changes_by_role: BTreeMap<String, usize> = BTreeMap::new();
+            for (_, _, changes) in &list {
+                for role in changes {
+                    *changes_by_role.entry(role.clone()).or_default() += 1;
+                }
+            }
+            let mut top: Option<(&String, usize)> = None;
+            for (role, n) in &changes_by_role {
+                if top.is_none_or(|(_, best)| *n > best) {
+                    top = Some((role, *n));
+                }
+            }
+            let last: Vec<_> = list.iter().take(LAST_N).collect();
+            Row {
+                repo,
+                count: list.len(),
+                passed: list.iter().filter(|x| x.2.is_empty()).count(),
+                last_count: last.len(),
+                last_passed: last.iter().filter(|x| x.2.is_empty()).count(),
+                top_role: top.map(|(r, _)| r.clone()),
+                changes_by_role,
+            }
+        })
+        .collect();
+    Verdicts { rows, malformed, newest }
+}
+
+/// Reads the verdict file. None when it is missing or unreadable: the caller then shows nothing new.
+pub fn load(path: &std::path::Path) -> Option<Verdicts> {
+    std::fs::read_to_string(path).ok().map(|body| parse(&body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn line(repo: &str, pr: u64, time: &str, roles: &str) -> String {
+        format!(r#"{{"repo":"{repo}","pr":{pr},"head":"{SHA}","round":{{}},"roles":{roles},"time":"{time}"}}"#)
+    }
+
+    #[test]
+    fn one_changes_pr_out_of_two_is_half_and_names_the_role() {
+        let text = [
+            line("o/a", 1, "2026-12-01T00:00:00Z", r#"{"ui_ux":"PASS"}"#),
+            line("o/a", 2, "2026-12-02T00:00:00Z", r#"{"ui_ux":"CHANGES","alignment":"CHANGES"}"#),
+            line("o/a", 2, "2026-12-03T00:00:00Z", r#"{"ui_ux":"PASS","alignment":"PASS"}"#),
+            line("o/b", 9, "2026-12-02T00:00:00Z", r#"{"security":"CHANGES"}"#),
+        ]
+        .join("\n");
+        let v = parse(&text);
+        assert_eq!(v.malformed, 0);
+        let a = &v.rows[0];
+        assert_eq!((a.repo.as_str(), a.count, a.passed), ("o/a", 2, 1), "a PR with any CHANGES record fails");
+        assert_eq!(a.top_role.as_deref(), Some("alignment"), "a tie goes to the first role name");
+        assert_eq!(a.changes_by_role.get("ui_ux"), Some(&1));
+        assert_eq!(a.changes_by_role.get("alignment"), Some(&1));
+        let b = &v.rows[1];
+        assert_eq!((b.passed, b.top_role.as_deref()), (0, Some("security")));
+        assert_eq!(a.state(FLOOR), "red");
+    }
+
+    #[test]
+    fn malformed_and_bad_roles_are_skipped_and_counted() {
+        let text = format!(
+            "{}\nnot json\n{}\n",
+            line("o/a", 1, "2026-12-01T00:00:00Z", r#"{"ui_ux":"PASS"}"#),
+            line("o/a", 3, "2026-12-01T00:00:00Z", r#"{"ui_ux":"MAYBE"}"#),
+        );
+        let v = parse(&text);
+        assert_eq!(v.malformed, 2);
+        assert_eq!(v.rows[0].count, 1);
+    }
+
+    #[test]
+    fn only_the_newest_twenty_count_for_the_last_rate() {
+        let mut lines = Vec::new();
+        for pr in 1..=25u64 {
+            // PRs 1..=5 fail (oldest), 6..=25 pass
+            let roles = if pr <= 5 { r#"{"ui_ux":"CHANGES"}"# } else { r#"{"ui_ux":"PASS"}"# };
+            let day = format!("2026-10-{:02}T00:00:00Z", pr);
+            lines.push(line("o/a", pr, &day, roles));
+        }
+        let v = parse(&lines.join("\n"));
+        let a = &v.rows[0];
+        assert_eq!((a.count, a.passed, a.last_count, a.last_passed), (25, 20, 20, 20));
+        assert_eq!(a.state(FLOOR), "green");
+    }
+}

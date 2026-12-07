@@ -68,6 +68,9 @@ pub fn json(app: &App, sessions: Option<&[Session]>, session: Option<&str>) -> R
             "unconfirmed": {"count": m.unconfirmed().len(), "oldest": m.oldest_unconfirmed()},
         }),
     );
+    if let Some(fp) = first_pass_json(&app.metrics, app.now) {
+        doc.insert("first_pass".into(), fp);
+    }
     if let Some(list) = sessions {
         if let Some(p) = session {
             if p.is_empty() || !list.iter().any(|s| s.id.starts_with(p)) {
@@ -213,6 +216,92 @@ pub fn no_data() -> String {
     "Overall health: no data.\n".to_string()
 }
 
+/// The first-pass floor: `thresholds.first_pass.good` of the metrics file, else the owner floor.
+fn first_pass_floor(m: &Metrics) -> f64 {
+    m.thresholds.get("first_pass").map_or(crate::firstpass::FLOOR, |l| l.good)
+}
+
+/// Verdict-file age in whole hours, and whether it is past the metrics file's `stale_after_hours`.
+fn first_pass_age(v: &crate::firstpass::Verdicts, m: &Metrics, now: i64) -> Option<(i64, bool)> {
+    let hours = (now - v.newest?).max(0) / 3600;
+    Some((hours, hours > m.stale_after_hours))
+}
+
+/// The first-pass section of `--plain`. Empty when the verdict file is missing, so the output is as on main.
+fn first_pass_lines(m: &Metrics, now: i64) -> String {
+    let Some(v) = crate::firstpass::load(&crate::firstpass::verdict_file()) else { return String::new() };
+    let floor = first_pass_floor(m);
+    let mut out = format!("First pass (last {} / all time; floor {floor}):\n", crate::firstpass::LAST_N);
+    for r in &v.rows {
+        let rate = |x: Option<f64>| x.map_or("no data".to_string(), |x| format!("{x:.2}"));
+        let top = r.top_role.as_deref().map_or("none".to_string(), |role| {
+            format!("{} ({})", visible(role), r.changes_by_role.get(role).copied().unwrap_or(0))
+        });
+        out += &format!(
+            "first_pass {}: {} last {} {}/{}; all {} {}/{}; top CHANGES role {top}\n",
+            visible(&r.repo),
+            r.state(floor),
+            rate(r.last_rate()),
+            r.last_passed,
+            r.last_count,
+            rate(r.all_rate()),
+            r.passed,
+            r.count
+        );
+    }
+    if v.rows.is_empty() {
+        out += "first_pass: no records\n";
+    }
+    if let Some((h, stale)) = first_pass_age(&v, m, now) {
+        if stale {
+            out += &format!("First pass data age: {h} h (stale: newest record older than {} h)\n", m.stale_after_hours);
+        } else {
+            out += &format!("First pass data age: {h} h\n");
+        }
+    }
+    if v.malformed > 0 {
+        out += &format!("first_pass lines skipped: {}\n", v.malformed);
+    }
+    out
+}
+
+/// The `first_pass` object of `--json`. None when the verdict file is missing (the key is then absent, as on main).
+fn first_pass_json(m: &Metrics, now: i64) -> Option<Value> {
+    let v = crate::firstpass::load(&crate::firstpass::verdict_file())?;
+    let floor = first_pass_floor(m);
+    let (age, stale) = match first_pass_age(&v, m, now) {
+        Some((h, s)) => (json!(h), json!(s)),
+        None => (Value::Null, json!(false)),
+    };
+    let rows: Vec<Value> = v
+        .rows
+        .iter()
+        .map(|r| {
+            json!({
+                "repo": r.repo,
+                "state": r.state(floor),
+                "count": r.count,
+                "passed": r.passed,
+                "all_rate": r.all_rate(),
+                "last_count": r.last_count,
+                "last_passed": r.last_passed,
+                "last_rate": r.last_rate(),
+                "top_role": r.top_role,
+                "changes_by_role": r.changes_by_role,
+            })
+        })
+        .collect();
+    Some(json!({
+        "floor": floor,
+        "window": crate::firstpass::LAST_N,
+        "newest_record_age_hours": age,
+        "stale": stale,
+        "stale_after_hours": m.stale_after_hours,
+        "malformed": v.malformed,
+        "rows": rows,
+    }))
+}
+
 pub fn summary(m: &Metrics, now: i64) -> String {
     let mut out = format!("Overall health: {}.\n", m.overall.word());
     for metric in m.ranked_metrics() {
@@ -240,6 +329,7 @@ pub fn summary(m: &Metrics, now: i64) -> String {
         let oldest = m.oldest_unconfirmed().unwrap_or("no date".into());
         out += &format!("unconfirmed: {unconfirmed} (oldest {oldest})\n");
     }
+    out += &first_pass_lines(m, now);
     out
 }
 
