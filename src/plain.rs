@@ -57,6 +57,17 @@ pub fn json(app: &App, sessions: Option<&[Session]>, session: Option<&str>) -> R
     if let Some(Value::Object(flow)) = flow_json(app) {
         doc.extend(flow);
     }
+    // Newest record age, stale flag and unconfirmed count of the metrics file (additive fields).
+    let m = &app.metrics;
+    doc.insert(
+        "data".into(),
+        json!({
+            "newest_record_age_hours": m.newest_age_hours(app.now),
+            "stale": m.is_stale(app.now),
+            "stale_after_hours": m.stale_after_hours,
+            "unconfirmed": {"count": m.unconfirmed().len(), "oldest": m.oldest_unconfirmed()},
+        }),
+    );
     if let Some(list) = sessions {
         if let Some(p) = session {
             if p.is_empty() || !list.iter().any(|s| s.id.starts_with(p)) {
@@ -214,10 +225,20 @@ pub fn summary(m: &Metrics, now: i64) -> String {
             m.threshold_text(&metric.name)
         );
     }
-    match m.age_hours(now) {
-        Some(h) if h > 24 => out += &format!("Data age: {h} h (older than 24 h; rewrite the metrics file)\n"),
+    match m.newest_age_hours(now) {
+        Some(h) if m.is_stale(now) => {
+            out += &format!(
+                "Data age: {h} h (stale: newest record older than {} h; rewrite the metrics file)\n",
+                m.stale_after_hours
+            )
+        }
         Some(h) => out += &format!("Data age: {h} h\n"),
         None => out += "Data age: no data\n",
+    }
+    let unconfirmed = m.unconfirmed().len();
+    if unconfirmed > 0 {
+        let oldest = m.oldest_unconfirmed().unwrap_or("no date".into());
+        out += &format!("unconfirmed: {unconfirmed} (oldest {oldest})\n");
     }
     out
 }
