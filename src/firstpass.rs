@@ -1,9 +1,10 @@
 //! First-pass rate per PR loop, read from the review gate's verdict file (software-factory `verdict-record.schema.json`).
-//! One JSON line per gate run. A PR passes first time when no record for it has a CHANGES role. No network call.
+//! One JSON line per gate run. A PR counts only when it has a PASS or CHANGES verdict. It passes first time when
+//! every record of it passes: a record's `first_pass` bool when present, else no CHANGES role in that record. No network call.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::data::parse_iso;
 
@@ -12,9 +13,16 @@ pub const FLOOR: f64 = 0.9;
 /// The rate window: the newest this many items per repo.
 pub const LAST_N: usize = 20;
 
-/// One PR of one repo, from its newest record and every record of that PR.
+/// One PR with a verdict: (newest time, PR number, first pass, CHANGES roles).
+type Entry = (i64, u64, bool, BTreeSet<String>);
+
+/// One PR of one repo, over every record of that PR.
 struct Item {
     time: i64,
+    /// At least one record has a PASS or CHANGES role.
+    has_verdict: bool,
+    /// Every record passes first time.
+    first: bool,
     changes: BTreeSet<String>,
 }
 
@@ -22,10 +30,13 @@ struct Item {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub repo: String,
+    /// PRs with a verdict: the denominator.
     pub count: usize,
     pub passed: usize,
     pub last_count: usize,
     pub last_passed: usize,
+    /// PRs with no PASS or CHANGES verdict. Not in `count`.
+    pub no_verdict: usize,
     /// The role with the most PRs that had a CHANGES verdict. None when no PR had one.
     pub top_role: Option<String>,
     /// PRs with a CHANGES verdict per role, all-time.
@@ -67,8 +78,18 @@ pub fn verdict_file() -> PathBuf {
     home.join(".local/state/software-factory/verdicts.jsonl")
 }
 
-/// One valid record: (repo, pr, time, roles). None when any field breaks the schema.
-fn record(line: &str) -> Option<(String, u64, i64, BTreeMap<String, String>)> {
+/// A record's `first_pass` field: absent (old file), null (no verdict for the PR), or a bool.
+#[derive(Clone, Copy)]
+enum FirstPass {
+    Absent,
+    Null,
+    Value(bool),
+}
+
+/// One valid record: (repo, pr, time, roles, first_pass). None when any field breaks the schema.
+type Record = (String, u64, i64, BTreeMap<String, String>, FirstPass);
+
+fn record(line: &str) -> Option<Record> {
     let v: Value = serde_json::from_str(line).ok()?;
     let repo = v.get("repo")?.as_str()?.to_string();
     let (owner, name) = repo.split_once('/')?;
@@ -91,7 +112,35 @@ fn record(line: &str) -> Option<(String, u64, i64, BTreeMap<String, String>)> {
         }
         roles.insert(role.clone(), verdict.to_string());
     }
-    Some((repo, pr, time, roles))
+    // software-factory #98 and #99. Absent on older records: the CHANGES rule applies then. null: no verdict.
+    let first_pass = match v.get("first_pass") {
+        None => FirstPass::Absent,
+        Some(Value::Null) => FirstPass::Null,
+        Some(b) => FirstPass::Value(b.as_bool()?),
+    };
+    Some((repo, pr, time, roles, first_pass))
+}
+
+/// The per-repo rows of `--json` and MCP `health`.
+pub fn rows_json(v: &Verdicts, floor: f64) -> Vec<Value> {
+    v.rows
+        .iter()
+        .map(|r| {
+            json!({
+                "repo": r.repo,
+                "state": r.state(floor),
+                "count": r.count,
+                "passed": r.passed,
+                "all_rate": r.all_rate(),
+                "last_count": r.last_count,
+                "last_passed": r.last_passed,
+                "last_rate": r.last_rate(),
+                "no_verdict": r.no_verdict,
+                "top_role": r.top_role,
+                "changes_by_role": r.changes_by_role,
+            })
+        })
+        .collect()
 }
 
 /// Reads verdict JSONL text. Malformed lines are counted and skipped. `floor` is not used here, only by `Row::state`.
@@ -100,29 +149,49 @@ pub fn parse(input: &str) -> Verdicts {
     let mut malformed = 0;
     let mut newest: Option<i64> = None;
     for line in input.lines().filter(|l| !l.trim().is_empty()) {
-        let Some((repo, pr, time, roles)) = record(line) else {
+        let Some((repo, pr, time, roles, first_pass)) = record(line) else {
             malformed += 1;
             continue;
         };
         newest = Some(newest.map_or(time, |n| n.max(time)));
-        let item = items.entry((repo, pr)).or_insert(Item { time, changes: BTreeSet::new() });
+        let has_changes = roles.values().any(|v| v == "CHANGES");
+        let item =
+            items.entry((repo, pr)).or_insert(Item { time, has_verdict: false, first: true, changes: BTreeSet::new() });
         item.time = item.time.max(time);
+        match first_pass {
+            // null: this record says the PR has no verdict. It adds no verdict and no pass or fail.
+            FirstPass::Null => {}
+            FirstPass::Value(pass) => {
+                item.has_verdict = true;
+                item.first &= pass;
+            }
+            FirstPass::Absent => {
+                item.has_verdict |= roles.values().any(|v| v == "PASS" || v == "CHANGES");
+                item.first &= !has_changes;
+            }
+        }
         for (role, verdict) in roles {
             if verdict == "CHANGES" {
                 item.changes.insert(role);
             }
         }
     }
-    let mut by_repo: BTreeMap<String, Vec<(i64, u64, BTreeSet<String>)>> = BTreeMap::new();
+    // PRs with no verdict are counted apart. They are not in the denominator.
+    let mut by_repo: BTreeMap<String, (usize, Vec<Entry>)> = BTreeMap::new();
     for ((repo, pr), item) in items {
-        by_repo.entry(repo).or_default().push((item.time, pr, item.changes));
+        let entry = by_repo.entry(repo).or_default();
+        if item.has_verdict {
+            entry.1.push((item.time, pr, item.first, item.changes));
+        } else {
+            entry.0 += 1;
+        }
     }
     let rows = by_repo
         .into_iter()
-        .map(|(repo, mut list)| {
+        .map(|(repo, (no_verdict, mut list))| {
             list.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
             let mut changes_by_role: BTreeMap<String, usize> = BTreeMap::new();
-            for (_, _, changes) in &list {
+            for (_, _, _, changes) in &list {
                 for role in changes {
                     *changes_by_role.entry(role.clone()).or_default() += 1;
                 }
@@ -137,9 +206,10 @@ pub fn parse(input: &str) -> Verdicts {
             Row {
                 repo,
                 count: list.len(),
-                passed: list.iter().filter(|x| x.2.is_empty()).count(),
+                passed: list.iter().filter(|x| x.2).count(),
                 last_count: last.len(),
-                last_passed: last.iter().filter(|x| x.2.is_empty()).count(),
+                last_passed: last.iter().filter(|x| x.2).count(),
+                no_verdict,
                 top_role: top.map(|(r, _)| r.clone()),
                 changes_by_role,
             }
@@ -164,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn one_changes_pr_out_of_two_is_half_and_names_the_role() {
+    fn a_changes_record_then_a_pass_record_is_not_first_pass() {
         let text = [
             line("o/a", 1, "2026-12-01T00:00:00Z", r#"{"ui_ux":"PASS"}"#),
             line("o/a", 2, "2026-12-02T00:00:00Z", r#"{"ui_ux":"CHANGES","alignment":"CHANGES"}"#),
@@ -175,13 +245,47 @@ mod tests {
         let v = parse(&text);
         assert_eq!(v.malformed, 0);
         let a = &v.rows[0];
-        assert_eq!((a.repo.as_str(), a.count, a.passed), ("o/a", 2, 1), "a PR with any CHANGES record fails");
+        assert_eq!((a.repo.as_str(), a.count, a.passed), ("o/a", 2, 1));
         assert_eq!(a.top_role.as_deref(), Some("alignment"), "a tie goes to the first role name");
         assert_eq!(a.changes_by_role.get("ui_ux"), Some(&1));
         assert_eq!(a.changes_by_role.get("alignment"), Some(&1));
         let b = &v.rows[1];
         assert_eq!((b.passed, b.top_role.as_deref()), (0, Some("security")));
         assert_eq!(a.state(FLOOR), "red");
+    }
+
+    #[test]
+    fn first_pass_field_wins_over_the_changes_rule() {
+        let text = format!(
+            "{}\n{}\n",
+            r#"{"repo":"o/a","pr":1,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"CHANGES"},"time":"2026-12-01T00:00:00Z","first_pass":true}"#,
+            line("o/a", 2, "2026-12-02T00:00:00Z", r#"{"ui_ux":"PASS"}"#),
+        );
+        let a = &parse(&text).rows[0];
+        assert_eq!((a.count, a.passed), (2, 2), "a record that says first_pass true passes");
+    }
+
+    #[test]
+    fn a_pr_with_no_pass_or_changes_is_not_in_the_denominator() {
+        let text = [
+            line("o/a", 1, "2026-12-01T00:00:00Z", r#"{"ui_ux":"PASS"}"#),
+            line("o/a", 2, "2026-12-02T00:00:00Z", r#"{"ui_ux":"missing"}"#),
+        ]
+        .join("\n");
+        let a = &parse(&text).rows[0];
+        assert_eq!((a.count, a.passed, a.no_verdict), (1, 1, 1));
+    }
+
+    #[test]
+    fn a_null_first_pass_record_is_no_verdict_and_bool_wins() {
+        let null = format!(
+            r#"{{"repo":"o/a","pr":1,"head":"{SHA}","round":{{}},"roles":{{"ui_ux":"PASS"}},"time":"2026-12-01T00:00:00Z","first_pass":null}}"#
+        );
+        let bool_false = format!(
+            r#"{{"repo":"o/a","pr":2,"head":"{SHA}","round":{{}},"roles":{{"ui_ux":"PASS"}},"time":"2026-12-02T00:00:00Z","first_pass":false}}"#
+        );
+        let a = &parse(&format!("{null}\n{bool_false}")).rows[0];
+        assert_eq!((a.count, a.passed, a.no_verdict), (1, 0, 1));
     }
 
     #[test]

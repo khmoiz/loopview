@@ -30,10 +30,18 @@ fn plain_has_one_row_per_repo_with_rates_and_top_role() {
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(
-        text.contains("first_pass acme/alpha: red last 0.33 1/3; all 0.33 1/3; top CHANGES role ui_ux (2)"),
+        text.contains(
+            "first_pass acme/alpha: red last 0.33 1/3; all 0.33 1/3; no verdict 0; top CHANGES role ui_ux (2)"
+        ),
         "{text}"
     );
     assert!(text.contains("first_pass acme/beta: red last 0.50 1/2; all 0.50 1/2;"), "{text}");
+    assert!(
+        text.contains(
+            "first_pass acme/gamma: red last 0.50 1/2; all 0.50 1/2; no verdict 1; top CHANGES role ui_ux (1)"
+        ),
+        "{text}"
+    );
     assert!(text.contains("first_pass lines skipped: 1"), "{text}");
     assert!(text.contains("First pass data age:"), "{text}");
 }
@@ -61,13 +69,53 @@ fn json_has_first_pass_rows_with_red_state() {
     assert_eq!(out.status.code(), Some(0));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let rows = v["first_pass"]["rows"].as_array().expect("first_pass.rows");
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     assert_eq!(rows[0]["repo"], "acme/alpha");
     assert_eq!(rows[0]["state"], "red");
     assert_eq!(rows[0]["top_role"], "ui_ux");
     assert_eq!(rows[0]["changes_by_role"]["ui_ux"], 2);
+    assert_eq!(rows[2]["repo"], "acme/gamma");
+    assert_eq!(rows[2]["no_verdict"], 1);
+    assert_eq!(rows[2]["count"], 2);
     assert_eq!(v["first_pass"]["floor"], 0.9);
     assert_eq!(v["first_pass"]["malformed"], 1);
+}
+
+#[test]
+fn mcp_health_has_first_pass_rows_only_with_a_verdict_file() {
+    use std::io::Write;
+    let health = |verdicts: &str| -> serde_json::Value {
+        let mut child = Command::new(BIN)
+            .args(["--mcp", "--demo"])
+            .env("HOME", scratch("first-pass-home"))
+            .env("FACTORY_VERDICTS", verdicts)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            let mut stdin = child.stdin.take().unwrap();
+            writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{}}}}"#).unwrap();
+            writeln!(
+                stdin,
+                r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"health","arguments":{{}}}}}}"#
+            )
+            .unwrap();
+        }
+        let out = child.wait_with_output().unwrap();
+        let reply: serde_json::Value = String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .find(|r| r["id"] == 2)
+            .expect("a reply to health");
+        serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let with = health(VERDICTS);
+    assert_eq!(with["first_pass"]["rows"].as_array().map(Vec::len), Some(3));
+    assert_eq!(with["first_pass"]["rows"][0]["state"], "red");
+    let without = health("tests/fixtures/no_such_verdicts.jsonl");
+    assert!(without.get("first_pass").is_none());
 }
 
 #[test]

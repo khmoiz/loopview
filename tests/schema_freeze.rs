@@ -84,14 +84,15 @@ fn run_json(args: &[&str]) -> Value {
 
 /// Runs `--mcp --demo`, one tools/call per entry, and returns each tool's JSON text in order.
 fn mcp_tool_json(calls: &[(&str, Value)]) -> Vec<Value> {
-    mcp_tool_json_at(&[], calls)
+    mcp_tool_json_at(&[], calls, "tests/fixtures/no_such_verdicts.jsonl")
 }
 
-/// Same, with extra flags for the server (for example `--tier summary`).
-fn mcp_tool_json_at(extra: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {
+/// Same, with extra flags for the server (for example `--tier summary`) and the verdict file it reads.
+fn mcp_tool_json_at(extra: &[&str], calls: &[(&str, Value)], verdicts: &str) -> Vec<Value> {
     let mut child = Command::new(BIN)
         .args(["--mcp", "--demo"])
         .args(extra)
+        .env("FACTORY_VERDICTS", verdicts)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -153,10 +154,14 @@ fn frozen() -> BTreeSet<String> {
     for ((name, _), reply) in tools.iter().zip(&replies) {
         walk(&format!("mcp/{name}"), "", reply, &mut out);
     }
+    // The health reply with a verdict file: the first_pass fields.
+    let verdicts = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/verdicts_synthetic.jsonl");
+    let fp = mcp_tool_json_at(&[], &tools[2..3], verdicts);
+    walk("mcp/health", "", &fp[0], &mut out);
     // --tier summary: the summary row fields. Only the rows are walked (the other keys are the detail ones).
     let summary = run_json(&["--json", "--demo", "--tier", "summary"]);
     walk("json-summary", "", &json!({"sessions": summary["sessions"]}), &mut out);
-    let replies = mcp_tool_json_at(&["--tier", "summary"], &tools);
+    let replies = mcp_tool_json_at(&["--tier", "summary"], &tools, "tests/fixtures/no_such_verdicts.jsonl");
     for ((name, _), reply) in tools.iter().zip(&replies) {
         if *name != "health" {
             walk(&format!("mcp-summary/{name}"), "", &json!({"sessions": reply["sessions"]}), &mut out);

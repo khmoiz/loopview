@@ -891,7 +891,14 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     // The time block: a title rule, a header, then one row for cards and one per profile (or one "no data" line).
     let rows = app.metrics.durations.as_ref().map_or(0, |d| d.profiles.len() + usize::from(d.cards.is_some()));
     let dur_h = 2 + rows.max(1) as u16;
-    let [body, dur] = Layout::vertical([Constraint::Min(0), Constraint::Length(dur_h)]).areas(body);
+    let fp_lines = if app.board == "demo" { Vec::new() } else { first_pass_block(&app.metrics, app.now, t) };
+    let fp_h = fp_lines.len() as u16;
+    let [body, fp_area, dur] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(fp_h), Constraint::Length(dur_h)]).areas(body);
+    if fp_h > 0 {
+        // The demo board shows invented data only, so the real verdict file is not read there.
+        f.render_widget(Paragraph::new(fp_lines).wrap(ratatui::widgets::Wrap { trim: false }), fp_area);
+    }
     durations(f, dur, &app.metrics, t);
     if app.metrics.metrics.is_empty() {
         no_data(f, body, NO_METRICS, t);
@@ -928,6 +935,60 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
 }
 
 const NO_WINDOW: &str = "No window in the file.";
+
+/// The First pass block of the Health page: one row per PR loop, red below the floor, and the verdict file's age.
+/// Empty when there is no verdict file, so the page is as on main.
+fn first_pass_block(m: &Metrics, now: i64, t: &Theme) -> Vec<Line<'static>> {
+    let Some(v) = crate::firstpass::load(&crate::firstpass::verdict_file()) else { return Vec::new() };
+    first_pass_lines(&v, m, now, t)
+}
+
+/// The rows of the First pass block, from a loaded verdict file.
+fn first_pass_lines(v: &crate::firstpass::Verdicts, m: &Metrics, now: i64, t: &Theme) -> Vec<Line<'static>> {
+    let floor = m.thresholds.get("first_pass").map_or(crate::firstpass::FLOOR, |l| l.good);
+    let mut out = vec![Line::styled(
+        format!("First pass (last {} / all time; floor {floor})", crate::firstpass::LAST_N),
+        t.dim(),
+    )];
+    let rate = |x: Option<f64>| x.map_or("no data".to_string(), |x| format!("{x:.2}"));
+    for r in &v.rows {
+        let top = r.top_role.as_deref().map_or("none".to_string(), |role| {
+            format!("{} ({})", sess_text(role), r.changes_by_role.get(role).copied().unwrap_or(0))
+        });
+        let state = r.state(floor);
+        let style = t.state(if state == "red" { State::Red } else { State::Green });
+        out.push(Line::from(vec![
+            Span::styled(format!("{:<28}", clip(&sess_text(&r.repo), 28)), t.dim()),
+            Span::styled(
+                format!(
+                    " {state:<5} last {} {}/{}  all {} {}/{}  no verdict {}  top CHANGES {top}",
+                    rate(r.last_rate()),
+                    r.last_passed,
+                    r.last_count,
+                    rate(r.all_rate()),
+                    r.passed,
+                    r.count,
+                    r.no_verdict
+                ),
+                style,
+            ),
+        ]));
+    }
+    if v.rows.is_empty() {
+        out.push(Line::styled("no records".to_string(), t.dim()));
+    }
+    if let Some(newest) = v.newest {
+        let hours = (now - newest).max(0) / 3600;
+        let stale = hours > m.stale_after_hours;
+        let text = if stale {
+            format!("First pass data age: {hours} h, stale (over {} h)", m.stale_after_hours)
+        } else {
+            format!("First pass data age: {hours} h")
+        };
+        out.push(Line::styled(text, if stale { t.state(State::Amber) } else { t.dim() }));
+    }
+    out
+}
 /// The "Time to complete" block (minutes): one row for cards, one per profile. "no data" when the file has none.
 fn durations(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
     let body = section(f, area, "Time to complete", t);
@@ -4518,6 +4579,24 @@ mod render_tests {
         assert_eq!(buf[(x, y)].fg, theme.state(State::Red).fg.expect("red fg"));
         let (_, plain) = rows_of(demo_with_limits(false), Page::Sessions, 120, 40, false);
         assert_eq!(plain[(x, y)].fg, ratatui::style::Color::Reset);
+    }
+
+    /// Red below the floor: the first-pass row names its state in the text, and the age line is there.
+    #[test]
+    fn first_pass_rows_show_red_below_the_floor() {
+        let v = crate::firstpass::parse(
+            r#"{"repo":"o/a","pr":1,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"CHANGES"},"time":"2026-12-01T00:00:00Z"}"#,
+        );
+        let m = crate::data::empty();
+        let lines = first_pass_lines(&v, &m, 1_764_849_570, &Theme::new(false, false));
+        let text: Vec<String> =
+            lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>()).collect();
+        assert!(text[0].starts_with("First pass"), "{text:?}");
+        assert!(
+            text.iter().any(|l| l.contains("o/a") && l.contains("red") && l.contains("top CHANGES ui_ux (1)")),
+            "{text:?}"
+        );
+        assert!(text.iter().any(|l| l.starts_with("First pass data age:")), "{text:?}");
     }
 
     #[test]

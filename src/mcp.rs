@@ -297,7 +297,10 @@ fn tools_call(
             v
         }),
         "get_session" => get_session(args, &sessions, &ids, tier, at),
-        "health" => Ok(health(&sessions)),
+        "health" => {
+            let fp = crate::firstpass::load(&crate::firstpass::verdict_file());
+            Ok(health(&sessions, fp.as_ref()))
+        }
         _ => recent_errors(args, &sessions, at, &ids, tier),
     };
     Ok(match outcome {
@@ -440,7 +443,7 @@ fn get_session(args: &Value, sessions: &[Session], ids: &[String], tier: Tier, n
     Ok(bounded_reply(matches, MAX_GET, true, ids, &BTreeSet::new(), tier, now))
 }
 
-fn health(sessions: &[Session]) -> Value {
+fn health(sessions: &[Session], first_pass: Option<&crate::firstpass::Verdicts>) -> Value {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for s in sessions {
         *counts.entry(s.health.unwrap_or("none")).or_default() += 1;
@@ -448,12 +451,18 @@ fn health(sessions: &[Session]) -> Value {
     let ids = |state: &str| -> Vec<&str> {
         sessions.iter().filter(|s| s.health == Some(state)).map(|s| s.id.as_str()).collect()
     };
-    json!({
+    let mut out = json!({
         "schema_version": SCHEMA_VERSION,
         "counts": counts,
         "looping": ids("looping"),
         "stalled": ids("stalled"),
-    })
+    });
+    // The first_pass rows, present only with a verdict file. The MCP reply uses the default 0.9 floor.
+    if let Some(v) = first_pass {
+        out["first_pass"] =
+            json!({"floor": crate::firstpass::FLOOR, "rows": crate::firstpass::rows_json(v, crate::firstpass::FLOOR)});
+    }
+    out
 }
 
 fn recent_errors(args: &Value, sessions: &[Session], now: i64, ids: &[String], tier: Tier) -> Result<Value, String> {

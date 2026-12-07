@@ -238,7 +238,7 @@ fn first_pass_lines(m: &Metrics, now: i64) -> String {
             format!("{} ({})", visible(role), r.changes_by_role.get(role).copied().unwrap_or(0))
         });
         out += &format!(
-            "first_pass {}: {} last {} {}/{}; all {} {}/{}; top CHANGES role {top}\n",
+            "first_pass {}: {} last {} {}/{}; all {} {}/{}; no verdict {}; top CHANGES role {top}\n",
             visible(&r.repo),
             r.state(floor),
             rate(r.last_rate()),
@@ -246,7 +246,8 @@ fn first_pass_lines(m: &Metrics, now: i64) -> String {
             r.last_count,
             rate(r.all_rate()),
             r.passed,
-            r.count
+            r.count,
+            r.no_verdict
         );
     }
     if v.rows.is_empty() {
@@ -273,24 +274,7 @@ fn first_pass_json(m: &Metrics, now: i64) -> Option<Value> {
         Some((h, s)) => (json!(h), json!(s)),
         None => (Value::Null, json!(false)),
     };
-    let rows: Vec<Value> = v
-        .rows
-        .iter()
-        .map(|r| {
-            json!({
-                "repo": r.repo,
-                "state": r.state(floor),
-                "count": r.count,
-                "passed": r.passed,
-                "all_rate": r.all_rate(),
-                "last_count": r.last_count,
-                "last_passed": r.last_passed,
-                "last_rate": r.last_rate(),
-                "top_role": r.top_role,
-                "changes_by_role": r.changes_by_role,
-            })
-        })
-        .collect();
+    let rows = crate::firstpass::rows_json(&v, floor);
     Some(json!({
         "floor": floor,
         "window": crate::firstpass::LAST_N,
