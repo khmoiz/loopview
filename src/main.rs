@@ -517,10 +517,24 @@ fn view(cli: &Cli) -> ExitCode {
                 now_epoch(),
                 events_file(cli.demo).as_deref(),
             );
+            // Ended and no-data sessions give one count line each, not one line per session. A `no data` count can
+            // show a broken data source, so it is never dropped. None (`-`, finished long ago) prints nothing.
+            let (mut gone, mut no_data) = (0usize, 0usize);
             for s in &sessions {
-                if let Some(h) = s.health {
-                    println!("session {}: {h}", s.id);
+                match s.health {
+                    Some("gone") => gone += 1,
+                    Some("no data") => no_data += 1,
+                    Some(h @ ("alive" | "stalled" | "waiting" | "looping" | "limit_stopped" | "blocked")) => {
+                        println!("session {}: {h}", s.id);
+                    }
+                    _ => {}
                 }
+            }
+            if gone > 0 {
+                println!("sessions gone: {gone}");
+            }
+            if no_data > 0 {
+                println!("sessions no data: {no_data}");
             }
             let loops = sessions.iter().filter(|s| s.health == Some("looping")).count();
             if loops > 0 {
