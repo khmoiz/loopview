@@ -136,15 +136,20 @@ fn record(line: &str) -> Option<Record> {
     let cause = match v.get("first_reject_cause") {
         None => Some("unknown".to_string()),
         Some(Value::Null) => None,
-        Some(c) => Some(c.as_str()?.to_string()),
+        Some(c) => Some(clean(c.as_str()?)),
     };
     let served = match v.get("model_served") {
         None => None,
-        Some(m) => {
-            Some(m.as_object()?.iter().map(|(r, m)| (r.clone(), m.as_str().unwrap_or("null").to_string())).collect())
-        }
+        Some(m) => Some(
+            m.as_object()?.iter().map(|(r, m)| (r.clone(), m.as_str().map_or("null".to_string(), clean))).collect(),
+        ),
     };
     Some((repo, pr, time, roles, first_pass, cause, served))
+}
+
+/// A free-text value from a verdict comment, cleaned once here: no control characters (so no escape codes), 40 characters at most.
+fn clean(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).take(40).collect()
 }
 
 /// Counts as `--json` rows: `unknown` and `null` both become a JSON null value.
@@ -406,5 +411,18 @@ mod tests {
         assert_eq!(a.models.get("ui_ux").and_then(|m| m.get("null")), Some(&1));
         let json = rows_json(&parse(&text), FLOOR);
         assert_eq!(json[0]["causes"][1], json!({"value": null, "count": 1}), "old record is null in json");
+    }
+
+    #[test]
+    fn free_text_cause_and_model_are_cleaned_at_read_time() {
+        // A comment's `Cause:` or `Model:` value can hold an escape code and a newline. The cleaned value keeps no control character.
+        let text = r#"{"repo":"o/a","pr":1,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"CHANGES"},"time":"2026-12-01T00:00:00Z","first_reject_cause":"\u001b[31mui\nlong-tag-that-is-far-more-than-forty-characters-long","model_served":{"ui_ux":"\u001b[31mopus\n"}}"#;
+        let a = &parse(text).rows[0];
+        for key in a.causes.keys().chain(a.models.values().flat_map(|m| m.keys())) {
+            assert!(key.chars().all(|c| !c.is_control()), "control character in {key:?}");
+            assert!(key.chars().count() <= 40, "value over 40 characters: {key:?}");
+        }
+        assert!(a.causes.keys().any(|k| k.starts_with("[31mui") && k.chars().count() == 40), "{:?}", a.causes);
+        assert_eq!(a.models.get("ui_ux").and_then(|m| m.get("[31mopus")), Some(&1));
     }
 }

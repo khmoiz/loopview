@@ -949,6 +949,16 @@ const NO_WINDOW: &str = "No window in the file.";
 /// Health pages shorter than this many rows show the First pass block in one line per repo.
 pub const FIRST_PASS_FULL_ROWS: u16 = 30;
 
+/// The three most frequent keys of a count map, as `key=n` pairs. `none` when empty. Ties go to the name.
+fn top_counts_text(m: &std::collections::BTreeMap<String, usize>) -> String {
+    let mut v: Vec<_> = m.iter().collect();
+    v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    if v.is_empty() {
+        return "none".to_string();
+    }
+    v.iter().take(3).map(|(k, n)| format!("{}={n}", sess_text(k))).collect::<Vec<_>>().join(" ")
+}
+
 /// The First pass block of the Health page: one row per PR loop, red below the floor, and the verdict file's age.
 /// Empty when there is no verdict file, so the page is as on main. `compact`: one line per repo.
 fn first_pass_block(m: &Metrics, now: i64, t: &Theme, width: usize, compact: bool) -> Vec<Line<'static>> {
@@ -996,6 +1006,11 @@ fn first_pass_lines(
         out.push(Line::styled(clip(&first, width), style));
         if !compact {
             out.push(Line::styled(clip(&format!("  no verdict {}  top CHANGES {top}", r.no_verdict), width), t.dim()));
+            out.push(Line::styled(clip(&format!("  causes {}", top_counts_text(&r.causes)), width), t.dim()));
+            let models: Vec<String> =
+                r.models.iter().map(|(role, m)| format!("{} {}", sess_text(role), top_counts_text(m))).collect();
+            let models = if models.is_empty() { "none".to_string() } else { models.join("; ") };
+            out.push(Line::styled(clip(&format!("  models {models}"), width), t.dim()));
         }
     }
     if v.rows.is_empty() {
@@ -4641,6 +4656,28 @@ mod render_tests {
             (0..24).map(|y| (0..80).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect();
         assert!(rows.iter().any(|r| r.contains("o/a") && r.contains("red")), "red row hidden:\n{}", rows.join("\n"));
         assert!(rows.iter().any(|r| r.contains("no data")), "no-data row hidden:\n{}", rows.join("\n"));
+    }
+
+    #[test]
+    fn first_pass_full_block_shows_causes_and_models_at_130x40_only() {
+        let v = crate::firstpass::parse(
+            r#"{"repo":"o/a","pr":1,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"CHANGES"},"time":"2026-12-01T00:00:00Z","first_reject_cause":"ui","model_served":{"ui_ux":"opus"}}"#,
+        );
+        let app =
+            App::new(crate::data::empty(), std::path::PathBuf::from("main.json"), "main".to_string(), 1_764_849_570);
+        let t = Theme::new(false, false);
+        let rows_at = |w: u16, h: u16, compact: bool| -> Vec<String> {
+            let lines = first_pass_lines(&v, &app.metrics, app.now, &t, w as usize, compact);
+            let mut term = Terminal::new(TestBackend::new(w, h)).expect("terminal");
+            term.draw(|f| health_page(f, f.area(), &app, &t, lines.clone())).expect("draw");
+            let buf = term.backend().buffer().clone();
+            (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect()
+        };
+        let full = rows_at(130, 40, false).join("\n");
+        assert!(full.contains("causes ui=1"), "cause line missing at 130x40:\n{full}");
+        assert!(full.contains("models ui_ux opus=1"), "model line missing at 130x40:\n{full}");
+        let small = rows_at(80, 24, true).join("\n");
+        assert!(!small.contains("causes"), "compact page must keep one line per repo:\n{small}");
     }
 
     #[test]
