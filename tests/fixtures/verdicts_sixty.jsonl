@@ -1,0 +1,5 @@
+{"repo":"acme/delta","pr":1,"head":"0123456789abcdef0123456789abcdef01234601","round":{"ui_ux":1},"roles":{"ui_ux":"PASS"},"time":"2026-12-01T10:00:00Z"}
+{"repo":"acme/delta","pr":2,"head":"0123456789abcdef0123456789abcdef01234602","round":{"ui_ux":1},"roles":{"ui_ux":"PASS"},"time":"2026-12-02T10:00:00Z"}
+{"repo":"acme/delta","pr":3,"head":"0123456789abcdef0123456789abcdef01234603","round":{"ui_ux":1},"roles":{"ui_ux":"PASS"},"time":"2026-12-03T10:00:00Z"}
+{"repo":"acme/delta","pr":4,"head":"0123456789abcdef0123456789abcdef01234604","round":{"ui_ux":1},"roles":{"ui_ux":"CHANGES"},"time":"2026-12-04T10:00:00Z"}
+{"repo":"acme/delta","pr":5,"head":"0123456789abcdef0123456789abcdef01234605","round":{"ui_ux":1},"roles":{"ui_ux":"CHANGES"},"time":"2026-12-05T10:00:00Z"}

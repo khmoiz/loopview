@@ -1,0 +1,11 @@
+{"repo":"acme/alpha","pr":1,"head":"0123456789abcdef0123456789abcdef01234501","round":{"ui_ux":1},"roles":{"ui_ux":"PASS","alignment":"PASS"},"time":"2026-12-01T10:00:00Z"}
+{"repo":"acme/alpha","pr":2,"head":"0123456789abcdef0123456789abcdef01234502","round":{"ui_ux":1,"alignment":1},"roles":{"ui_ux":"CHANGES","alignment":"PASS"},"time":"2026-12-02T10:00:00Z"}
+{"repo":"acme/alpha","pr":2,"head":"0123456789abcdef0123456789abcdef01234503","round":{"ui_ux":2,"alignment":1},"roles":{"ui_ux":"PASS","alignment":"PASS"},"time":"2026-12-03T10:00:00Z"}
+{"repo":"acme/alpha","pr":3,"head":"0123456789abcdef0123456789abcdef01234504","round":{"ui_ux":1,"alignment":1},"roles":{"ui_ux":"CHANGES","alignment":"CHANGES"},"time":"2026-12-04T10:00:00Z"}
+this line is not json
+{"repo":"acme/beta","pr":7,"head":"0123456789abcdef0123456789abcdef01234505","round":{"security":1},"roles":{"security":"PASS"},"time":"2026-12-05T10:00:00Z"}
+{"repo":"acme/beta","pr":8,"head":"0123456789abcdef0123456789abcdef01234506","round":{"ui\u001b[31mevil":1},"roles":{"ui\u001b[31mevil":"CHANGES"},"time":"2026-12-06T10:00:00Z"}
+{"repo":"acme/gamma","pr":5,"head":"0123456789abcdef0123456789abcdef01234507","round":{"ui_ux":1},"roles":{"ui_ux":"CHANGES"},"time":"2026-12-07T10:00:00Z"}
+{"repo":"acme/gamma","pr":5,"head":"0123456789abcdef0123456789abcdef01234508","round":{"ui_ux":2},"roles":{"ui_ux":"PASS"},"time":"2026-12-08T10:00:00Z"}
+{"repo":"acme/gamma","pr":6,"head":"0123456789abcdef0123456789abcdef01234509","round":{"ui_ux":0},"roles":{"ui_ux":"missing"},"time":"2026-12-09T10:00:00Z"}
+{"repo":"acme/gamma","pr":7,"head":"0123456789abcdef0123456789abcdef01234510","round":{"ui_ux":1},"roles":{"ui_ux":"PASS"},"time":"2026-12-10T10:00:00Z","first_pass":true}

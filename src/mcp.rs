@@ -281,7 +281,7 @@ fn tools_call(
     if let Some(message) = unknown_args(args, &schema["inputSchema"]["properties"]) {
         return Ok(tool_result(&json!(message), true));
     }
-    let (sessions, ids, rates, unreadable, pins) = load();
+    let (sessions, ids, rates, unreadable, pins, floor) = load();
     if !unreadable.is_empty() {
         return Ok(tool_result(&json!(unreadable.join("; ")), true));
     }
@@ -297,7 +297,10 @@ fn tools_call(
             v
         }),
         "get_session" => get_session(args, &sessions, &ids, tier, at),
-        "health" => Ok(health(&sessions)),
+        "health" => {
+            let fp = crate::firstpass::load(&crate::firstpass::verdict_file());
+            Ok(health(&sessions, fp.as_ref(), floor))
+        }
         _ => recent_errors(args, &sessions, at, &ids, tier),
     };
     Ok(match outcome {
@@ -362,7 +365,7 @@ fn newest_first<'a>(mut sessions: Vec<&'a Session>, pins: &BTreeSet<String>) -> 
 /// newest rate-limit snapshot per source, and one message per named source that could not be read.
 /// The fifth item is the pinned session ids (pins.toml). Only list_sessions reads them.
 pub type Loaded =
-    (Vec<Session>, Vec<String>, BTreeMap<String, crate::ratelimit::RateLimits>, Vec<String>, BTreeSet<String>);
+    (Vec<Session>, Vec<String>, BTreeMap<String, crate::ratelimit::RateLimits>, Vec<String>, BTreeSet<String>, f64);
 
 /// `total` = matches, `returned` = rows in the reply, `sessions` = the newest rows. Each row is in `tier`'s shape.
 fn bounded_reply(
@@ -440,7 +443,7 @@ fn get_session(args: &Value, sessions: &[Session], ids: &[String], tier: Tier, n
     Ok(bounded_reply(matches, MAX_GET, true, ids, &BTreeSet::new(), tier, now))
 }
 
-fn health(sessions: &[Session]) -> Value {
+fn health(sessions: &[Session], first_pass: Option<&crate::firstpass::Verdicts>, floor: f64) -> Value {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for s in sessions {
         *counts.entry(s.health.unwrap_or("none")).or_default() += 1;
@@ -448,12 +451,17 @@ fn health(sessions: &[Session]) -> Value {
     let ids = |state: &str| -> Vec<&str> {
         sessions.iter().filter(|s| s.health == Some(state)).map(|s| s.id.as_str()).collect()
     };
-    json!({
+    let mut out = json!({
         "schema_version": SCHEMA_VERSION,
         "counts": counts,
         "looping": ids("looping"),
         "stalled": ids("stalled"),
-    })
+    });
+    // The first_pass rows, present only with a verdict file. `floor` is the viewer's floor (the metrics file's threshold).
+    if let Some(v) = first_pass {
+        out["first_pass"] = json!({"floor": floor, "rows": crate::firstpass::rows_json(v, floor)});
+    }
+    out
 }
 
 fn recent_errors(args: &Value, sessions: &[Session], now: i64, ids: &[String], tier: Tier) -> Result<Value, String> {
@@ -488,7 +496,7 @@ mod tests {
         serve(
             &mut input,
             &mut out,
-            || (sessions.clone(), Vec::new(), BTreeMap::new(), Vec::new(), BTreeSet::new()),
+            || (sessions.clone(), Vec::new(), BTreeMap::new(), Vec::new(), BTreeSet::new(), 0.9),
             || 1_000_000,
             Tier::Detail,
         )
@@ -543,7 +551,7 @@ mod tests {
         serve_scoped(
             &mut input,
             &mut out,
-            || (vec![sess("s1", 1000, 0)], Vec::new(), BTreeMap::new(), Vec::new(), BTreeSet::new()),
+            || (vec![sess("s1", 1000, 0)], Vec::new(), BTreeMap::new(), Vec::new(), BTreeSet::new(), 0.9),
             || 1_000_000,
             Tier::Detail,
             scope,

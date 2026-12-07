@@ -8,6 +8,7 @@ pub mod claude;
 pub mod codex;
 pub mod data;
 pub mod disk;
+pub mod firstpass;
 pub mod gitinfo;
 pub mod hermes;
 pub mod hooks;
