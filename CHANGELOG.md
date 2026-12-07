@@ -3,6 +3,7 @@
 One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.1)
+- Added: `--plain` and the TUI show the age of the newest record and `stale` past `stale_after_hours` (default 24, set in the metrics file). Cards done without ack are listed as `unconfirmed: N (oldest DATE)` and left out of the first-pass rates. `--json` gets a `data` object. Issue #409.
 - Fixed: a Hermes session's `tool_calls` counts its tool rows (`role = 'tool'`, NULL names too), not the stale `tool_call_count`. Issue #406.
 - Fixed: a Hermes session fills `top_tools` and the Tools column from its tool rows, counted per name. Issue #404.
 - Fixed: a Hermes session shows its `title` column (else `display_name`) as the title, not only `display_name`, so titles are no longer lost. Issue #402.

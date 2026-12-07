@@ -863,7 +863,7 @@ pub fn profile_label(metrics: &Metrics, name: &str, max: usize) -> String {
 
 fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let [head, body, age] =
-        Layout::vertical([Constraint::Length(2), Constraint::Min(0), Constraint::Length(1)]).areas(area);
+        Layout::vertical([Constraint::Length(2), Constraint::Min(0), Constraint::Length(3)]).areas(area);
     // The one place the cause shows: the first red metric, else the first amber one.
     let ranked = app.metrics.ranked_metrics();
     let cause =
@@ -908,15 +908,27 @@ fn health(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     } else {
         metric_table(f, body, &app.metrics, t);
     }
-    let line = match app.metrics.age_hours(app.now) {
-        Some(h) if h > 24 => Line::styled(
-            format!("Data age: {h} h, older than 24 h. Fix: write the metrics file (or try loopview --demo)"),
+    let m = &app.metrics;
+    let line = match m.newest_age_hours(app.now) {
+        Some(h) if m.is_stale(app.now) => Line::styled(
+            format!(
+                "Data age: {h} h, stale (newest record older than {} h). Fix: write the metrics file (or try loopview --demo)",
+                m.stale_after_hours
+            ),
             t.state(State::Amber),
         ),
         Some(h) => Line::styled(format!("Data age: {h} h"), t.dim()),
         None => Line::styled("Data age: no data".to_string(), t.dim()),
     };
-    f.render_widget(Paragraph::new(line), age);
+    let unconfirmed = m.unconfirmed().len();
+    let mut rows = vec![line];
+    if unconfirmed > 0 {
+        rows.push(Line::styled(format!("unconfirmed: {unconfirmed}"), t.dim()));
+        if let Some(oldest) = m.oldest_unconfirmed() {
+            rows.push(Line::styled(format!("oldest: {oldest}"), t.dim()));
+        }
+    }
+    f.render_widget(Paragraph::new(rows), age);
 }
 
 const NO_WINDOW: &str = "No window in the file.";
@@ -1673,8 +1685,10 @@ fn outcome_rows(cards: &[data::Card]) -> Vec<Vec<String>> {
 }
 
 fn first_pass_rate(cs: &[&data::Card]) -> Option<f64> {
-    let done = cs.iter().filter(|c| c.done).count();
-    let first = cs.iter().filter(|c| c.done && c.tries == 1).count();
+    // Fresh rate: unconfirmed cards (done without ack) are left out.
+    let fresh: Vec<&&data::Card> = cs.iter().filter(|c| !data::is_unconfirmed(c)).collect();
+    let done = fresh.iter().filter(|c| c.done).count();
+    let first = fresh.iter().filter(|c| c.done && c.tries == 1).count();
     (done > 0).then(|| first as f64 / done as f64)
 }
 
@@ -5703,5 +5717,24 @@ mod render_tests {
         let rows: Vec<String> = (0..34).map(|y| (0..120).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect();
         let sonnet = rows.iter().find(|r| r.contains("model: claude-sonnet-5-5")).expect("sonnet row");
         assert!(sonnet.contains(">999%") && !sonnet.contains(".0%"), "{sonnet:?}");
+    }
+}
+
+#[cfg(test)]
+mod fresh_rate_tests {
+    use super::*;
+
+    #[test]
+    fn fresh_rate_leaves_out_unconfirmed_cards() {
+        // Three confirmed cards (first pass in 2 of 3) and two done without ack (first pass, not acked).
+        let card = |id: &str, acked: bool, tries: u64| {
+            format!(r#"{{"card":"{id}","done":true,"acked":{acked},"tries":{tries},"first_pass":"yes"}}"#)
+        };
+        let cards =
+            [card("c1", true, 1), card("c2", true, 1), card("c3", true, 2), card("u1", false, 1), card("u2", false, 1)];
+        let file = format!(r#"{{"health":{{"overall":"green"}},"cards":[{}]}}"#, cards.join(","));
+        let m = data::parse(&file).expect("synthetic file");
+        let cs: Vec<&data::Card> = m.cards.iter().collect();
+        assert_eq!(first_pass_rate(&cs), Some(2.0 / 3.0), "the unconfirmed two must not count");
     }
 }

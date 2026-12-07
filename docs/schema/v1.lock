@@ -29,6 +29,13 @@ json cards[].title
 json cards[].wire_stage
 json counts
 json counts.{}
+json data
+json data.newest_record_age_hours
+json data.stale
+json data.stale_after_hours
+json data.unconfirmed
+json data.unconfirmed.count
+json data.unconfirmed.oldest
 json data_age_s
 json generated_at
 json lanes

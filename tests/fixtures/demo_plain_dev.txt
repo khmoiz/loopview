@@ -5,6 +5,7 @@ schema_fault_rate: 0.08 (amber; threshold green 0.05 or less; amber 0.15 or less
 pass_at_1: 0.692 (green; threshold green 0.6 or more; amber 0.4 or more)
 unhooked_actions: 0 (green; threshold green 0; amber 5 or less)
 Data age: <masked>
+unconfirmed: 2 (oldest no date)
 Agent sessions: 10 (Claude Code 7, Codex 3)
 7f3a9c21-4b8e-4d2a-9e61-0c5d8b2f1a47 claude-sonnet-4-5 turns 42 tools 118 errors 3 peak 148200 health alive
 b6f3e2a1-8c47-4d09-a5e2-2f9d6c1b7e30 claude-sonnet-4-5 turns 11 tools 24 errors 1 peak 64800 health waiting

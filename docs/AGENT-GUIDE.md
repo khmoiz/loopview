@@ -55,6 +55,17 @@ $ loopview --demo --json | python3 -c 'import json,sys; d=json.load(sys.stdin); 
 
 The shape matches the demo files in [`demo/`](../demo). The schemas are [`docs/schema/flow.schema.json`](schema/flow.schema.json) and [`docs/schema/metrics.schema.json`](schema/metrics.schema.json). Read them from the repository. Do not copy them into your code.
 
+### Data age and unconfirmed records
+
+`data_age_s` is the age of the metrics file. The `data` object gives the age of the newest record and the unconfirmed count:
+
+- `data.newest_record_age_hours`: whole hours since the newest card `closed_at` (ISO 8601 in the metrics file). With no `closed_at`, the file's `generated` time. `null` when neither is known.
+- `data.stale`: `true` when that age is past `data.stale_after_hours`. The default is 24. The metrics file sets another value with its optional top-level `stale_after_hours` (whole number, 1 or more). A stale source has old numbers: do not act on them as current.
+- `data.unconfirmed.count`: cards done without an ack (their `done_without_ack`, else done and not acked). The first-pass rates leave them out.
+- `data.unconfirmed.oldest`: the date (`YYYY-MM-DD`) of the oldest unconfirmed card, or `null` when the file gives no `closed_at`.
+
+The `--plain` and TUI output show the same values. Unlike the `data` keys, `closed_by_override` is not per card, so it is not counted here.
+
 ### Worktree build folders
 
 `loopview --dry-clean [DIR] --json` lists the `target/` folder of each git worktree in repo `DIR`. The default `DIR` is this folder. It is a dry run. It reads git, `ps` and `lsof`. It changes no file.

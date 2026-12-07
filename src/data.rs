@@ -161,6 +161,8 @@ pub struct Card {
     pub first_pass: Option<String>,
     /// From the gate (audit.gate) when the metrics file lists it per card; None when absent.
     pub done_without_ack: Option<bool>,
+    /// The card's close time (ISO 8601), when the metrics file gives one. None when absent.
+    pub closed_at: Option<String>,
     pub escalations: u64,
     pub executor: Option<String>,
     pub reviewers: Vec<String>,
@@ -295,6 +297,8 @@ pub struct ModelRow {
 pub struct Metrics {
     pub generated: String,
     pub generated_epoch: Option<i64>,
+    /// Hours after which the newest record makes the source `stale`. From `stale_after_hours`; 24 by default.
+    pub stale_after_hours: i64,
     /// "live" or "all" (metrics.py); None for files written before the scope existed.
     pub scope: Option<String>,
     pub overall: State,
@@ -862,6 +866,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
             verdicts: strings(c, "verdicts"),
             first_pass: text(c, "first_pass"),
             done_without_ack: c.get("done_without_ack").and_then(Value::as_bool),
+            closed_at: text(c, "closed_at"),
             escalations: uint(c, "escalations").unwrap_or(0),
             executor: text(c, "executor"),
             reviewers: strings(c, "reviewers"),
@@ -894,6 +899,7 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
     Ok(Metrics {
         generated: text(&root, "generated").or_else(|| text(health, "generated")).unwrap_or_default(),
         generated_epoch: text(&root, "generated").and_then(|g| parse_iso(&g)),
+        stale_after_hours: uint(&root, "stale_after_hours").filter(|h| *h > 0).map_or(STALE_AFTER_HOURS, |h| h as i64),
         scope: text(&root, "scope"),
         overall: overall_state,
         metrics,
@@ -951,6 +957,14 @@ fn durations_of(d: &Value) -> Durations {
         cards: d.get("cards").map(stats),
         profiles: object(d.get("profiles")).map(|(k, v)| (k.clone(), stats(v))).collect(),
     }
+}
+
+/// Default `stale_after_hours`: a source whose newest record is older than this is `stale`.
+pub const STALE_AFTER_HOURS: i64 = 24;
+
+/// A card done without an ack. The per-card flag wins when the file has it.
+pub fn is_unconfirmed(c: &Card) -> bool {
+    c.done_without_ack.unwrap_or(c.done && !c.acked)
 }
 
 /// Metrics with no data: the base for `--claude-code` without a metrics file.
@@ -1013,6 +1027,31 @@ impl Metrics {
     /// Whole hours since the file was generated. None when the time is not in the file.
     pub fn age_hours(&self, now: i64) -> Option<i64> {
         self.generated_epoch.map(|g| (now - g).max(0) / 3600)
+    }
+
+    /// Cards done without an ack (per card when the file has it, else done and not acked). Kept out of fresh rates.
+    pub fn unconfirmed(&self) -> Vec<&Card> {
+        self.cards.iter().filter(|c| is_unconfirmed(c)).collect()
+    }
+
+    /// Date (first 10 chars of closed_at) of the oldest unconfirmed card. None when no such card has a date.
+    pub fn oldest_unconfirmed(&self) -> Option<String> {
+        self.unconfirmed().iter().filter_map(|c| c.closed_at.as_deref()).min().map(|s| s.chars().take(10).collect())
+    }
+
+    /// Epoch of the newest record: the newest card closed_at, else the file's generated time.
+    pub fn newest_record_epoch(&self) -> Option<i64> {
+        self.cards.iter().filter_map(|c| c.closed_at.as_deref().and_then(parse_iso)).max().or(self.generated_epoch)
+    }
+
+    /// Whole hours since the newest record. None when no time is known.
+    pub fn newest_age_hours(&self, now: i64) -> Option<i64> {
+        self.newest_record_epoch().map(|e| (now - e).max(0) / 3600)
+    }
+
+    /// True when the newest record is older than `stale_after_hours`.
+    pub fn is_stale(&self, now: i64) -> bool {
+        self.newest_record_epoch().is_some_and(|e| now - e > self.stale_after_hours * 3600)
     }
 
     pub fn sys_f64(&self, key: &str) -> Option<f64> {

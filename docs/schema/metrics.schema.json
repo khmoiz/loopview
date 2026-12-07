@@ -7,6 +7,7 @@
   "properties": {
     "generated": { "type": "string", "format": "date-time" },
     "scope": { "type": "string" },
+    "stale_after_hours": { "type": "integer", "minimum": 1 },
     "health": {
       "type": "object",
       "required": ["overall", "metrics"],
@@ -43,6 +44,7 @@
           "reviewers": { "type": "array", "items": { "type": "string" } },
           "first_pass": { "type": "string" },
           "done_without_ack": { "type": "boolean" },
+          "closed_at": { "type": "string", "format": "date-time" },
           "escalations": { "type": "integer", "minimum": 0 },
           "executor": { "type": "string" },
           "tokens_in": { "type": "integer", "minimum": 0 },
