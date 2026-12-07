@@ -20,7 +20,8 @@ fn build_db(tag: &str) -> PathBuf {
          ('e-1', 'cli', {a}.0, {b}.0, 'claude-test-1', 'acme', 2, 0, {b}.0), \
          ('e-2', 'cli', {c}.0, {d}.0, 'claude-test-1', 'acme', 2, 0, {d}.0), \
          ('e-3', 'cli', {e}.0, {f}.0, 'gpt-test-1', 'globex', 2, 0, {f}.0), \
-         ('r-1', 'cli', {g}.0, NULL, 'gpt-test-1', 'globex', 4, 1, {h}.0);",
+         ('r-1', 'cli', {g}.0, NULL, 'gpt-test-1', 'globex', 4, 1, {h}.0), \
+         ('n-1', 'cli', {g}.0, NULL, 'gpt-test-1', 'globex', 1, 0, NULL);",
         a = t - 5000,
         b = t - 4000,
         c = t - 3000,
@@ -62,4 +63,5 @@ fn ended_sessions_give_one_count_line_and_running_keeps_its_line() {
     assert_eq!(lines.iter().filter(|l| l.starts_with("session ")).count(), 1, "{out}");
     assert!(lines.iter().any(|l| l.starts_with("session r-1") && l.ends_with(": alive")), "{out}");
     assert!(!out.contains(": gone"), "no per-session gone line:\n{out}");
+    assert!(lines.contains(&"sessions no data: 1"), "a no-data session is counted, never dropped:\n{out}");
 }
