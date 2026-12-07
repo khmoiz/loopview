@@ -98,8 +98,21 @@ impl Limit {
     }
 }
 
-/// The built-in pass@1 limit: green from this value (the threshold text of pass_at_1 below).
-pub const PASS_AT_1_LIMIT: f64 = 0.6;
+/// The built-in pass@1 green line: the owner first-pass floor (R20), the same value as the first-pass block.
+pub const PASS_AT_1_LIMIT: f64 = crate::firstpass::FLOOR;
+/// The built-in pass@1 amber line (the threshold text of pass_at_1 below).
+pub const PASS_AT_1_AMBER: f64 = 0.6;
+
+/// The built-in pass@1 state: green from the floor, amber from the amber line, else red.
+pub fn pass_at_1_state(v: f64) -> State {
+    if v >= PASS_AT_1_LIMIT {
+        State::Green
+    } else if v >= PASS_AT_1_AMBER {
+        State::Amber
+    } else {
+        State::Red
+    }
+}
 
 /// The built-in limit of a metric when `thresholds` has no entry for it.
 pub fn built_in_limit(name: &str) -> Option<f64> {
@@ -697,7 +710,7 @@ pub fn valid_board(board: &str) -> bool {
 /// Threshold text for the Health page.
 pub fn threshold(name: &str) -> &'static str {
     match name {
-        "pass_at_1" => "green 0.6 or more; amber 0.4 or more",
+        "pass_at_1" => "green 0.9 or more; amber 0.6 or more",
         "escalation_rate" => "green 0.1 or less; amber 0.25 or less",
         "schema_fault_rate" => "green 0.05 or less; amber 0.15 or less",
         "unhooked_actions" => "green 0; amber 5 or less",
@@ -850,6 +863,8 @@ pub fn parse(input: &str) -> Result<Metrics, String> {
             let mut state = State::parse(m.get("state").and_then(Value::as_str).unwrap_or(""));
             if let (Some(l), Some(v)) = (thresholds.get(name), value) {
                 state = l.state(v);
+            } else if let ("pass_at_1", Some(v)) = (name.as_str(), value) {
+                state = pass_at_1_state(v);
             }
             Metric { name: name.clone(), value, state }
         })
