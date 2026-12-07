@@ -50,7 +50,8 @@ fn metrics_rank_worst_first_then_by_name() {
     let m = data::parse(GOOD).unwrap();
     let names: Vec<&str> = m.ranked_metrics().iter().map(|x| x.name.as_str()).collect();
     assert_eq!(names[0], "done_without_ack");
-    assert_eq!(names[1], "escalation_rate");
+    assert_eq!(names[1], "pass_at_1");
+    assert_eq!(names[2], "escalation_rate");
     assert_eq!(names.last().copied(), Some("unhooked_actions"));
 }
 

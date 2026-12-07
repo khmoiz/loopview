@@ -39,7 +39,7 @@ A card that waits four days for a yes or no is the costliest item on the board. 
 The Health page shows the share of cards that passed review on the first try, against a limit:
 
 ```
-pass_at_1          0.72   green 0.6 or more; amber 0.4 or more   ● green
+pass_at_1          0.72   green 0.9 or more; amber 0.6 or more   ● amber
 escalation_rate    0.2    green 0.1 or less; amber 0.25 or less  ▲ amber
 done_without_ack   2      green 0                                ✕ red
 ```

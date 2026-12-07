@@ -1294,7 +1294,7 @@ fn health_series(f: &mut Frame, area: Rect, m: &Metrics, t: &Theme) {
     let pass_style = |v: f64| {
         t.state(if v >= limit {
             State::Green
-        } else if v >= 0.4 {
+        } else if v >= data::PASS_AT_1_AMBER {
             State::Amber
         } else {
             State::Red
@@ -4686,7 +4686,7 @@ mod render_tests {
         let app = demo_with_limits(false);
         let (rows, _) = rows_of(app, Page::Health, 120, 40, false);
         let text = rows.join("\n");
-        assert!(text.contains("now 0.692 green"), "chart now not 0.692: {text}");
+        assert!(text.contains("now 0.692 amber"), "chart now not 0.692: {text}");
         assert!(rows.iter().any(|r| r.contains("pass_at_1") && r.contains("0.692")), "table not 0.692: {text}");
         assert!(!text.contains("0.72"), "a stale 0.72 is still on screen: {text}");
     }

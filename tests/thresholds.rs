@@ -59,8 +59,16 @@ fn row_of<'a>(rows: &'a [String], name: &str) -> (usize, &'a str) {
 #[test]
 fn no_thresholds_section_keeps_the_file_states_and_built_in_text() {
     let m = metrics(GOOD);
-    assert_eq!(state_of(&m, "pass_at_1"), State::Amber);
-    assert_eq!(m.threshold_text("pass_at_1"), "green 0.6 or more; amber 0.4 or more");
+    assert_eq!(state_of(&m, "pass_at_1"), State::Red, "0.5 is under the built-in amber line 0.6");
+    assert_eq!(m.threshold_text("pass_at_1"), "green 0.9 or more; amber 0.6 or more");
+}
+
+#[test]
+fn built_in_pass_at_1_green_starts_at_the_owner_floor() {
+    let below = metrics(&with(|v| v["health"]["metrics"]["pass_at_1"]["value"] = serde_json::json!(0.89)));
+    let at = metrics(&with(|v| v["health"]["metrics"]["pass_at_1"]["value"] = serde_json::json!(0.9)));
+    assert_eq!(state_of(&below, "pass_at_1"), State::Amber, "0.89 is under the 0.9 floor");
+    assert_eq!(state_of(&at, "pass_at_1"), State::Green, "0.9 is at the floor");
 }
 
 #[test]
@@ -104,9 +112,9 @@ fn nan_or_string_limits_are_ignored_and_keep_the_file_states() {
             "escalation_rate": {"good": 0.1, "bad": "high", "higher_is_better": false},
         });
     }));
-    assert_eq!(state_of(&m, "pass_at_1"), State::Amber);
+    assert_eq!(state_of(&m, "pass_at_1"), State::Red);
     assert_eq!(state_of(&m, "escalation_rate"), State::Amber);
-    assert_eq!(m.threshold_text("pass_at_1"), "green 0.6 or more; amber 0.4 or more");
+    assert_eq!(m.threshold_text("pass_at_1"), "green 0.9 or more; amber 0.6 or more");
 }
 
 #[test]
@@ -114,7 +122,7 @@ fn good_equal_to_bad_is_ignored() {
     let m = metrics(&with(|v| {
         v["thresholds"] = serde_json::json!({"pass_at_1": {"good": 0.5, "bad": 0.5, "higher_is_better": true}});
     }));
-    assert_eq!(state_of(&m, "pass_at_1"), State::Amber);
+    assert_eq!(state_of(&m, "pass_at_1"), State::Red);
 }
 
 #[test]
@@ -209,14 +217,14 @@ fn health_at_130x40_colours_the_bar_by_the_custom_state() {
 fn health_at_80x24_without_thresholds_keeps_the_built_in_text() {
     let (rows, _) = health_grid(GOOD, 80, 24);
     let (_, row) = row_of(&rows, "pass_at_1");
-    assert!(row.contains("green 0.6 or more"), "{row}");
+    assert!(row.contains("green 0.9 or more"), "{row}");
 }
 
 #[test]
 fn health_at_130x40_without_thresholds_keeps_the_built_in_text() {
     let (rows, _) = health_grid(GOOD, 130, 40);
     let (_, row) = row_of(&rows, "pass_at_1");
-    assert!(row.contains("green 0.6 or more"), "{row}");
+    assert!(row.contains("green 0.9 or more"), "{row}");
 }
 
 #[test]
@@ -253,15 +261,15 @@ fn a_custom_pass_at_1_good_moves_the_tick_the_label_and_the_trend_colour() {
     let ids: Vec<String> = (0..20).map(|i| if i % 2 == 0 { yes.clone() } else { no.clone() }).collect();
     let window = |v: &mut serde_json::Value| v["system"]["window"]["cards"]["ids"] = serde_json::json!(ids.clone());
     let (base, base_colors) = health_grid(&with(window), 130, 40);
-    // Custom good 0.4 for pass@1: the same value turns from amber (built-in 0.6) to green.
+    // Custom good 0.4 for pass@1: the same value turns from red (built-in 0.9 floor, amber 0.6) to green.
     let text = with(|v| {
         window(v);
         v["thresholds"] = serde_json::json!({"pass_at_1": {"good": 0.4, "bad": 0.2, "higher_is_better": true}});
     });
     let (rows, colors) = health_grid(&text, 130, 40);
-    assert!(base.iter().any(|r| r.contains("╌ limit 0.6")), "{}", base.join("\n"));
+    assert!(base.iter().any(|r| r.contains("╌ limit 0.9")), "{}", base.join("\n"));
     assert!(rows.iter().any(|r| r.contains("╌ limit 0.4")), "{}", rows.join("\n"));
-    assert!(!rows.iter().any(|r| r.contains("╌ limit 0.6")), "{}", rows.join("\n"));
+    assert!(!rows.iter().any(|r| r.contains("╌ limit 0.9")), "{}", rows.join("\n"));
     let ticks = |rs: &[String]| -> Vec<(usize, usize)> {
         rs.iter()
             .enumerate()
@@ -272,7 +280,7 @@ fn a_custom_pass_at_1_good_moves_the_tick_the_label_and_the_trend_colour() {
     let w = 130;
     assert_eq!(
         first_bar_colour(&base, &base_colors, w, "pass@1 by card"),
-        Theme::new(true, true).state(State::Amber).fg.unwrap()
+        Theme::new(true, true).state(State::Red).fg.unwrap()
     );
     assert_eq!(
         first_bar_colour(&rows, &colors, w, "pass@1 by card"),

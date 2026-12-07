@@ -1406,7 +1406,7 @@ fn window3_app() -> App {
 fn health_series_draws_bars_with_axis_labels_limit_and_window_count_at_130x40() {
     let app = window3_app();
     let (text, _) = screen(&app, &Theme::new(true, true), 130, 40);
-    for part in ["oldest -> now", "pass@1 by card", "tokens per card", "limit 1 = one try", "3 cards", "╌ limit 0.6"]
+    for part in ["oldest -> now", "pass@1 by card", "tokens per card", "limit 1 = one try", "3 cards", "╌ limit 0.9"]
     {
         assert!(text.contains(part), "{part:?} missing:\n{text}");
     }
@@ -1511,7 +1511,7 @@ fn rework_arc_shows_under_the_step_of_an_open_card_with_two_runs_at_130x40() {
 #[test]
 fn chart_axis_keeps_its_ticks_and_names_the_limit_only_in_the_footer_at_130x40() {
     let rows = page(&window3_app(), 130, 40);
-    assert!(rows.iter().any(|r| r.contains("╌ limit 0.6")), "{}", rows.join("\n"));
+    assert!(rows.iter().any(|r| r.contains("╌ limit 0.9")), "{}", rows.join("\n"));
     assert!(rows.iter().any(|r| r.contains("╌ limit 1 = one try")), "{}", rows.join("\n"));
     assert!(
         !rows.iter().any(|r| r.chars().take(5).any(|c| c == '╌')),
@@ -1613,15 +1613,16 @@ fn health_bar_end_and_limit_tick_share_one_scale_at_100x30() {
     let end_and_tick = |value: f64| {
         let rows =
             page(&health_with(|v| v["health"]["metrics"]["pass_at_1"]["value"] = serde_json::json!(value)), 100, 30);
-        let row: Vec<char> = rows[row_with(&rows, &["pass_at_1", "green 0.6"])].chars().collect();
+        let row: Vec<char> = rows[row_with(&rows, &["pass_at_1", "green 0.9"])].chars().collect();
         let tick = row.iter().position(|c| *c == '┃').expect("no limit tick");
         let last_fill = row.iter().rposition(|c| "█▏▎▍▌▋▊▉".contains(*c));
         (tick, last_fill)
     };
-    let (tick, end) = end_and_tick(0.737);
-    assert!(end.is_some_and(|e| e > tick), "0.737 should run past the 0.6 tick: tick {tick}, end {end:?}");
-    let (tick, end) = end_and_tick(0.3);
-    assert!(end.is_none_or(|e| e < tick), "0.3 should end before the 0.6 tick: tick {tick}, end {end:?}");
+    let (tick, end) = end_and_tick(0.95);
+    // The tick cell draws over the fill, so a value past the tick ends in that cell.
+    assert!(end.is_some_and(|e| e + 1 >= tick), "0.95 should reach the 0.9 tick: tick {tick}, end {end:?}");
+    let (tick, end) = end_and_tick(0.5);
+    assert!(end.is_none_or(|e| e < tick), "0.5 should end before the 0.9 tick: tick {tick}, end {end:?}");
 }
 
 /// Round 3 item 3: the overflow mark shows only past the row's scale. 0.12 is inside the schema scale (its amber limit
