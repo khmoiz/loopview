@@ -1,8 +1,8 @@
 Overall health: red.
 done_without_ack: 2 (red; threshold green 0)
 escalation_rate: 0.2 (amber; threshold green 0.1 or less; amber 0.25 or less)
+pass_at_1: 0.692 (amber; threshold green 0.9 or more; amber 0.6 or more)
 schema_fault_rate: 0.08 (amber; threshold green 0.05 or less; amber 0.15 or less)
-pass_at_1: 0.692 (green; threshold green 0.6 or more; amber 0.4 or more)
 unhooked_actions: 0 (green; threshold green 0; amber 5 or less)
 Data age: <masked>
 unconfirmed: 2 (oldest no date)
