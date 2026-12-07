@@ -304,7 +304,7 @@ pub fn sessions(list: &[Session]) -> String {
             visible(&s.id),
             s.turns,
             s.tool_calls,
-            s.tool_errors,
+            s.tool_errors.map_or("-".to_string(), |e| e.to_string()),
             s.peak_prompt_tokens.map_or("-".to_string(), |p| p.to_string()),
             s.health.unwrap_or("-")
         );

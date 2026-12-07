@@ -117,3 +117,11 @@ CREATE TABLE session_model_usage (
 );
 CREATE INDEX idx_session_model_usage_session ON session_model_usage(session_id);
 CREATE INDEX idx_session_model_usage_model ON session_model_usage(model);
+
+CREATE TABLE messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    role TEXT NOT NULL,
+    content TEXT,
+    timestamp REAL NOT NULL
+);

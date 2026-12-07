@@ -108,7 +108,7 @@ mod tests {
         let s = Session {
             id: "a".into(),
             last_record: Some(90),
-            tool_errors: 2,
+            tool_errors: Some(2),
             last_snapshot: Some(snap),
             ..Default::default()
         };

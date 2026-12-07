@@ -464,8 +464,10 @@ fn recent_errors(args: &Value, sessions: &[Session], now: i64, ids: &[String], t
     let limit = limit_arg(args)?;
     let window = (hours * 3600.0) as i64;
     let since = now - window.min(i64::MAX / 2);
-    let matches: Vec<&Session> =
-        sessions.iter().filter(|s| s.tool_errors > 0 && s.last_record.is_some_and(|t| t >= since)).collect();
+    let matches: Vec<&Session> = sessions
+        .iter()
+        .filter(|s| s.tool_errors.is_some_and(|e| e > 0) && s.last_record.is_some_and(|t| t >= since))
+        .collect();
     let mut reply = bounded_reply(matches, limit, false, ids, &BTreeSet::new(), tier, now);
     reply["hours"] = json!(hours);
     reply["window_s"] = json!(window);
@@ -477,7 +479,7 @@ mod tests {
     use super::*;
 
     fn sess(id: &str, last: i64, errors: u64) -> Session {
-        Session { id: id.to_string(), last_record: Some(last), tool_errors: errors, ..Default::default() }
+        Session { id: id.to_string(), last_record: Some(last), tool_errors: Some(errors), ..Default::default() }
     }
 
     fn run(line: &str, sessions: Vec<Session>) -> Value {

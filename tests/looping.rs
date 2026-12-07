@@ -74,7 +74,7 @@ fn same_tool_failing_three_times_loops_and_marks_its_rows() {
 fn three_errors_from_three_tools_do_not_loop() {
     let s = read_claude("diff", &[("Bash", true), ("Edit", true), ("Write", true)]);
     assert!(!s.looping);
-    assert_eq!(s.tool_errors, 3);
+    assert_eq!(s.tool_errors, Some(3));
     assert!(s.requests.iter().all(|r| !r.repeat));
 }
 

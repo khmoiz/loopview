@@ -290,8 +290,13 @@ pub fn read_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64) {
 
 /// As `read_file`, and every `rate_limits` snapshot in the transcript, in file order (empty when it has none).
 fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLimits>) {
-    let mut s =
-        Session { id: stem.to_string(), source: Source::Codex, peak_prompt_tokens: Some(0), ..Default::default() };
+    let mut s = Session {
+        id: stem.to_string(),
+        source: Source::Codex,
+        peak_prompt_tokens: Some(0),
+        tool_errors: Some(0),
+        ..Default::default()
+    };
     let mut has_id = false;
     let mut seen: HashSet<String> = HashSet::new();
     // Tool calls and errors since the last usage record belong to the next request.
@@ -394,7 +399,7 @@ fn parse_file(r: impl std::io::BufRead, stem: &str) -> (Session, u64, Vec<RateLi
                 let is_cmd = item.and_then(|i| i.kind.str()) == Some("CommandExecution");
                 let code = item.and_then(|i| i.exit_code.0);
                 if is_cmd && code.is_some_and(|c| c != 0) {
-                    s.tool_errors += 1;
+                    s.tool_errors = Some(s.tool_errors.unwrap_or(0) + 1);
                     pending.1 = true;
                     // Name the call by its id; the newest call only when no id matches.
                     let id = item.and_then(|i| i.id.str()).filter(|id| open.contains_key(*id));
@@ -545,7 +550,7 @@ mod tests {
         let (s, bad) = read_file(std::io::Cursor::new(text), "demo");
         assert_eq!(bad, 0);
         assert_eq!((s.id.as_str(), s.parent_id.as_deref(), s.cwd.as_deref()), ("c1", Some("p1"), Some("/w")));
-        assert_eq!((s.tool_calls, s.tool_errors, s.turns, s.tokens_in, s.tokens_out), (1, 0, 1, 9, 4));
+        assert_eq!((s.tool_calls, s.tool_errors, s.turns, s.tokens_in, s.tokens_out), (1, Some(0), 1, 9, 4));
     }
 
     /// Invented `token_count` records: the newest by record time wins, even when it is not the last line.

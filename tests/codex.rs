@@ -19,7 +19,7 @@ fn parses_sessions_tools_errors_and_skips_the_malformed_line() {
     assert_eq!(s.model.as_deref(), Some("model-x"));
     assert_eq!(s.cwd.as_deref(), Some("/tmp/proj-a"));
     // resp_1 is repeated and token_count events are ignored: two requests.
-    assert_eq!((s.turns, s.tool_calls, s.tool_errors), (2, 3, 1));
+    assert_eq!((s.turns, s.tool_calls, s.tool_errors), (2, 3, Some(1)));
     assert_eq!(s.tools.get("shell"), Some(&2));
     assert_eq!(&*s.requests[0].tools, [std::sync::Arc::from("shell"), std::sync::Arc::from("apply_patch")]);
     assert!(s.requests[0].error && !s.requests[1].error);
