@@ -136,3 +136,53 @@ INSERT INTO session_model_usage VALUES ('h-titled', 10, 0, 0, 5);";
     assert_eq!(session(&i.sessions, "h-null").title, None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A synthetic Hermes db with the given `sessions` columns (invented values), read through `read_db`.
+#[cfg(unix)]
+fn hermes_title_read(tag: &str, columns: &str, insert: &str) -> Vec<Session> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let dir = std::env::temp_dir().join(format!("loopview-title-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("state.db");
+    let sql = format!(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT, started_at REAL, ended_at REAL, \
+model TEXT, billing_provider TEXT, tool_call_count INTEGER, {columns});\
+CREATE TABLE session_model_usage (session_id TEXT, input_tokens INTEGER, cache_read_tokens INTEGER, \
+cache_write_tokens INTEGER, output_tokens INTEGER);\
+{insert}"
+    );
+    let mut child = Command::new("sqlite3").arg(&db).stdin(Stdio::piped()).spawn().expect("sqlite3 on PATH");
+    child.stdin.take().unwrap().write_all(sql.as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+    let i = loopview::hermes::read_db(&db).expect("db reads");
+    let _ = std::fs::remove_dir_all(&dir);
+    i.sessions
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_title_column_is_read_when_display_name_is_empty() {
+    let all = hermes_title_read(
+        "titlecol",
+        "title TEXT, display_name TEXT",
+        "INSERT INTO sessions VALUES ('t-1', NULL, 1000, 1100, 'model-h', 'acme', 2, 'Invented title', '');\
+         INSERT INTO sessions VALUES ('t-2', NULL, 1000, 1100, 'model-h', 'acme', 2, '', 'Invented name');\
+         INSERT INTO sessions VALUES ('t-3', NULL, 1000, 1100, 'model-h', 'acme', 2, NULL, NULL);",
+    );
+    assert_eq!(session(&all, "t-1").title.as_deref(), Some("Invented title"));
+    assert_eq!(session(&all, "t-2").title.as_deref(), Some("Invented name"));
+    assert_eq!(session(&all, "t-3").title, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_display_name_only_schema_still_gives_its_title() {
+    let all = hermes_title_read(
+        "dispname",
+        "display_name TEXT",
+        "INSERT INTO sessions VALUES ('d-1', NULL, 1000, 1100, 'model-h', 'acme', 2, 'Invented name');",
+    );
+    assert_eq!(session(&all, "d-1").title.as_deref(), Some("Invented name"));
+}

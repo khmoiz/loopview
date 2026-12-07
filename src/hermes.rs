@@ -1,5 +1,5 @@
 //! Reads Hermes sessions from its state DB (`~/.hermes/state.db`) through the sqlite3 command. Read only: the db
-//! opens with `mode=ro`. The query selects ids, numbers, timestamps, the provider, the model, the title (`display_name`)
+//! opens with `mode=ro`. The query selects ids, numbers, timestamps, the provider, the model, the title (`title`, else `display_name`)
 //! and the path metadata (`cwd`, `git_branch`, `git_repo_root`). No other text column. Health comes from the db, not
 //! from processes (`set_health`).
 use std::collections::HashSet;
@@ -16,8 +16,8 @@ pub fn default_db() -> PathBuf {
 }
 
 /// Columns an older Hermes db may lack. A missing one reads as NULL, so the session still loads.
-const OPTIONAL: [&str; 7] =
-    ["display_name", "message_count", "cwd", "git_branch", "git_repo_root", "last_activity_at", "end_reason"];
+const OPTIONAL: [&str; 8] =
+    ["title", "display_name", "message_count", "cwd", "git_branch", "git_repo_root", "last_activity_at", "end_reason"];
 
 /// Failed tool results per session, from one aggregate pass over `messages` joined to `sessions` (no per-session
 /// subquery). A result is failed when it is a JSON object with a non-null `error`, `success` false, or `status`
@@ -31,6 +31,17 @@ fn errors_col(present: &HashSet<String>) -> (String, String) {
                 AND json_type(m.content, '$.error') <> 'null') OR json_type(m.content, '$.success') = 'false' \
                 OR json_extract(m.content, '$.status') = 'blocked') END GROUP BY session_id) e ON e.session_id = s.id";
     ("COALESCE(MAX(e.errors), 0) AS errors".to_string(), join.to_string())
+}
+
+/// The title: Hermes `title`, else `display_name`, the first one that is not empty. With only one of the two columns,
+/// that one. With neither, NULL. Same query, no extra read.
+fn title_col(present: &HashSet<String>) -> String {
+    match (present.contains("title"), present.contains("display_name")) {
+        (true, true) => "COALESCE(NULLIF(s.title, ''), NULLIF(s.display_name, '')) AS title".to_string(),
+        (true, false) => "NULLIF(s.title, '') AS title".to_string(),
+        (false, true) => "s.display_name AS title".to_string(),
+        (false, false) => "NULL AS title".to_string(),
+    }
 }
 
 /// The SELECT for the columns the db has. The other columns (id, parent, started, ended, model, billing_provider,
@@ -59,7 +70,7 @@ fn query_for(present: &HashSet<String>) -> String {
         "s.model AS model".to_string(),
         "s.billing_provider AS provider".to_string(),
         "s.tool_call_count AS tools".to_string(),
-        col("display_name", "title"),
+        title_col(present),
         col("message_count", "turns"),
         col("cwd", "cwd"),
         col("git_branch", "branch"),
@@ -306,8 +317,16 @@ mod tests {
     /// The query may select only the listed columns. A new text column must be added here on purpose.
     #[test]
     fn the_query_selects_no_text_column_beyond_the_allowed_metadata() {
-        const ALLOWED: [&str; 7] =
-            ["display_name", "message_count", "cwd", "git_branch", "git_repo_root", "last_activity_at", "end_reason"];
+        const ALLOWED: [&str; 8] = [
+            "title",
+            "display_name",
+            "message_count",
+            "cwd",
+            "git_branch",
+            "git_repo_root",
+            "last_activity_at",
+            "end_reason",
+        ];
         let required =
             ["id", "parent_session_id", "started_at", "ended_at", "model", "billing_provider", "tool_call_count"];
         let all: HashSet<String> = ALLOWED.iter().map(|c| c.to_string()).collect();
