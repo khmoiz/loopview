@@ -213,7 +213,7 @@ pub fn session_json(s: &Session, card: Option<String>, requests: Option<&[Reques
 
 /// `--plain` summary when no metrics file is read. Says no data, never a colour.
 pub fn no_data() -> String {
-    "Overall health: no data.\n".to_string()
+    "Overall health: no data, no metrics file.\n".to_string()
 }
 
 /// The first-pass floor: `thresholds.first_pass.good` of the metrics file, else the owner floor.
@@ -389,18 +389,23 @@ pub fn queue_lines(q: &Queue) -> Vec<String> {
     out
 }
 
+/// The agent sessions header, the same for --plain with and without `--limit`.
+fn sessions_head(list: &[Session]) -> String {
+    let codex = list.iter().filter(|s| s.source == crate::claude::Source::Codex).count();
+    // Same name as the Sessions page title; the source split follows when both are read.
+    match codex {
+        0 => format!("Agent sessions: {}\n", list.len()),
+        n if n == list.len() => format!("Agent sessions: {n}\n"),
+        n => format!("Agent sessions: {} (Claude Code {}, Codex {n})\n", list.len(), list.len() - n),
+    }
+}
+
 /// The agent sessions, one line each, for --plain. Empty without transcripts. Counts and names only.
 pub fn sessions(list: &[Session]) -> String {
     if list.is_empty() {
         return String::new();
     }
-    let codex = list.iter().filter(|s| s.source == crate::claude::Source::Codex).count();
-    // Same name as the Sessions page title; the source split follows when both are read.
-    let mut out = match codex {
-        0 => format!("Agent sessions: {}\n", list.len()),
-        n if n == list.len() => format!("Agent sessions: {n}\n"),
-        n => format!("Agent sessions: {} (Claude Code {}, Codex {n})\n", list.len(), list.len() - n),
-    };
+    let mut out = sessions_head(list);
     let all: Vec<&Session> = list.iter().collect();
     let tree = crate::claude::tree(&all);
     for (s, _) in &tree.rows {
@@ -416,6 +421,35 @@ pub fn sessions(list: &[Session]) -> String {
         out += &format!(
             "{} {model} turns {} tools {} errors {} peak {} health {}{tree_field}\n",
             visible(&s.id),
+            s.turns,
+            s.tool_calls,
+            s.tool_errors.map_or("-".to_string(), |e| e.to_string()),
+            s.peak_prompt_tokens.map_or("-".to_string(), |p| p.to_string()),
+            s.health.unwrap_or("-")
+        );
+    }
+    out
+}
+
+/// `--plain` without `--limit` and without a metrics file: one count line per model and the 10 newest sessions.
+/// Ids cut to 12 characters. Use `--limit N` for the full list.
+pub fn sessions_short(list: &[Session]) -> String {
+    if list.is_empty() {
+        return String::new();
+    }
+    let mut counts = std::collections::BTreeMap::new();
+    for s in list {
+        *counts.entry(field(s.model.as_deref().unwrap_or("?"))).or_insert(0usize) += 1;
+    }
+    let mut out = sessions_head(list);
+    out += &format!("models: {}\n", counts_text(&counts));
+    let mut newest: Vec<&Session> = list.iter().collect();
+    newest.sort_by_key(|s| std::cmp::Reverse(s.last_record));
+    for s in newest.iter().take(10) {
+        let id: String = visible(&s.id).chars().take(12).collect();
+        let model = field(s.model.as_deref().unwrap_or("?"));
+        out += &format!(
+            "{id} {model} turns {} tools {} errors {} peak {} health {}\n",
             s.turns,
             s.tool_calls,
             s.tool_errors.map_or("-".to_string(), |e| e.to_string()),
