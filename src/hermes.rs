@@ -19,17 +19,18 @@ pub fn default_db() -> PathBuf {
 const OPTIONAL: [&str; 7] =
     ["display_name", "message_count", "cwd", "git_branch", "git_repo_root", "last_activity_at", "end_reason"];
 
-/// Failed tool results, counted in the same statement (no second read). A result is failed when it is a JSON object
-/// with a non-null `error`, `success` false, or `status` blocked. Other text results are not counted. NULL when the db
-/// has no `messages` table (then it has no tool results).
-fn errors_col(present: &HashSet<String>) -> String {
+/// Failed tool results per session, from one aggregate pass over `messages` joined to `sessions` (no per-session
+/// subquery). A result is failed when it is a JSON object with a non-null `error`, `success` false, or `status`
+/// blocked. Other text results are not counted. Without a `messages` table the column is NULL and there is no join.
+fn errors_col(present: &HashSet<String>) -> (String, String) {
     if !present.contains("messages") {
-        return "NULL AS errors".to_string();
+        return ("NULL AS errors".to_string(), String::new());
     }
-    "(SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.role = 'tool' AND CASE WHEN json_valid(m.content) \
-     AND json_type(m.content) = 'object' THEN ((json_type(m.content, '$.error') IS NOT NULL AND json_type(m.content, '$.error') <> 'null') \
-     OR json_type(m.content, '$.success') = 'false' OR json_extract(m.content, '$.status') = 'blocked') END) AS errors"
-        .to_string()
+    let join = "LEFT JOIN (SELECT session_id, COUNT(*) AS errors FROM messages m WHERE m.role = 'tool' AND CASE WHEN \
+                json_valid(m.content) AND json_type(m.content) = 'object' THEN ((json_type(m.content, '$.error') IS NOT NULL \
+                AND json_type(m.content, '$.error') <> 'null') OR json_type(m.content, '$.success') = 'false' \
+                OR json_extract(m.content, '$.status') = 'blocked') END GROUP BY session_id) e ON e.session_id = s.id";
+    ("COALESCE(MAX(e.errors), 0) AS errors".to_string(), join.to_string())
 }
 
 /// The SELECT for the columns the db has. The other columns (id, parent, started, ended, model, billing_provider,
@@ -49,6 +50,7 @@ fn query_for(present: &HashSet<String>) -> String {
             format!("NULL AS {alias}")
         }
     };
+    let (errors_sel, errors_join) = errors_col(present);
     let select = [
         "s.id AS id".to_string(),
         "s.parent_session_id AS parent".to_string(),
@@ -70,10 +72,10 @@ fn query_for(present: &HashSet<String>) -> String {
         "SUM(u.cache_read_tokens) AS cache_read".to_string(),
         "SUM(u.cache_write_tokens) AS cache_write".to_string(),
         "SUM(u.output_tokens) AS output_tokens".to_string(),
-        errors_col(present),
+        errors_sel,
     ];
     format!(
-        "SELECT {} FROM sessions s LEFT JOIN session_model_usage u ON u.session_id = s.id GROUP BY s.id",
+        "SELECT {} FROM sessions s LEFT JOIN session_model_usage u ON u.session_id = s.id {errors_join} GROUP BY s.id",
         select.join(", ")
     )
 }
