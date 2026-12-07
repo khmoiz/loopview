@@ -990,18 +990,20 @@ fn first_pass_lines(
         // "no data" (only no-verdict PRs) is neither red nor green.
         let style = match state {
             "red" => t.state(State::Red),
+            "amber" => t.state(State::Amber),
             "green" => t.state(State::Green),
             _ => t.dim(),
         };
         let first = format!(
-            "{:<22} {state:<7} last {} {}/{}  all {} {}/{}",
+            "{:<22} {state:<7} last {} {}/{}  all {} {}/{}  {}",
             clip(&sess_text(&r.repo), 22),
             rate(r.last_rate()),
             r.last_passed,
             r.last_count,
             rate(r.all_rate()),
             r.passed,
-            r.count
+            r.count,
+            r.escaped_text()
         );
         out.push(Line::styled(clip(&first, width), style));
         if !compact {

@@ -49,6 +49,7 @@ json first_pass.rows[].causes[].value
 json first_pass.rows[].changes_by_role
 json first_pass.rows[].changes_by_role.{}
 json first_pass.rows[].count
+json first_pass.rows[].escaped
 json first_pass.rows[].last_causes
 json first_pass.rows[].last_causes[].count
 json first_pass.rows[].last_causes[].value
@@ -234,6 +235,7 @@ mcp/health first_pass.rows[].causes[].value
 mcp/health first_pass.rows[].changes_by_role
 mcp/health first_pass.rows[].changes_by_role.{}
 mcp/health first_pass.rows[].count
+mcp/health first_pass.rows[].escaped
 mcp/health first_pass.rows[].last_causes
 mcp/health first_pass.rows[].last_causes[].count
 mcp/health first_pass.rows[].last_causes[].value

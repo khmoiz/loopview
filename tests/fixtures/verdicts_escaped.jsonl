@@ -1,0 +1,5 @@
+{"repo":"acme/esc","pr":1,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"PASS"},"time":"2026-12-01T00:00:00Z"}
+{"repo":"acme/esc","pr":2,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"PASS"},"time":"2026-12-02T00:00:00Z","fixes_pr":null}
+{"repo":"acme/esc","pr":3,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"PASS"},"time":"2026-12-03T00:00:00Z","fixes_pr":1}
+{"repo":"acme/esc","pr":4,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"PASS"},"time":"2026-12-04T00:00:00Z","fixes_pr":2}
+{"repo":"acme/old","pr":7,"head":"0123456789abcdef0123456789abcdef01234567","round":{},"roles":{"ui_ux":"PASS"},"time":"2026-12-04T00:00:00Z"}
