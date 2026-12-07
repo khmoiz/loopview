@@ -474,6 +474,15 @@ fn hermes_tool_rows_fill_tools_by_count() {
     assert!(session(&i.sessions, "s-c").tools.is_empty());
 }
 
+/// An older db has a `messages` table with no `tool_name` column: the read still works, with no tools.
+#[test]
+fn hermes_messages_without_tool_name_still_reads() {
+    let db = build_db("notoolname", &format!("DROP TABLE messages;\nCREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp REAL);\n{ROWS}"));
+    let i = hermes::read_db(&db).expect("db reads without messages.tool_name");
+    assert!(!i.sessions.is_empty());
+    assert!(session(&i.sessions, "s-a").tools.is_empty());
+}
+
 /// A tool name is untrusted text: a control char is removed before it is stored.
 #[test]
 fn hermes_tool_names_are_cleaned_before_use() {

@@ -35,9 +35,9 @@ fn errors_col(present: &HashSet<String>) -> (String, String) {
 
 /// Tool calls per session as one JSON object (`tools_json`), from one aggregate pass over the named tool rows of
 /// `messages` joined to `sessions` (no per-session subquery). Rows with no name are left out. Without a `messages`
-/// table the column is NULL and there is no join.
+/// table, or without its `tool_name` column (older dbs), the column is NULL and there is no join.
 fn tools_col(present: &HashSet<String>) -> (String, String) {
-    if !present.contains("messages") {
+    if !present.contains("messages.tool_name") {
         return ("NULL AS tools_json".to_string(), String::new());
     }
     let join =
@@ -261,11 +261,13 @@ fn query_args(uri: &str, query: &str) -> Vec<String> {
         .collect()
 }
 
-/// The names of the `sessions` columns (PRAGMA table_info), plus `messages` when the db has that table. A failed check
+/// The names of the `sessions` columns (PRAGMA table_info), plus `messages` when the db has that table and
+/// `messages.tool_name` when that table has the column (older dbs do not). A failed check
 /// gives no names; the read then reports its own error.
 fn present_columns(uri: &str) -> HashSet<String> {
     let q = "SELECT name FROM pragma_table_info('sessions') UNION ALL SELECT 'messages' FROM sqlite_master \
-             WHERE type = 'table' AND name = 'messages';";
+             WHERE type = 'table' AND name = 'messages' \
+             UNION ALL SELECT 'messages.tool_name' FROM pragma_table_info('messages') WHERE name = 'tool_name';";
     let args = ["-readonly", "-cmd", ".timeout 2000", uri, q];
     match Command::new("sqlite3").args(args).output() {
         Ok(o) if o.status.success() => {
