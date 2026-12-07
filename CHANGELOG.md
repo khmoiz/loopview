@@ -3,6 +3,7 @@
 One line per change. Issue and PR numbers are in brackets.
 
 ## Unreleased (v0.16.1)
+- Fixed: a Hermes session fills `top_tools` and the Tools column from its tool rows, counted per name. Issue #404.
 - Fixed: a Hermes session shows its `title` column (else `display_name`) as the title, not only `display_name`, so titles are no longer lost. Issue #402.
 - Changed: `--check` prints one line only for each session that needs attention, and one `sessions gone: N` line for ended sessions and one `sessions no data: N` line (each only when N is more than 0), not one line each. Issue #400.
 - Fixed: a Hermes db with no `messages` table shows `errors -` in `--plain` and null in `--json` and the TUI, not a false `errors 0`.

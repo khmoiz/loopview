@@ -447,3 +447,75 @@ fn hermes_without_messages_table_errors_is_unknown_not_zero() {
     assert!(!rows.is_empty());
     assert!(rows.iter().all(|r| r["errors"] == serde_json::Value::Null), "{v}");
 }
+
+/// Tool rows for `s-a` (three `Read`, one `Bash`, one unnamed row) and `s-b` (one `Edit`). Tool names are invented.
+const TOOL_CALL_ROWS: &str = r#"
+INSERT INTO messages (session_id, role, content, tool_name, timestamp)
+VALUES ('s-a', 'tool', '{"ok": true}', 'Read', 1.0),
+       ('s-a', 'tool', '{"ok": true}', 'Read', 2.0),
+       ('s-a', 'tool', '{"ok": true}', 'Read', 3.0),
+       ('s-a', 'tool', '{"ok": true}', 'Bash', 4.0),
+       ('s-a', 'tool', '{"ok": true}', NULL, 5.0),
+       ('s-b', 'tool', '{"ok": true}', 'Edit', 6.0),
+       ('s-b', 'assistant', '{"ok": true}', 'Write', 7.0);
+"#;
+
+/// `top_tools` source: the tool rows of each session, counted per name. Fails on main, which never fills `tools`.
+#[test]
+fn hermes_tool_rows_fill_tools_by_count() {
+    let db = build_db("toolcounts", &format!("{ROWS}{TOOL_CALL_ROWS}"));
+    let i = hermes::read_db(&db).expect("db reads");
+    let a = &session(&i.sessions, "s-a").tools;
+    assert_eq!(a.get("Read"), Some(&3));
+    assert_eq!(a.get("Bash"), Some(&1));
+    assert_eq!(a.len(), 2, "a NULL tool_name is not a tool");
+    assert_eq!(session(&i.sessions, "s-b").tools.get("Edit"), Some(&1));
+    assert!(!session(&i.sessions, "s-b").tools.contains_key("Write"), "only role tool counts");
+    assert!(session(&i.sessions, "s-c").tools.is_empty());
+}
+
+/// An older db has a `messages` table with no `tool_name` column: the read still works, with no tools.
+#[test]
+fn hermes_messages_without_tool_name_still_reads() {
+    let db = build_db("notoolname", &format!("DROP TABLE messages;\nCREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp REAL);\n{ROWS}"));
+    let i = hermes::read_db(&db).expect("db reads without messages.tool_name");
+    assert!(!i.sessions.is_empty());
+    assert!(session(&i.sessions, "s-a").tools.is_empty());
+}
+
+/// A tool name is untrusted text: a control char is removed before it is stored.
+#[test]
+fn hermes_tool_names_are_cleaned_before_use() {
+    let rows = "INSERT INTO messages (session_id, role, content, tool_name, timestamp)\n\
+                VALUES ('s-a', 'tool', '{}', 'Re' || char(27) || '[31mad', 1.0);";
+    let db = build_db("toolclean", &format!("{ROWS}{rows}"));
+    let i = hermes::read_db(&db).expect("db reads");
+    let tools = &session(&i.sessions, "s-a").tools;
+    assert!(tools.keys().all(|k| !k.chars().any(|c| c.is_control())), "{tools:?}");
+    assert_eq!(tools.values().sum::<u64>(), 1);
+}
+
+/// A db with only the `title` column (no `display_name`) shows its title.
+#[test]
+fn a_title_only_db_gives_its_title() {
+    const TITLE_ONLY: &str = "CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL,
+        parent_session_id TEXT, started_at REAL NOT NULL, ended_at REAL, model TEXT, billing_provider TEXT,
+        tool_call_count INTEGER DEFAULT 0, title TEXT);
+        CREATE TABLE session_model_usage (session_id TEXT NOT NULL, model TEXT NOT NULL,
+        billing_provider TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0, cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0);";
+    let rows = "INSERT INTO sessions (id, source, started_at, model, billing_provider, title)
+        VALUES ('t-one', 'cli', 1700000000.0, 'claude-test-1', 'acme', 'Fix the parser'),
+               ('t-none', 'cli', 1700000100.0, 'claude-test-1', 'acme', '');";
+    let dir = std::env::temp_dir().join(format!("loopview-hermes-titleonly-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("state.db");
+    let mut child = Command::new("sqlite3").arg(&db).stdin(Stdio::piped()).spawn().expect("sqlite3 on PATH");
+    child.stdin.take().unwrap().write_all(format!("{TITLE_ONLY}\n{rows}").as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+    let i = hermes::read_db(&db).expect("title-only db loads");
+    assert_eq!(session(&i.sessions, "t-one").title.as_deref(), Some("Fix the parser"));
+    assert_eq!(session(&i.sessions, "t-none").title, None, "an empty title stays empty");
+}
