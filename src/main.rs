@@ -697,7 +697,12 @@ fn view(cli: &Cli) -> ExitCode {
         } else {
             plain::queue(data::load_queue(&queue_path).as_ref())
         };
-        let text = summary + &plain::sessions(&metrics.sessions) + &requests + &queue;
+        let listed = if ingest_only && cli.limit.is_none() {
+            plain::sessions_short(&metrics.sessions)
+        } else {
+            plain::sessions(&metrics.sessions)
+        };
+        let text = summary + &listed + &requests + &queue;
         let _ = std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes());
         return ExitCode::SUCCESS;
     }

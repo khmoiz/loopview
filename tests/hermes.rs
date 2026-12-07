@@ -342,7 +342,7 @@ fn plain_without_metrics_says_no_data_and_skips_queue_noise() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("Overall health: no data.\n"), "{text}");
+    assert!(text.contains("Overall health: no data, no metrics file.\n"), "{text}");
     assert!(!text.contains("green"), "{text}");
     assert!(!text.contains("queue data missing"), "{text}");
     assert!(plain_line(&text, "h-alive").contains(" health alive"), "{text}");
@@ -375,6 +375,52 @@ fn hermes_plain_peak_is_unknown_not_zero() {
         assert!(plain_line(&text, id).contains(" peak - health"), "{text}");
         assert!(!plain_line(&text, id).contains(" peak 0 "), "{text}");
     }
+}
+
+/// 338 sessions and no metrics file: the default `--plain` is 15 lines or fewer, ids cut to 12, and
+/// `--limit 50` still prints 50 rows with full ids.
+#[test]
+fn plain_without_metrics_is_short_and_limit_keeps_rows() {
+    let vals: Vec<String> = (0..338)
+        .map(|i| {
+            format!(
+                "('{i:064}', 'cli', {}.0, {}.0, 'claude-test-{}', 'acme', NULL, 2, 0)",
+                1700000000 + i,
+                1700000010 + i,
+                i % 3
+            )
+        })
+        .collect();
+    let rows = format!(
+        "INSERT INTO sessions (id, source, started_at, ended_at, model, billing_provider, parent_session_id, message_count, tool_call_count) VALUES {};",
+        vals.join(",\n")
+    );
+    let db = build_db("short-plain", &rows);
+    let run = |extra: &[&str]| {
+        let out = Command::new(BIN)
+            .current_dir(db.parent().unwrap())
+            .args(["--hermes"])
+            .arg(&db)
+            .arg("--plain")
+            .args(extra)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let short = run(&[]);
+    assert!(short.lines().count() <= 15, "{short}");
+    assert_eq!(short.lines().next(), Some("Overall health: no data, no metrics file."), "{short}");
+    assert!(short.contains("Agent sessions: 338\n"), "{short}");
+    assert!(short.contains("models: claude-test-0=113 claude-test-1=113 claude-test-2=112\n"), "{short}");
+    let rows_of = |t: &str| -> Vec<String> { t.lines().filter(|l| l.contains(" turns ")).map(String::from).collect() };
+    let short_rows = rows_of(&short);
+    assert_eq!(short_rows.len(), 10, "{short}");
+    assert!(short_rows.iter().all(|l| l.split(' ').next().unwrap().len() == 12), "{short}");
+    let limited = run(&["--limit", "50"]);
+    let limited_rows = rows_of(&limited);
+    assert_eq!(limited_rows.len(), 50, "{limited}");
+    assert!(limited_rows.iter().all(|l| l.split(' ').next().unwrap().len() == 64), "{limited}");
 }
 
 /// `--json` gives null for an unknown Hermes peak, not 0.
