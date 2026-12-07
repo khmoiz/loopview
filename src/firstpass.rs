@@ -58,6 +58,8 @@ pub struct Row {
     pub models: BTreeMap<String, BTreeMap<String, usize>>,
     /// Escaped defects: PRs in the last `LAST_N` with a `Fixes-PR: #N` line. None when no PR there has the field yet.
     pub escaped: Option<usize>,
+    /// PRs in the last `LAST_N` with a `fixes_pr` field of any value: the M in `escaped N of M`.
+    pub escaped_known: usize,
 }
 
 impl Row {
@@ -77,9 +79,9 @@ impl Row {
             Some(_) => "green",
         }
     }
-    /// `escaped 2`, or `escaped unknown` when no PR in the window has the field.
+    /// `escaped 1 of 2`, or `escaped unknown` when no PR in the window has the field.
     pub fn escaped_text(&self) -> String {
-        self.escaped.map_or("escaped unknown".to_string(), |n| format!("escaped {n}"))
+        self.escaped.map_or("escaped unknown".to_string(), |n| format!("escaped {n} of {}", self.escaped_known))
     }
 }
 
@@ -214,6 +216,7 @@ pub fn rows_json(v: &Verdicts, floor: f64) -> Vec<Value> {
                 "last_causes": counts_json(&r.last_causes),
                 "models": models,
                 "escaped": r.escaped,
+                "escaped_known": r.escaped_known,
             })
         })
         .collect()
@@ -311,9 +314,11 @@ pub fn parse(input: &str) -> Verdicts {
             let row_causes = causes.remove(&repo).unwrap_or_default();
             let row_models = models.remove(&repo).unwrap_or_default();
             // Old PRs without the field count 0 once one PR in the window has it; none at all is unknown.
-            let escaped = last.iter().any(|e| e.5.is_some()).then(|| last.iter().filter(|e| e.5 == Some(true)).count());
+            let escaped_known = last.iter().filter(|e| e.5.is_some()).count();
+            let escaped = (escaped_known > 0).then(|| last.iter().filter(|e| e.5 == Some(true)).count());
             Row {
                 escaped,
+                escaped_known,
                 count: list.len(),
                 passed: list.iter().filter(|x| x.2).count(),
                 last_count: last.len(),
@@ -466,6 +471,24 @@ mod tests {
         let v = parse(&text);
         assert_eq!((v.rows[0].count, v.malformed, v.fixes_pr_bad), (4, 0, 1));
         assert_eq!(v.rows[0].escaped, Some(1));
+    }
+
+    #[test]
+    fn escaped_counts_the_window_prs_with_the_field() {
+        // Three older PRs have no field; two newer PRs have it (one names a fixed PR).
+        let rec = |pr: u64, fixes: &str| {
+            format!(
+                r#"{{"repo":"o/a","pr":{pr},"head":"{SHA}","round":{{}},"roles":{{"ui_ux":"PASS"}},"time":"2026-12-0{pr}T00:00:00Z"{fixes}}}"#
+            )
+        };
+        let text =
+            [rec(1, ""), rec(2, ""), rec(3, ""), rec(4, r#","fixes_pr":1"#), rec(5, r#","fixes_pr":null"#)].join("\n");
+        let a = &parse(&text).rows[0];
+        assert_eq!(a.escaped_text(), "escaped 1 of 2");
+        assert_eq!(rows_json(&parse(&text), FLOOR)[0]["escaped_known"], json!(2));
+        // Only older PRs: no field in the window, so unknown.
+        let old = [rec(1, ""), rec(2, "")].join("\n");
+        assert_eq!(parse(&old).rows[0].escaped_text(), "escaped unknown");
     }
 
     #[test]
