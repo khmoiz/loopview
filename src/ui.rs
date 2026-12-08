@@ -127,7 +127,11 @@ fn draw_widgets(f: &mut Frame, app: &App, t: &Theme) {
     }
     if app.show_help {
         let mut lines = app.action_help();
-        let hidden: Vec<&str> = Page::ALL.into_iter().filter(|p| !app.has_data(*p)).map(|p| p.title()).collect();
+        let hidden: Vec<&str> = Page::ALL
+            .into_iter()
+            .filter(|p| !app.has_data(*p) && (app.jobhunter || !p.is_job_page()))
+            .map(|p| p.title())
+            .collect();
         if !hidden.is_empty() {
             lines.push(format!("hidden: no data ({})", hidden.join(", ")));
         }
@@ -2038,10 +2042,16 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     }
     let [top, mid, bottom] =
         Layout::vertical([Constraint::Percentage(40), Constraint::Min(0), Constraint::Length(6)]).areas(area);
-    let [cards_a, _gap, jobs_a] =
-        Layout::horizontal([Constraint::Fill(1), Constraint::Length(1), Constraint::Fill(1)]).areas(top);
+    // Without --jobhunter the cards table takes the whole row: no Top 10 jobs.
+    let (cards_a, jobs_a) = if app.jobhunter {
+        let [c, _gap, j] =
+            Layout::horizontal([Constraint::Fill(1), Constraint::Length(1), Constraint::Fill(1)]).areas(top);
+        (c, Some(j))
+    } else {
+        (top, None)
+    };
     let top_cards = app.metrics.top_rows("top_cards");
-    let top_jobs = app.metrics.top_rows("top_jobs");
+    let top_jobs = app.top_jobs();
     let sel = app.selected();
     let n = top_cards.len();
     // Two 10-column numbers and two gaps leave the rest of the row for the name.
@@ -2051,22 +2061,31 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
     let text_num = [Kind::Text, Kind::Number, Kind::Number];
     let cards_body = section(f, cards_a, "Top 10 cards by tokens (Enter opens Cards)", t);
     table_fit(f, cards_body, &["Card", "In", "Out"], to_rows(&top_cards), &text_num, (sel < n).then_some(sel), t);
-    let jobs_title =
-        if app.has_data(Page::Resumes) { "Top 10 jobs by tokens (Enter opens CVs)" } else { "Top 10 jobs by tokens" };
-    let jobs_body = section(f, jobs_a, jobs_title, t);
-    let [jobs_table, jobs_detail] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(jobs_body);
-    table_fit(f, jobs_table, &["Job", "In", "Out"], to_rows(&top_jobs), &text_num, (sel >= n).then(|| sel - n), t);
-    let detail = match sel.checked_sub(n).and_then(|i| top_jobs.get(i)) {
-        Some((id, _, _)) => {
-            let name = sess_text(&app.metrics.name(id));
-            let line = if name == *id { format!("Job {id}") } else { format!("Job {id} · {name}") };
-            Line::styled(clip(&line, jobs_body.width as usize), t.text())
-        }
-        None => Line::default(),
-    };
-    f.render_widget(Paragraph::new(detail), jobs_detail);
+    if let Some(jobs_a) = jobs_a {
+        let jobs_title = if app.has_data(Page::Resumes) {
+            "Top 10 jobs by tokens (Enter opens CVs)"
+        } else {
+            "Top 10 jobs by tokens"
+        };
+        let jobs_body = section(f, jobs_a, jobs_title, t);
+        let [jobs_table, jobs_detail] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(jobs_body);
+        table_fit(f, jobs_table, &["Job", "In", "Out"], to_rows(&top_jobs), &text_num, (sel >= n).then(|| sel - n), t);
+        let detail = match sel.checked_sub(n).and_then(|i| top_jobs.get(i)) {
+            Some((id, _, _)) => {
+                let name = sess_text(&app.metrics.name(id));
+                let line = if name == *id { format!("Job {id}") } else { format!("Job {id} · {name}") };
+                Line::styled(clip(&line, jobs_body.width as usize), t.text())
+            }
+            None => Line::default(),
+        };
+        f.render_widget(Paragraph::new(detail), jobs_detail);
+    }
     let mut groups = Vec::new();
-    for (kind, key) in [("role", "per_role"), ("model", "per_model"), ("step", "per_step")] {
+    // The job step group is a job-hunter field: left out without --jobhunter.
+    for (kind, key) in [("role", "per_role"), ("model", "per_model"), ("step", "per_step")]
+        .into_iter()
+        .filter(|(kind, _)| app.jobhunter || *kind != "step")
+    {
         for g in app.metrics.context_groups(key) {
             // The usage items with no span carry role "not_in_span"; name them plainly.
             let label = match (kind, g.name.as_str()) {
@@ -2115,7 +2134,12 @@ fn tokens(f: &mut Frame, area: Rect, app: &App, t: &Theme) {
         let [g, rest] = Layout::vertical([Constraint::Length(groups_h), Constraint::Min(0)]).areas(mid);
         (g, Some(rest))
     };
-    let mid_body = section(f, mid, "Mean tokens per run: role, model, job step", t);
+    let mid_body = section(
+        f,
+        mid,
+        if app.jobhunter { "Mean tokens per run: role, model, job step" } else { "Mean tokens per run: role, model" },
+        t,
+    );
     let kinds6 = [Kind::Text, Kind::Number, Kind::Number, Kind::Number, Kind::Number, Kind::Number];
     table_fit(f, mid_body, &["Group", "Runs", "Tokens in", "Tokens out", "Cost", "Fill"], groups, &kinds6, None, t);
     if let Some(fill_area) = fill_area {
@@ -4506,6 +4530,8 @@ mod render_tests {
         }
         let mut app = App::new(metrics, std::path::PathBuf::from("demo.json"), "demo".to_string(), 0);
         app.page = page;
+        // The job-hunter tests run with --jobhunter on.
+        app.jobhunter = true;
         let mut term = Terminal::new(TestBackend::new(w, h)).expect("terminal");
         let theme = Theme::new(false, false);
         term.draw(|f| draw(f, &app, &theme)).expect("draw");
@@ -5722,6 +5748,7 @@ mod render_tests {
     #[test]
     fn tokens_page_names_the_cvs_tab_and_labels_tries_in_k_and_m() {
         let mut app = footer_app(Page::Tokens, false);
+        app.jobhunter = true;
         // CVs has data only through the job fixture now (#310): the title names it when CVs shows.
         let job: serde_json::Value =
             serde_json::from_str(include_str!("../tests/fixtures/job_areas.json")).expect("job fixture");

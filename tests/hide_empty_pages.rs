@@ -15,12 +15,15 @@ const NO_DATA: &str = include_str!("fixtures/metrics_no_areas.json");
 const NOW: i64 = 1_794_823_200;
 
 fn app_from(text: &str) -> App {
-    App::new(
+    // These tests check the job-hunter pages, so they run with --jobhunter on.
+    let mut app = App::new(
         data::parse(text).unwrap(),
         PathBuf::from("tests/fixtures/metrics_good.json"),
         "jobhunter-loop".into(),
         NOW,
-    )
+    );
+    app.jobhunter = true;
+    app
 }
 
 fn key(c: char) -> KeyEvent {
@@ -168,6 +171,7 @@ fn reload_that_empties_cvs_moves_to_flow() {
     let path = std::env::temp_dir().join(format!("loopview-310-{}.json", std::process::id()));
     std::fs::write(&path, WITH_DATA).unwrap();
     let mut app = App::new(data::parse(WITH_DATA).unwrap(), path.clone(), "jobhunter-loop".into(), NOW);
+    app.jobhunter = true;
     app.handle_key(key('7'));
     assert_eq!(app.page, Page::Resumes);
     std::fs::write(&path, NO_DATA).unwrap();

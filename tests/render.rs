@@ -23,12 +23,15 @@ fn key(c: char) -> KeyEvent {
 }
 
 fn app_from(text: &str) -> App {
-    App::new(
+    // The job-hunter pages and fields are hidden without --jobhunter: these tests run with it on.
+    let mut app = App::new(
         data::parse(text).unwrap(),
         PathBuf::from("tests/fixtures/metrics_good.json"),
         "jobhunter-loop".into(),
         NOW,
-    )
+    );
+    app.jobhunter = true;
+    app
 }
 
 /// The good metrics plus the invented flow fixture (3 cards on the wire, 1 advisor run, 1 owner card).
