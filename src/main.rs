@@ -46,6 +46,9 @@ struct Cli {
     /// One JSON object: Flow data, and `sessions` with --claude-code or --codex. Has `schema_version`.
     #[arg(long)]
     json: bool,
+    /// Show the job-hunter pages (CVs, Apps) and job fields. Off by default. Env: LOOPVIEW_JOBHUNTER.
+    #[arg(long)]
+    jobhunter: bool,
     /// With --json or --plain: keep sessions with activity in the last DURATION (for example 30m, 2h, 1d).
     #[arg(
         long,
@@ -711,6 +714,7 @@ fn view(cli: &Cli) -> ExitCode {
     app.text = cli.filter.clone().unwrap_or_default();
     app.utc_offset = claude::local_offset();
     app.zone = claude::local_zone();
+    app.jobhunter = cli.jobhunter || std::env::var("LOOPVIEW_JOBHUNTER").is_ok_and(|v| v == "1");
     if ingest_only && !app.metrics.sessions.is_empty() {
         app.page = app::Page::Sessions;
     }

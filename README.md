@@ -33,6 +33,8 @@ loopview --demo
 
 `--demo` needs no data files. It writes three small JSON files to a new folder in your temp directory, opens them, and removes the folder at exit. Press `?` for the keys and `q` to quit.
 
+The job-hunter pages (CVs, Apps) and job fields are hidden by default. Add `--jobhunter` (or set `LOOPVIEW_JOBHUNTER=1`) to show them.
+
 In a terminal, `loopview --help` and `loopview --version` print the banner above their text. The dashboard shows the banner for one second when it opens. Any key ends it. Setting `NO_COLOR` to a non-empty value suppresses the banner and splash.
 
 To run from a clone instead:

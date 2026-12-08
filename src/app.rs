@@ -76,6 +76,11 @@ impl Page {
         Page::ALL.iter().position(|p| *p == self).unwrap_or(0)
     }
 
+    /// The job-hunter pages: shown only with `--jobhunter`.
+    pub fn is_job_page(self) -> bool {
+        matches!(self, Page::Resumes | Page::Applications)
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Page::Flow => "1 Flow",
@@ -235,6 +240,8 @@ pub struct App {
     pub session: Option<String>,
     /// Local UTC offset in seconds for every human-facing time. 0 is UTC; main sets the real one.
     pub utc_offset: i64,
+    /// `--jobhunter`: shows the job-hunter pages (CVs, Apps) and the job fields. Off by default.
+    pub jobhunter: bool,
     /// The local zone's short name (`EST`), shown once next to the header time. `UTC` until main sets it.
     pub zone: String,
     /// Pinned session ids. They sort first in the Sessions list. Demo keeps them in memory only.
@@ -302,6 +309,7 @@ impl App {
             jump: None,
             session: None,
             utc_offset: 0,
+            jobhunter: false,
             zone: "UTC".to_string(),
         }
     }
@@ -332,8 +340,10 @@ impl App {
             |name: &str| self.metrics.area(name).and_then(serde_json::Value::as_object).is_some_and(|o| !o.is_empty());
         match page {
             Page::Sessions => !self.metrics.sessions.is_empty(),
-            Page::Resumes => some("resume"),
-            Page::Applications => ["fill", "apply", "account", "mail", "captcha"].iter().any(|n| some(n)),
+            Page::Resumes => self.jobhunter && some("resume"),
+            Page::Applications => {
+                self.jobhunter && ["fill", "apply", "account", "mail", "captcha"].iter().any(|n| some(n))
+            }
             _ => true,
         }
     }
@@ -557,7 +567,7 @@ impl App {
                 .top_rows("top_cards")
                 .into_iter()
                 .map(|(id, _, _)| Target::Card(id))
-                .chain(self.metrics.top_rows("top_jobs").into_iter().map(|(id, _, _)| Target::Job(id)))
+                .chain(self.top_jobs().into_iter().map(|(id, _, _)| Target::Job(id)))
                 .collect(),
             Page::Sessions => match self.open_session() {
                 Some(s) => (0..s.requests.len()).map(Target::Request).collect(),
@@ -825,8 +835,21 @@ impl App {
         if self.has_data(page) {
             return true;
         }
+        // Job-hunter keys do nothing without --jobhunter: no status line names the hidden page.
+        if page.is_job_page() && !self.jobhunter {
+            return false;
+        }
         self.status = Some(format!("{}: no data{UNKNOWN_KEY_TAIL}", page.title()));
         false
+    }
+
+    /// The top jobs by tokens. Empty without `--jobhunter`: no job rows or job targets are shown.
+    pub fn top_jobs(&self) -> Vec<(String, Option<u64>, Option<u64>)> {
+        if self.jobhunter {
+            self.metrics.top_rows("top_jobs")
+        } else {
+            Vec::new()
+        }
     }
 
     /// After a reload, a page that lost its data moves to Flow.
