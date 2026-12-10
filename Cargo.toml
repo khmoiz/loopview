@@ -28,4 +28,4 @@ notify = { version = "=9.0.0", default-features = false, features = ["macos_fsev
 
 [target.'cfg(windows)'.dependencies]
 # Already in the lock through notify. The wrap clears the inherit flag on our own std handles (#187).
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console"] }
+windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_System_Console"] }
